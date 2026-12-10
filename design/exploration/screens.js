@@ -116,9 +116,9 @@ function landing() {
     <main id="main" class="hero">
       <div class="hero-heading"><h1>Who are you?<span>Actually, don’t tell us.</span></h1></div>
       <div class="hero-actions">
-        <p class="hero-lede">Meet people, find friends and speak your mind under a name of your own.</p>
+        <p class="hero-lede">Meet interesting people, connect with friends and speak your mind without sharing your real-world identity.</p>
         ${link("identity", '<span aria-hidden="true">[</span> Go decognito <span aria-hidden="true">]</span>', "signature")}
-        <p class="hero-proof">No email, phone number or real name required.</p>
+        <p class="hero-proof">No email. No phone number. No real name required.</p>
         <p class="hero-signin">Already have an identity? ${link("signin", "Sign in")}</p>
       </div>
     </main>${footer()}
@@ -418,7 +418,7 @@ function chat(options = {}) {
         ) +
         group("incoming", ["Told you."]);
   return `<div class="chat-shell">
-    <aside class="chat-side" aria-label="Conversations"><div class="chat-side-title">${link("chats", "Chats")}</div>${options.aside ?? conversations(true)}</aside>
+    <aside class="chat-side" aria-label="Conversations"><div class="chat-side-title">${options.sidebarHeading ?? link("chats", "Chats")}</div>${options.aside ?? conversations(true)}</aside>
     <main class="conversation" id="main">
       <header class="conversation-header">
         ${link("chats", icon("back"), "icon-control back-chat").replace("href=", 'aria-label="Back to chats" title="Back to chats" href=')}
@@ -428,13 +428,14 @@ function chat(options = {}) {
         </details>
       </header>
       ${options.banner ?? ""}
-      ${fixture === "offline" ? '<p class="connection" role="status">Connection lost. You can still edit your draft.</p>' : ""}
+      ${fixture === "offline" ? '<p class="connection" role="status">The internet has left the chat. You can still edit your draft.</p>' : ""}
       <div class="history" id="history" role="log" aria-label="Conversation" tabindex="0">
         <p class="day">Today</p>
-        ${contact[1] === contacts[0][1] ? history : group("incoming", [contact[2]], contact[3])}
+        ${options.history ?? (contact[1] === contacts[0][1] ? history : group("incoming", [contact[2]], contact[3]))}
         ${fixture === "failed" ? group("outgoing", ["I’ll write it down."], "12:16", 'Couldn’t send · <button type="button" class="inline-button" data-retry>Retry</button>') : ""}
       </div>
       <button type="button" class="jump button" id="jump" hidden>Jump to latest</button>
+      ${options.history ? `<div id="message-context" class="u-composing-context" hidden><span></span> ${button("Cancel", 'aria-label="Cancel message change"', "quiet-button")}</div>` : ""}
       <form class="composer" id="composer">
         <div class="composer-box">
           <details class="disclosure emoji-menu"><summary class="icon-control" title="Add emoji" aria-label="Add emoji">${icon("smile")}</summary>
@@ -445,6 +446,7 @@ function chat(options = {}) {
         </div>
         <button class="send icon-control" aria-label="Send message" title="Send message" disabled>${icon("send")}</button>
       </form>
+      ${options.history ? localStatus() + reviewDialog() : ""}
     </main>
   </div>`;
 }

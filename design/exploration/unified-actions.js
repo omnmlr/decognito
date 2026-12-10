@@ -6,9 +6,10 @@ document.querySelector("#chat-search")?.addEventListener("input", (event) => {
   const rows = new Map(inboxRows().map((item) => [item.id, item]));
   for (const row of document.querySelectorAll("#u-chat-list .u-chat-row")) {
     const item = rows.get(row.dataset.localChat);
-    row.hidden = !`${item.id} ${item.nickname ?? ""} ${item.text}`
-      .toLowerCase()
-      .includes(query.replace(/^@/, ""));
+    row.hidden =
+      !`${row.dataset.localChat} ${item?.nickname ?? ""} ${item?.text ?? row.textContent}`
+        .toLowerCase()
+        .includes(query.replace(/^@/, ""));
     if (!row.hidden) matches++;
   }
   document.querySelector("#chat-empty").hidden = matches !== 0;
@@ -29,7 +30,11 @@ document
     });
     announce("Saved on this device for the preview.");
   });
-if (page === "chat" && fixture !== "anonymous") {
+if (
+  page === "chat" &&
+  fixture !== "anonymous" &&
+  !document.querySelector("#message-context")
+) {
   const item = currentContact();
   composerField?.addEventListener("input", () =>
     uWrite("draft-" + item.id, composerField.value),
@@ -57,36 +62,52 @@ document.querySelector("#u-write-post")?.addEventListener("submit", (event) => {
   }
   const choices =
     form.dataset.poll === "true"
-      ? ["choice1", "choice2"].map((key) => data.get(key).trim())
+      ? data.getAll("choice").map((choice) => choice.trim())
       : null;
   if (
     choices?.some((choice) => !choice) ||
-    (choices && choices[0] === choices[1])
+    (choices &&
+      new Set(choices.map((choice) => choice.toLowerCase())).size !==
+        choices.length)
   ) {
-    announce("Enter two different poll options.");
+    announce("Use a different label for each poll option.");
     return;
   }
-  uWrite("latest-post", {
-    title,
-    text,
-    choices,
-    user: data.get("identity") === "nobody" ? "nobody" : "paper-moon",
-    context: (data.get("context") ?? "").trim(),
-    replyTo: form.dataset.reply,
-  });
+  const id = "entry-" + crypto.randomUUID();
+  uWrite("contributions", [
+    {
+      id,
+      title,
+      text,
+      choices,
+      area: data.get("area"),
+      user: data.get("identity") === "nobody" ? "nobody" : "paper-moon",
+      context: (data.get("context") ?? "").trim(),
+      replyTo: form.dataset.reply,
+      parent: form.dataset.parent,
+    },
+    ...previewContributions(),
+  ]);
   location.assign(
-    form.dataset.reply ? href("thread", form.dataset.reply) : href("mine"),
+    form.dataset.reply
+      ? href("thread", form.dataset.reply) + "#reply-" + id
+      : href("mine"),
   );
 });
-document.querySelector("#u-edit-post")?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const entry = uRead("latest-post", null);
-  const text = new FormData(event.currentTarget).get("body").trim();
-  if (entry && text) {
-    uWrite("latest-post", { ...entry, text });
+for (const editor of document.querySelectorAll("[data-u-edit]")) {
+  editor.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const body = new FormData(editor).get("body").trim();
+    if (!body) return;
+    uWrite(
+      "contributions",
+      previewContributions().map((entry) =>
+        entry.id === editor.dataset.uEdit ? { ...entry, text: body } : entry,
+      ),
+    );
     location.reload();
-  }
-});
+  });
+}
 document.querySelector("#u-show-score")?.addEventListener("change", (event) => {
   uWrite("show-score", event.target.checked);
   announce(
@@ -115,7 +136,7 @@ document.addEventListener("click", (event) => {
       uWrite("chat-" + item.id, { ...uRead("chat-" + item.id, {}), unread: 0 });
   }
   if (data.uVote) {
-    const score = document.querySelector("#u-score");
+    const score = target.closest(".u-voting").querySelector("[data-score]");
     const selected = Number(data.uVote);
     const next = target.getAttribute("aria-pressed") === "true" ? 0 : selected;
     uWrite("vote-" + score.dataset.post, next);
@@ -134,34 +155,138 @@ document.addEventListener("click", (event) => {
   if (data.uSave) {
     const next = target.getAttribute("aria-pressed") !== "true";
     uWrite("saved-" + data.uSave, next);
-    target.textContent = next ? "Saved" : "Save";
+    target.setAttribute(
+      "aria-label",
+      next ? "Remove bookmark" : "Save discussion",
+    );
+    target.title = next ? "Remove bookmark" : "Save discussion";
     target.setAttribute("aria-pressed", String(next));
     announce(
       next ? "Saved to your discussions." : "Removed from saved discussions.",
     );
   }
+  if (target.hasAttribute("data-u-option")) {
+    const options = document.querySelector("#poll-choices");
+    const next = options.querySelectorAll("input").length + 1;
+    if (next <= 6) {
+      options.insertAdjacentHTML(
+        "beforeend",
+        `<label for="choice-${next}">Option ${next}</label><input id="choice-${next}" name="choice" required>`,
+      );
+      options.lastElementChild.focus();
+      target.disabled = next === 6;
+    }
+  }
+  if (data.uFriend) {
+    const friends = uRead("friends", ["nightglass", "orbit-17"]);
+    const isFriend = friends.includes(data.uFriend);
+    uWrite(
+      "friends",
+      isFriend
+        ? friends.filter((id) => id !== data.uFriend)
+        : [...friends, data.uFriend],
+    );
+    target.textContent = isFriend ? "Add friend" : "Remove friend";
+    target.setAttribute("aria-pressed", String(!isFriend));
+    announce(isFriend ? "Removed from Friends." : "Added to Friends.");
+  }
   if (data.uRequest) {
     const article = target.closest("article");
+    uWrite("requests", {
+      ...uRead("requests", {}),
+      [article.dataset.request]: data.uRequest,
+    });
     article.querySelector('[role="status"]').textContent =
       data.uRequest + " in the preview.";
     article
       .querySelectorAll("button")
       .forEach((control) => (control.disabled = true));
   }
-  if (target.hasAttribute("data-u-hide")) {
-    const score = document.querySelector("#u-score");
-    uWrite("hidden-" + score.dataset.post, true);
+  if (data.uHide) {
+    uWrite("hidden-" + data.uHide, true);
     location.assign(href("home"));
   }
-  if (
-    target.hasAttribute("data-u-delete") &&
-    window.confirm("Delete this preview contribution?")
-  ) {
-    uWrite("latest-post", null);
+  if (data.uDelete && window.confirm("Delete this preview contribution?")) {
+    const entries = previewContributions();
+    const removed = new Set([data.uDelete]);
+    let changed;
+    do {
+      changed = false;
+      for (const entry of entries)
+        if (
+          !removed.has(entry.id) &&
+          (removed.has(entry.replyTo) || removed.has(entry.parent))
+        ) {
+          removed.add(entry.id);
+          changed = true;
+        }
+    } while (changed);
+    uWrite(
+      "contributions",
+      entries.filter((entry) => !removed.has(entry.id)),
+    );
     location.reload();
+  }
+  if (data.reaction) {
+    const row = target.closest("[data-reaction-row]");
+    const key = "reactions-" + row.dataset.reactionRow;
+    const selected = uRead(key, []);
+    const active = selected.includes(data.reaction);
+    uWrite(
+      key,
+      active
+        ? selected.filter((emoji) => emoji !== data.reaction)
+        : [...selected, data.reaction],
+    );
+    row.insertAdjacentHTML("afterend", reactionRow(row.dataset.reactionRow));
+    const replacement = row.nextElementSibling;
+    row.remove();
+    const chip = [...replacement.querySelectorAll(".u-reaction")].find(
+      (item) => item.dataset.reaction === data.reaction,
+    );
+    (chip ?? replacement.querySelector("summary")).focus({
+      preventScroll: true,
+    });
+    announce(active ? "Reaction removed." : "Reaction added.");
+  }
+  if (data.uShare) {
+    const post = allDiscussions().find((item) => item.id === data.uShare);
+    if (post)
+      navigator.clipboard
+        .writeText(new URL(postRoute(post), location.href).href)
+        .then(
+          () => announce("Discussion link copied."),
+          () =>
+            announce(
+              "Copy unavailable. Open the discussion to copy its address.",
+            ),
+        );
+  }
+  if (data.uReport) {
+    const dialog = document.querySelector("#u-report-dialog");
+    dialog.querySelector("#u-dialog-title").textContent =
+      "Report " + data.uReport;
+    dialog.showModal();
   }
   if (target.hasAttribute("data-preview-invite")) {
     const lifetime = document.querySelector("#invite-time").value.toLowerCase();
     announce("Example invitation selected. Link lifetime: " + lifetime + ".");
   }
 });
+
+document
+  .querySelector("#u-report-dialog")
+  ?.addEventListener("close", (event) => {
+    if (event.target.returnValue === "report")
+      announce("Report preview closed. Nothing was sent.");
+  });
+setupJoin();
+setupChatReview();
+
+const replyAnchor = document.getElementById(location.hash.slice(1));
+if (replyAnchor?.id.startsWith("reply-")) {
+  for (let node = replyAnchor.parentElement; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  requestAnimationFrame(() => replyAnchor.scrollIntoView({ block: "nearest" }));
+}

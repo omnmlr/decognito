@@ -67,8 +67,17 @@ const inbox = [
     archived: true,
   },
 ];
+const requestFixtures = [
+  ["field-notes", "I liked your discussion about library sales."],
+  ["river-walk", "Are you the person from the community radio thread?"],
+];
 const inboxRows = () =>
-  inbox.map((entry) => ({
+  [
+    ...inbox,
+    ...requestFixtures
+      .filter(([id]) => uRead("requests", {})[id] === "Accepted")
+      .map(([id, text]) => ({ id, text, time: "Today" })),
+  ].map((entry) => ({
     ...entry,
     ...uRead("chat-" + entry.id, {}),
     draft: uRead("draft-" + entry.id, entry.draft || ""),
@@ -179,38 +188,90 @@ function uHome(filled = false) {
       `<div class="u-home-wrap">
     ${heading("Well, hello stranger.")}
     ${findingPeople()}
-    ${fixture === "feed-off" ? "" : `<section class="u-quiet-home"><div class="section-head"><h2>Discussions</h2>${uIconLink("compose", "compose", "Write a discussion")}</div><p>It’s a little quiet around here.</p></section>`}
+    ${fixture === "feed-off" ? '<section class="u-quiet-home"><p>A little peace and quiet. Nice.</p></section>' : `<section class="u-quiet-home"><div class="section-head"><h2>${link("home", "Discussions")}</h2>${uIconLink("compose", "compose", "Write a discussion")}</div><p>It’s a little quiet around here.<span>Someone has to start the conversation.</span></p></section>`}
   </div>`,
       { narrow: true },
     );
-  const saved = fixture === "saved";
-  const recentPosts = saved
-    ? topics.filter((post) => uRead("saved-" + post.id, false))
-    : topics.filter((post) => !uRead("hidden-" + post.id, false));
+  const categories = [
+    ["interests", "Interests"],
+    ["friends", "Friends"],
+    ["world", "World"],
+    ["latest", "Latest"],
+  ];
+  const view = [...categories.map(([id]) => id), "saved"].includes(fixture)
+    ? fixture
+    : "interests";
+  const available = allDiscussions().filter(
+    (post) => !uRead("hidden-" + post.id, false),
+  );
+  const display = {
+    saved: allDiscussions().filter((post) => uRead("saved-" + post.id, false)),
+    interests: available,
+    friends: available.filter((post) =>
+      uRead("friends", ["nightglass", "orbit-17"]).includes(post.user),
+    ),
+    world: available.slice().sort((a, b) => b.score - a.score),
+    latest: available
+      .slice()
+      .sort((a, b) =>
+        a.time === "Just now" ? -1 : b.time === "Just now" ? 1 : 0,
+      ),
+  }[view];
   return layout(`<div class="u-feed">
     <section aria-label="Public discussions">
       <div class="u-heading-row">${heading("Discussions")}<div>${uIconLink("search", "search", "Search people and discussions")}${uIconLink("compose", "compose", "Write a discussion")}</div></div>
-      <nav class="u-tabs" aria-label="Discussion views">${link("home", "Latest", saved ? "" : "selected")}${link("home", "Saved", saved ? "selected" : "", "saved")}</nav>
+      <nav class="u-tabs" aria-label="Discussion views">${categories.map(([id, label]) => `<a href="${href("home", id)}"${view === id ? ' class="selected" aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+      <div class="section-head"><details class="u-finder-details u-mobile-discovery"><summary>${icon("people", 17)} Find people ${icon("chevron", 15)}</summary>${findingPeople()}</details>
+        <a href="${href("home", view === "saved" ? "interests" : "saved")}" class="u-tool-link">${icon("bookmark", 17)} ${view === "saved" ? "Back to feed" : "Saved"}</a></div>
+      ${view === "saved" ? "<h2>Saved discussions</h2>" : ""}
       ${
-        recentPosts.length
-          ? recentPosts
+        display.length
+          ? display
               .map(
                 (post) => `<article class="u-post">
-        ${postLine(post)}<h2><a href="${postRoute(post)}">${post.title}</a></h2>
-        <p>${post.text}</p>
-        <div class="u-post-actions"><a href="${postRoute(post)}">${post.replies} replies</a><span>${post.poll ? "Poll" : `${post.score} points`}</span></div>
+        ${postLine(post)}<h2><a href="${postRoute(post)}">${safe(post.title)}</a></h2>
+        <p>${safe(post.text)}</p>${postTools(post, threadReplies(post).length)}
       </article>`,
               )
               .join("")
-          : '<div class="empty"><h2>Nothing saved yet</h2><p>Save a discussion to come back to it later.</p></div>'
+          : '<div class="empty"><h2>It’s a little quiet around here.</h2><p>Someone has to start the conversation.</p></div>'
       }
+      ${localStatus()}${reviewDialog()}
     </section>
     <aside class="u-feed-aside"><h2>Find people</h2>${findingPeople()}</aside>
   </div>`);
 }
+function allDiscussions() {
+  const authored = previewContributions()
+    .filter((item) => !item.replyTo)
+    .map((item) => ({
+      ...item,
+      area: item.area ?? "The old web",
+      time: "Just now",
+      score: 0,
+      poll: !!item.choices,
+    }));
+  return [...authored, ...topics];
+}
 function chatList(side = false, archived = false) {
   const previews = uRead("show-previews", true);
-  return inboxRows()
+  const rows =
+    fixture === "long-inbox"
+      ? [
+          ...inboxRows(),
+          ...Array.from({ length: 68 }, (_, index) => ({
+            id: "quiet-reader-" + (index + 1),
+            text: "I’m working through a stack of library books. Have you found anything you’d read twice?",
+            time: "Last week",
+          })),
+          {
+            id: "shoreline-notebook-club",
+            text: "There’s a long answer. I’ll start with the small part that matters.",
+            time: "Last week",
+          },
+        ]
+      : inboxRows();
+  return rows
     .filter((item) => Boolean(item.archived) === archived)
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
     .map((item) => {
@@ -232,13 +293,14 @@ function chatList(side = false, archived = false) {
 }
 function mailbox() {
   const archived = fixture === "archive";
+  const empty = fixture === "empty";
   return layout(
     `<section class="u-mailbox">
     <div class="u-heading-row">${heading(archived ? "Archived chats" : "Chats")}<div>${uIconLink("search", "compose", "Start a chat")}</div></div>
     <label class="visually-hidden" for="chat-search">Search conversations on this device</label>
     <input id="chat-search" type="search" placeholder="Search conversations" autocomplete="off"/>
-    ${archived ? link("chats", "Back to chats", "u-archive-link") : `<a class="u-requests" href="${href("requests")}">${icon("inbox", 19)} <span>Message requests</span><strong>2</strong>${icon("next", 16)}</a>`}
-    <div class="u-chat-list" id="u-chat-list">${chatList(false, archived)}</div>
+    ${archived ? link("chats", "Back to chats", "u-archive-link") : `<a class="u-requests" href="${href("requests")}">${icon("inbox", 19)} <span>Message requests</span><strong>${requestFixtures.filter(([id]) => !uRead("requests", {})[id]).length}</strong>${icon("next", 16)}</a>`}
+    <div class="u-chat-list" id="u-chat-list">${empty ? `<div class="empty"><h2>Not even a hello?</h2><p>Find a friend or meet someone new.</p>${link("search", "Find a friend", "quiet-button")}</div>` : chatList(false, archived)}</div>
     <p class="meta" id="chat-empty" role="status" hidden>No conversations found on this device.</p>
     ${!archived ? link("chats", "Archived chats", "u-archive-link", "archive") : ""}
   </section>`,
@@ -249,7 +311,9 @@ function activeChat() {
   const item = currentContact();
   return chat({
     contact: [item.id[0], item.id, item.text, item.time],
-    aside: `<label for="chat-search" class="visually-hidden">Search conversations on this device</label><input id="chat-search" type="search" placeholder="Search conversations" autocomplete="off"/><div class="u-chat-list" id="u-chat-list">${chatList(true)}</div><p class="meta" id="chat-empty" role="status" hidden>No conversations found on this device.</p><div class="u-side-archive">${link("chats", "Archived chats", "", "archive")}</div>`,
+    sidebarHeading: `<div class="u-chat-brand">${brand("early")}</div>${link("chats", "Chats")}`,
+    history: chatMessages(item).map(privateMessage).join(""),
+    aside: `<label for="chat-search" class="visually-hidden">Search conversations on this device</label><input id="chat-search" type="search" placeholder="Search conversations" autocomplete="off"/><div class="u-chat-list" id="u-chat-list">${chatList(true)}</div><p class="meta" id="chat-empty" role="status" hidden>No conversations found on this device.</p><div class="u-side-archive">${link("chats", "Archived chats", "", "archive")}</div><nav class="u-chat-side-links" aria-label="Chat workspace">${link("early", "Home")}${link("settings", "Settings")}</nav>`,
     title: item.nickname ? `${safe(item.nickname)}` : profileLink(item.id),
     actions: `${link("chat-manage", "Manage conversation", "", item.id)}${link("privacy-chat", "Conversation privacy", "", item.id)}${link("invite", "Invite link")}`,
     draft: item.draft,
@@ -286,69 +350,45 @@ function chatManage() {
 function requestsView() {
   return layout(
     `${link("chats", "Back to chats", "quiet-button")}${heading("Message requests", "Decide who can start a conversation with you.")}
-    ${[
-      ["field-notes", "I liked your discussion about library sales."],
-      ["river-walk", "Are you the person from the community radio thread?"],
-    ]
-      .map(
-        ([person, context]) =>
-          `<article class="u-request"><h2>@${person}</h2><p>${context}</p><div class="button-row">${button("Accept request", 'data-u-request="Accepted"', "button primary")}${button("Decline", 'data-u-request="Declined"')}</div><p role="status"></p></article>`,
-      )
+    ${requestFixtures
+      .map(([person, context]) => {
+        const state = uRead("requests", {})[person];
+        return `<article class="u-request" data-request="${person}"><h2>@${person}</h2><p>${context}</p>
+        ${state ? "" : `<div class="button-row">${button("Accept request", 'data-u-request="Accepted"', "button primary")}${button("Decline", 'data-u-request="Declined"')}</div>`}
+        <p role="status">${state ? state + " in the preview." : ""}</p></article>`;
+      })
       .join("")}`,
     { narrow: true },
   );
 }
 function publicPost() {
   const post =
-    topics.find((item) => item.id === fixture) ||
+    allDiscussions().find((item) => item.id === fixture) ??
     topics[page === "poll" ? 2 : 0];
-  const vote = uRead("vote-" + post.id, 0);
-  const saved = uRead("saved-" + post.id, false);
   const ballot = uRead("ballot-" + post.id, "");
-  const last = uRead("latest-post", null);
-  const replies = {
-    "old-web": [
-      "I still visit an archive of old radio manuals. The best scans have the original owner’s notes written in the margins.",
-      "Those handwritten fixes tell you more about the radio than the manual sometimes.",
-      "A friend maps the little free libraries near her bus route. Every pin has a picture of the door and a note about the books she left.",
-    ],
-    lamp: [
-      "I sewed new handles onto the canvas bag my dad used for his tools. It’s scuffed on every side, but it still carries groceries.",
-      "I like a visible repair. You can tell someone thought the thing was worth keeping.",
-      "I brought a dead reading lamp to a repair café. They showed me how to find the correct replacement switch before I opened it.",
-    ],
-    music: [
-      "The notes. I like seeing who played on a record before following them into another band.",
-      "I found a drummer’s entire catalog that way. The booklet was the best search engine I had.",
-      "A memory. There’s an album I still associate with the train home in the winter.",
-    ],
-  }[post.id];
+  const choices = post.choices ?? [
+    "The liner notes",
+    "A favorite track",
+    "A memory of where I heard it",
+  ];
+  const counts = choices.map(
+    (_, index) =>
+      (post.choices ? 0 : [12, 6, 3][index]) +
+      (ballot === String(index) ? 1 : 0),
+  );
+  const total = counts.reduce((a, b) => a + b, 0);
   return layout(
     `<div class="u-thread">${link("home", "Back to discussions", "quiet-button")}
     <article class="u-full-post">
-      ${postLine(post)}${heading(post.title)}<p class="u-article-copy">${post.text}</p>
-      ${post.context ? `<details class="u-context" open><summary>From the author</summary><p>${post.context}</p></details>` : ""}
-      ${post.poll ? `<form id="u-poll" data-topic="${post.id}"><fieldset><legend>Pick one</legend>${["The liner notes", "A favorite track", "A memory of where I heard it"].map((item, i) => `<label class="u-poll-option"><input type="radio" name="choice" value="${i}" ${ballot === String(i) ? "checked" : ""} required/> <span>${item}</span>${ballot !== "" ? `<span>${[57, 29, 14][i]}%</span>` : ""}</label>`).join("")}</fieldset><button class="button">${ballot !== "" ? "Change vote" : "Vote"}</button><p class="meta">21 votes · Closes tomorrow</p></form>` : ""}
-      <div class="u-actions">
-        <div class="u-voting" role="group" aria-label="Discussion score">
-          ${button(icon("up", 20), 'aria-label="Upvote" data-u-vote="1" aria-pressed="' + (vote === 1) + '"', "icon-control")}
-          <span id="u-score" data-post="${post.id}" data-score="${post.score}">${post.score + vote}</span>
-          ${button(icon("down", 20), 'aria-label="Downvote" data-u-vote="-1" aria-pressed="' + (vote === -1) + '"', "icon-control")}
-        </div>
-        ${button(saved ? "Saved" : "Save", `data-u-save="${post.id}" aria-pressed="${saved}"`, "quiet-button")}
-        ${button("Copy link", "data-share", "quiet-button")}
-        <details class="disclosure"><summary class="icon-control" aria-label="Discussion options">${icon("more")}</summary><div class="menu-panel">${button("Hide discussion", "data-u-hide")}${link("report", "Report discussion")}</div></details>
-      </div>${localStatus()}
+      ${postLine(post)}${heading(safe(post.title))}<p class="u-article-copy">${safe(post.text)}</p>
+      ${post.context ? `<details class="u-context" open><summary>From the author</summary><p>${safe(post.context)}</p></details>` : ""}
+      ${post.poll ? `<form id="u-poll" data-topic="${post.id}"><fieldset><legend>Pick one</legend>${choices.map((item, i) => `<label class="u-poll-option"><input type="radio" name="choice" value="${i}" ${ballot === String(i) ? "checked" : ""} required/><span>${safe(item)}</span><span>${total ? Math.round((100 * counts[i]) / total) : 0}%</span></label>`).join("")}</fieldset><button class="button">${ballot !== "" ? "Change vote" : "Vote"}</button><p class="meta">${total} votes · Closes tomorrow</p></form>` : ""}
+      ${postTools(post, threadReplies(post).length)}
     </article>
-    <section class="u-replies" aria-label="Replies">
+    <section class="u-replies" id="replies" aria-label="Replies">
       <div class="section-head"><h2>Replies</h2>${link("compose", "Write a reply", "quiet-button", "reply-" + post.id)}</div>
-      ${last?.replyTo === post.id ? `<article>${publicByline(last.user)}<p>${safe(last.text)}</p></article>` : ""}
-      <article>${publicByline("secondhand-signal")}<p>${replies[0]}</p>
-        ${link("compose", "Reply", "quiet-button", "reply-" + post.id)}
-        <article class="u-nested">${publicByline("nobody")}<p>${replies[1]}</p></article>
-      </article>
-      <article>${publicByline("northofnothing")}<p>${replies[2]}</p></article>
-    </section>
+      ${renderReplies(post)}
+    </section>${localStatus()}${reviewDialog()}
   </div>`,
     { narrow: true },
   );
@@ -356,21 +396,29 @@ function publicPost() {
 function writePost() {
   const replyTo =
     fixture.startsWith("reply-") &&
-    topics.some((post) => post.id === fixture.slice(6))
+    allDiscussions().some((post) => post.id === fixture.slice(6))
       ? fixture.slice(6)
       : "";
   const isPoll = fixture === "poll";
+  const parent =
+    replyTo &&
+    threadReplies(allDiscussions().find((post) => post.id === replyTo)).some(
+      (reply) => reply.id === params.get("parent"),
+    )
+      ? params.get("parent")
+      : "";
   return layout(
     `<div class="flow u-write">${heading(replyTo ? "Write a reply" : "Start a discussion")}
-    <form id="u-write-post" class="u-form" data-reply="${replyTo}" data-poll="${isPoll}">
+    <form id="u-write-post" class="u-form" data-reply="${replyTo}" data-parent="${parent}" data-poll="${isPoll}">
       ${replyTo ? "" : `<nav class="u-tabs" aria-label="Post format">${link("compose", "Discussion", isPoll ? "" : "selected")}${link("compose", "Poll", isPoll ? "selected" : "", "poll")}</nav><label for="post-title">${isPoll ? "Question" : "Title"}</label><input id="post-title" name="title" maxlength="120" required value="${isPoll ? "" : "What skill did you learn from a neighbor?"}"/>`}
       <label for="post-body">${replyTo ? "Reply" : "Body"}</label>
       <textarea id="post-body" name="body" rows="${replyTo ? 4 : 5}" required>${replyTo ? "" : "A neighbor showed me how to mend a sweater without making the repair invisible. What did someone near you teach you?"}</textarea>
-      ${isPoll ? `<label for="choice-1">Option 1</label><input id="choice-1" name="choice1" required /><label for="choice-2">Option 2</label><input id="choice-2" name="choice2" required />` : ""}
+      ${isPoll ? `<div class="u-form" id="poll-choices"><label for="choice-1">Option 1</label><input id="choice-1" name="choice" required><label for="choice-2">Option 2</label><input id="choice-2" name="choice" required></div>${button("Add option", "data-u-option")}` : ""}
+      ${replyTo ? "" : `<label for="post-topic">Topic</label><select id="post-topic" name="area"><option>The old web</option><option>Making things</option><option>Music</option></select>`}
       ${replyTo ? "" : `<label for="post-context">Context <span class="meta">Optional</span></label><textarea id="post-context" name="context" rows="2" placeholder="What would help readers answer?"></textarea>`}
       <fieldset class="u-identity-choice"><legend>Post as</legend>
-        <label>${avatar("P")} <span>@paper-moon</span> <input type="radio" name="identity" value="paper-moon" ${fixture !== "anonymous" ? "checked" : ""}/></label>
-        <label>${avatar("N")} <span>@nobody</span> <input type="radio" name="identity" value="nobody" ${fixture === "anonymous" ? "checked" : ""}/></label>
+        <label>${avatar("P")} <span>@paper-moon</span> <input type="radio" name="identity" value="paper-moon" ${!fixture.endsWith("anonymous") ? "checked" : ""}/></label>
+        <label>${avatar("N")} <span>@nobody</span> <input type="radio" name="identity" value="nobody" ${fixture.endsWith("anonymous") ? "checked" : ""}/></label>
         <p class="meta">With @nobody, readers see the shared name and avatar. You can still manage the contribution from your account.</p>
       </fieldset>
       <div class="button-row"><button class="button primary">${replyTo ? "Preview reply" : "Preview post"}</button>${link(replyTo ? "thread" : "home", "Cancel", "button", replyTo)}</div>
@@ -380,19 +428,24 @@ function writePost() {
   );
 }
 function myContributions() {
-  const entry = uRead("latest-post", null) || {
-    title: "The quietest seat in the library",
-    text: "A private contribution example.",
-    user: "nobody",
-    example: true,
-  };
+  const entries = previewContributions();
   return layout(
-    `${heading("Your contributions", "Only you can see this account view.")}
-  <article class="u-post">${publicByline(entry.user)}<h2>${safe(entry.title || "Reply")}</h2><p>${safe(entry.text)}</p>
-  ${entry.context ? `<div class="u-context"><strong>From the author</strong><p>${safe(entry.context)}</p></div>` : ""}
-  ${entry.choices ? `<ul>${entry.choices.map((value) => `<li>${safe(value)}</li>`).join("")}</ul>` : ""}
-  ${entry.example ? "" : `<details class="u-context"><summary>Edit contribution</summary><form id="u-edit-post" class="u-form"><label for="edit-body">Body</label><textarea id="edit-body" name="body" required>${safe(entry.text)}</textarea><button class="button">Save edit</button></form></details>${button("Delete preview", "data-u-delete")}`}
-  </article>${localStatus()}`,
+    `${heading("Your contributions", "This is your private author view in the preview.")}
+    ${
+      entries.length
+        ? entries
+            .map(
+              (entry) => `<article class="u-post">${publicByline(entry.user)}
+      <h2>${safe(entry.title || "Reply")}</h2><p>${safe(entry.text)}</p>
+      <details class="u-context"><summary>Edit contribution</summary>
+        <form class="u-form" data-u-edit="${entry.id}"><label for="edit-${entry.id}">Body</label><textarea id="edit-${entry.id}" name="body" required>${safe(entry.text)}</textarea><button class="button">Save edit</button></form>
+      </details>
+      <div class="button-row">${link(entry.replyTo ? "thread" : entry.choices ? "poll" : "thread", "Open discussion", "button", entry.replyTo || entry.id)}${button("Delete preview", `data-u-delete="${entry.id}"`)}</div>
+    </article>`,
+            )
+            .join("")
+        : '<div class="empty"><h2>Your posts and replies will appear here.</h2></div>'
+    }${localStatus()}`,
     { narrow: true },
   );
 }
@@ -416,11 +469,12 @@ function uProfile() {
     : "orbit-17";
   const self = id === "paper-moon";
   const hidden = self && !uRead("show-score", true);
+  const friend = uRead("friends", ["nightglass", "orbit-17"]).includes(id);
   return layout(
     `<div class="u-profile">${avatar(id[0].toUpperCase())}${heading("@" + id)}
     <p>${self ? "Usually somewhere with a notebook." : "I keep notes on the things I make and the things I find."}</p>
-    <div class="u-profile-stats"><span>${self ? "3" : "8"} public discussions</span>${hidden ? "" : `<span><strong>${Math.max(1, self ? -4 : 42)}</strong> contribution score</span>`}</div>
-    <div class="button-row">${self ? link("settings", "Privacy settings", "button") : link("request", "Request a chat", "button", id)}${button("Copy profile link", "data-share")}</div>${localStatus()}
+    <p class="u-join-hint">Interests: ${self ? "The old web, making things" : "Music, the old web"}</p><div class="u-profile-stats"><span>${self ? "3" : "8"} public discussions</span>${hidden ? "" : `<span><strong>${Math.max(1, self ? -4 : 42)}</strong> Upvotes</span>`}</div>
+    <div class="button-row">${self ? link("settings", "Privacy settings", "button") : `${link("request", "Request a chat", "button", id)}${button(friend ? "Remove friend" : "Add friend", `data-u-friend="${id}" aria-pressed="${friend}"`)}`}${button("Copy profile link", "data-share")}</div>${localStatus()}
   </div>`,
     { narrow: true },
   );
@@ -428,45 +482,11 @@ function uProfile() {
 function uSettings() {
   return layout(
     `${heading("Settings")}
-    <section class="u-settings-section"><h2>Public profile</h2><label class="checkbox"><input id="u-show-score" type="checkbox" ${uRead("show-score", true) ? "checked" : ""} />Show my contribution score</label><p>Public profiles show points from contributions made under your username.</p></section>
+    <section class="u-settings-section"><h2>Public profile</h2><label class="checkbox"><input id="u-show-score" type="checkbox" ${uRead("show-score", true) ? "checked" : ""} />Show my upvotes</label><p>Upvotes show the net points from posts you make under your username, with a displayed minimum of 1.</p></section>
     <section class="u-settings-section"><h2>Chats on this device</h2><label class="checkbox"><input id="u-show-previews" type="checkbox" ${uRead("show-previews", true) ? "checked" : ""} />Show message previews in Chats</label>${link("privacy-chat", "Conversation privacy", "quiet-button")}</section>
     <section class="u-settings-section"><h2>Appearance</h2><label for="theme">Theme</label> <select id="theme">${["dark", "light", "system"].map((value) => `<option value="${value}" ${currentTheme === value ? "selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}</select></section>
     ${localStatus()}`,
     { narrow: true },
-  );
-}
-function verifyPerson() {
-  const states = {
-    checking: [
-      "Checking…",
-      "Verification is in progress.",
-      "Show verification result",
-      "failed",
-    ],
-    failed: [
-      "Verification couldn’t finish",
-      "Try again. If it keeps failing, return later.",
-      "Try again",
-      "",
-    ],
-    passed: [
-      "Verification complete",
-      "The example account is ready.",
-      "Preview Home",
-      "",
-    ],
-  };
-  const details = states[fixture];
-  return layout(
-    `<div class="flow u-verify">${heading("Verify you’re human")}
-    ${
-      details
-        ? `<div class="u-verification-state" role="status"><h2>${details[0]}</h2><p>${details[1]}</p></div>${action(fixture === "passed" ? "early" : "verify", details[2], details[3])}`
-        : `<div class="u-verification-state"><p>Complete a quick check before creating your account.</p>${action("verify", "Preview verification", "checking")}</div>${link("verify", "Preview successful verification", "quiet-button", "passed")}`
-    }
-    <p class="meta">Verification example. No external service is contacted.</p>${link("identity", "Back to identity", "quiet-button")}
-  </div>`,
-    { narrow: true, publicPage: true },
   );
 }
 function uMatch() {
@@ -576,7 +596,7 @@ function findingPeopleMode() {
 }
 function privacyChat() {
   return layout(
-    `<div class="flow">${heading("Conversation privacy")}
+    `<div class="flow">${heading("Between the two of you.")}
     <dl class="u-privacy-facts"><dt>Who’s here</dt><dd>You and the other participant. In an anonymous match, usernames are shared only if both people agree.</dd><dt>What’s local</dt><dd>Local unread counts, private notes and nicknames stay on this device in this design.</dd><dt>What copies can remain</dt><dd>The other participant may copy or capture messages, including in an expiring conversation.</dd></dl>
     <div class="button-row">${link("invite", "Invite link and expiry", "button")}${link("restore", "Mutual Restore", "button")}</div>
     <p class="meta">Preview of proposed behavior. These controls do not create or secure a real conversation.</p>
@@ -617,6 +637,9 @@ function uType() {
 }
 const unifiedRoutes = {
   ...screens,
+  components: uComponents,
+  identity: joinView,
+  verify: joinView,
   early: () => uHome(),
   home: () => uHome(true),
   chats: mailbox,
@@ -631,7 +654,7 @@ const unifiedRoutes = {
           ],
           title: "Your match",
           aside: "",
-          banner: `<p class="connection">Usernames are hidden. ${link("match", "Exchange usernames", "", "share")}</p>`,
+          banner: `<p class="connection u-anonymous-banner">Usernames are hidden. ${link("match", "Exchange usernames", "", "share")}</p>`,
           actions: link("privacy-chat", "Conversation privacy"),
         })
       : activeChat(),
@@ -643,14 +666,30 @@ const unifiedRoutes = {
   mine: myContributions,
   profile: uProfile,
   settings: uSettings,
-  verify: verifyPerson,
   match: uMatch,
   "privacy-chat": privacyChat,
   invite: inviteView,
   restore: restoreView,
   type: uType,
 };
+function uComponents() {
+  return layout(
+    `<div class="u-component-study">${heading("Controls")}
+    <section><h2>Actions</h2><div class="button-row">
+      ${action("identity", "Continue")}${link("home", "Secondary action", "button")}${link("landing", '<span aria-hidden="true">[</span> Go decognito <span aria-hidden="true">]</span>', "signature")}
+      <button class="button primary" disabled>Submitting…</button>
+    </div></section>
+    <section><h2>Fields</h2><label for="u-component-input">Username</label><div class="u-entry"><span aria-hidden="true">@</span><input id="u-component-input" value="unknown-stranger"></div>
+    <label class="checkbox"><input type="checkbox"> I understand my username is permanent.</label></section>
+    <section><h2>Discussion actions</h2>${postTools(topics[0], threadReplies(topics[0]).length)}</section>
+    <section><h2>Message</h2>${privateMessage(chatMessages({ id: "orbit-17" })[3])}</section>${localStatus()}${reviewDialog()}
+  </div>`,
+    { narrow: true },
+  );
+}
 const uReview = [
+  ["components", "Reusable controls"],
+  ["chats", "Long conversation list", "long-inbox"],
   ["landing", "Landing"],
   ["early", "Early Home"],
   ["home", "Populated discussions"],
@@ -670,10 +709,9 @@ const uReview = [
   ["profile", "Profile", "paper-moon"],
   ["settings", "Privacy settings"],
   ["identity", "Account creation"],
-  ["verify", "Verification"],
-  ["verify", "Verification loading", "checking"],
-  ["verify", "Verification failure", "failed"],
-  ["verify", "Verification success", "passed"],
+  ["identity", "Onboarding verification retry", "failure"],
+  ["identity", "Onboarding expired verification", "expired"],
+  ["identity", "Onboarding interrupted submission", "interrupted"],
   ["match", "Anonymous introduction", "intro"],
   ["chat", "Anonymous conversation", "anonymous"],
   ["match", "Username exchange", "share"],
@@ -684,7 +722,7 @@ const uReview = [
   ["type", "Typography comparison"],
 ];
 function unifiedReview() {
-  return `<main id="main" class="page narrow u-review">${heading("Decognito design review", "Second iteration. Every interaction uses fictional data.")}
+  return `<main id="main" class="page narrow u-review">${heading("Decognito design review", "Final design refinement. Every interaction uses fictional data.")}
     <nav aria-label="Review screens">${uReview.map(([route, label, state]) => link(route, label, "", state)).join("")}</nav>
     <p><a href="index.html">View the three earlier directions</a></p>
   </main>`;

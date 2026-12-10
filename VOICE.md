@@ -32,6 +32,23 @@ Decognito gives people a name of their own to use in public conversations and, o
 
 Display real activity and successful results. Put fictional profiles, posts, queues and message states in labeled design fixtures. State what a search covers. A public search field may find usernames, discussions and channels. Chat search is available in the chat context and covers history on this device when supported.
 
+## Approved first-time journey
+
+Use these headings and supporting lines in sequence. Keep routine controls literal.
+
+| Screen                  | Approved wording                                                                                                                                                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Landing and username    | **Who are you?** / “Actually, don’t tell us.” On landing, use “No email. No phone number. No real name required.”                                                                                                           |
+| Privacy introduction    | **A little privacy goes a long way.** / “Decognito gives you a place to communicate without requiring your real-world identity. But privacy also depends on what you choose to share.” / **Keep your identities separate.** |
+| Password                | **Got a pen?** / “Your password is your way back into Decognito. If you lose it, we can’t recover your account.” / **Keep it somewhere safe.**                                                                              |
+| Confirmation            | **Once more.** / “Let’s make sure you’ve got your password right.”                                                                                                                                                          |
+| Success                 | **You’re in!**                                                                                                                                                                                                              |
+| Early Home              | **Well, hello stranger.** / “It’s a little quiet around here.” / “Someone has to start the conversation.”                                                                                                                   |
+| Empty or disabled views | **Not even a hello?** for Chats. **A little peace and quiet. Nice.** for Home with discussions turned off.                                                                                                                  |
+| Conversation privacy    | **Between the two of you.** Follow with concrete limits, including the ability to retain copies.                                                                                                                            |
+
+The voice guidance above is approved. Labels beginning with **Preview** are working fixture language and must be replaced only after the corresponding service is validated.
+
 ## Identity and account decisions
 
 | Decision                         | Working copy                                                                                                                                                                        |
@@ -42,7 +59,7 @@ Display real activity and successful results. Put fictional profiles, posts, que
 | Username taken                   | “That username is taken. Try another.” Show it after a confirmed collision.                                                                                                         |
 | Password                         | “Got a pen?” is an optional heading. “Save your password in a password manager. If you lose it, we can’t get your account back.”                                                    |
 | Password requirements            | “Use a unique password or passphrase of at least 20 characters.” Explain common-password rejection when it happens.                                                                 |
-| Password tools                   | **Generate password**, **Show password** / **Hide password**, **Copy password**. “Password generated on this device.” / “Password copied. Save it somewhere safe.”                  |
+| Password tools                   | **Show password** / **Hide password**. Let the browser or the user’s password manager generate and save passwords.                                                                  |
 | Acknowledgement and confirmation | “I’ve saved my password somewhere safe.” / **Confirm password** / “The passwords don’t match.”                                                                                      |
 | Sign-in failure                  | “That username and password didn’t match.” Use one response for either credential so it reveals no additional account information.                                                  |
 | Optional setup                   | “You’re in!” / “Your bio is public. You can add it later.” / “Your interests help you find discussions. Other people can’t see the interests you select here.” / **Skip for now**   |
@@ -53,9 +70,9 @@ Prefer short inline requirements before entry and precise errors after validatio
 ## Public identity, profile and verification
 
 - Use **Post as**, **@username**, and **@nobody** for the identity choice. “With @nobody, readers see the shared name and avatar. You can still manage the contribution from your account.” Apply the same labels to replies and preview which identity will be shown.
-- Use **Contribution score** and **Show my contribution score**. Explain that public profiles show points from contributions made under the permanent username. Keep the displayed profile minimum out of vote feedback. An individual discussion can have a negative score.
+- Use **Upvotes** and **Show my upvotes**. Explain that public profiles show points from contributions made under the permanent username. Keep the displayed profile minimum out of vote feedback. An individual discussion can have a negative score.
 - Use **Verify you’re human**, **Checking…**, **Verification couldn’t finish**, **Try again**, and **Verification complete**. State whether entries remain only when verified. Keep status messages accessible independently of the widget. Provide a way back without asking for a new identity choice.
-- Use **Latest**, **Saved**, **From the author**, and **Solved**. Give vote buttons the accessible names **Upvote** and **Downvote**. Keep poll instructions and author-provided context next to the decision they support.
+- Use **Interests**, **Friends**, **World**, and **Latest** for feed views. Use **Saved**, **From the author**, and **Solved** where relevant. Give vote buttons the accessible names **Upvote** and **Downvote**. Keep poll instructions and author-provided context next to the decision they support.
 
 ## Messaging and introductions
 

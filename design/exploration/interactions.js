@@ -134,6 +134,7 @@ jump?.addEventListener("click", () => {
 });
 composer?.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (unified && document.querySelector("#message-context")) return;
   if (send.disabled) return;
   const pinned = nearEnd();
   const time = new Intl.DateTimeFormat(undefined, {

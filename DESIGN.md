@@ -85,3 +85,11 @@ Explain message storage and Mutual Restore in context. Clearing browser data, de
 The second brief sets the navigation, account rules, shared anonymous identity, score semantics and moderation boundaries. The unified prototype combines a Centered landing, Editorial hierarchy for discussions and a Compact desktop conversation list. Approval is required for the revised design before comprehensive production integration.
 
 Anonymous introductions with mutual identity exchange, temporary links, optional conversation expiry, the privacy panel and Mutual Restore remain design proposals. Define consent, lifecycle, device authorization, retention and failed-state contracts with engineering before implementation. The prototypes use fictional local interactions and provide no security service. See the [review notes](design/exploration/ITERATION-2.md).
+
+## Final screen groups for approval
+
+Flatten the preview chrome from the visual references. Use neutral charcoal with no outer device frame. Give privacy introduction a separate, visible read before credentials. Stack the two privacy groups on phones. The three-step onboarding has a 420 px reading width, a 53 px charcoal input, 50 px silver functional actions and the signature outline on final submission. Confirm username permanence and password retention explicitly. Verification belongs on confirmation. Never suggest an availability or security guarantee from a visual state alone.
+
+Public reading retains Interests, Friends, World and Latest with Saved as its own view. Put direct vote actions and native reaction chips on both cards and replies. Keep deeper branches readable with a bounded indent and an expandable continuation. Copy the canonical discussion link rather than the current feed address. Keep the same neutral @nobody avatar in posts, replies and author tools.
+
+Desktop Chats can use up to 1760 px with a 248–350 px list and natural bubbles. Short threads start closer to the header on desktop. Remove the global tabs in conversation. Keep the mobile tabs fixed to the browser viewport while scrolling and tuck them away while editing text. Use the browser viewport’s safe-area and keyboard behavior together with the accessible focus order. See the [final review checklist](design/exploration/FINAL-REVIEW.md).
