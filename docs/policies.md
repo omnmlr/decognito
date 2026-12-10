@@ -10,7 +10,7 @@ The service stores private individual votes, saved discussions, blocks, channel 
 
 Messages are unavailable in this preview. The intended service would relay only ciphertext with short queue retention. Devices would keep local history. Clearing browser data, losing a device or storage eviction can remove it. Encryption cannot protect against every compromised device or browser app update.
 
-Deleting an identity removes its public profile, posts, reaction and vote rows, sessions, private settings and friendships. Removed replies leave a blank attribution-free place in the thread. The retired name and internal key remain to prevent reassignment. WAL files, backups and copies made by others have separate retention. The owner must confirm the legal basis and retention schedule before launch.
+Deleting an identity removes its public profile, posts, reaction and vote rows, sessions, private settings and friendships. Removed replies leave a blank attribution-free place in the thread. The retired name and internal key remain to prevent reassignment. Reports disappear when the reporter deletes their account or the reported post is deleted. The preview has no separate moderation archive. The service accepts publication retries for 24 hours. Deleting a post clears the retry record’s content fingerprint. Deleting the account clears its retry records. Expired records are removed when the service opens the database or next processes a publication. WAL files, backups and copies made by others have separate retention. The owner must confirm the legal basis and retention schedule before launch.
 
 ## Terms and community principles
 

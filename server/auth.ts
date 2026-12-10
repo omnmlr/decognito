@@ -38,14 +38,6 @@ export function passwordIssue(
     return "Remove control characters from your password.";
   const chars = Array.from(password);
   if (chars.length < 20) return "Use at least 20 characters.";
-  if ((password.match(/\p{Lu}/gu)?.length ?? 0) < 3)
-    return "Use at least three uppercase letters.";
-  if ((password.match(/\p{Ll}/gu)?.length ?? 0) < 3)
-    return "Use at least three lowercase letters.";
-  if ((password.match(/[0-9]/g)?.length ?? 0) < 3)
-    return "Use at least three digits.";
-  if ((password.match(/[\p{P}\p{S}]/gu)?.length ?? 0) < 2)
-    return "Use at least two symbols.";
   const simple = (word: string) => word.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (simple(password).includes(simple(username)))
     return "Leave your username out of your password.";
@@ -98,8 +90,9 @@ export async function verifyPassword(
   digest: string | null | undefined,
   password: string,
 ): Promise<boolean> {
-  const [version, salt, hash] = digest?.split("$") ?? [];
+  const [version, salt, hash, extra] = digest?.split("$") ?? [];
   const valid =
+    extra === undefined &&
     version === "argon2id-v19-65536-3-1" &&
     Boolean(salt && /^[\w-]{22}$/.test(salt)) &&
     Boolean(hash && /^[\w-]{43}$/.test(hash));
@@ -149,7 +142,7 @@ export function admission(now: () => number) {
     const name = key(`${scope}:${id}`);
     let entry = budgets.get(name);
     if (!entry || current >= entry.until) {
-      if (budgets.size >= 12_000) return 60;
+      if (!entry && budgets.size >= 12_000) return 60;
       entry = { count: 0, until: current + window };
       budgets.set(name, entry);
     }
@@ -179,12 +172,7 @@ export function admission(now: () => number) {
     const current = now();
     const id = key(`login:${network}:${device}:${username}`);
     let entry = failures.get(id);
-    if (!entry) {
-      if (failures.size >= 12_000) return { wait: 60, ok: false };
-      entry = { count: 0, until: 0, seen: current, busy: false };
-      failures.set(id, entry);
-    }
-    if (entry.until > current || entry.busy) {
+    if (entry && (entry.until > current || entry.busy)) {
       return {
         wait: Math.max(1, Math.ceil((entry.until - current) / 1000)),
         ok: false,
@@ -194,6 +182,12 @@ export function admission(now: () => number) {
       budget("login-network", network, 40, 10 * minute) ||
       budget("login-user-network", `${network}:${username}`, 15, 10 * minute);
     if (wait) return { wait, ok: false };
+    if (active >= 2) return { wait: 2, ok: false };
+    if (!entry) {
+      if (failures.size >= 12_000) return { wait: 60, ok: false };
+      entry = { count: 0, until: 0, seen: current, busy: false };
+      failures.set(id, entry);
+    }
     entry.busy = true;
     try {
       const ok = await work(operation);
