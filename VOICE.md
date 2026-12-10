@@ -34,21 +34,28 @@ Display real activity and successful results. Put fictional profiles, posts, que
 
 ## Identity and account decisions
 
-| Decision                         | Working copy                                                                                                                                                                                                                |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Eligibility and policies         | “This preview is for adults 18 and over.” Give the privacy, terms and community links visible names and keyboard access. Use a clear acknowledgement control.                                                               |
-| Public username                  | “This is the name people will see. Pick one you don’t use elsewhere. You can’t change it after joining.” / “I understand my username is permanent.”                                                                         |
-| Username requirements            | “Use 3 to 24 characters and start with a letter. Use lowercase letters a to z, digits or underscores. Include two letters next to each other and use single underscores.” Explain reserved names if the server rejects one. |
-| Username taken                   | “That username is taken. Try another.” Show it after a confirmed collision.                                                                                                                                                 |
-| Password                         | “Got a pen?” is an optional heading. “Save your password in a password manager. If you lose it, we can’t get your account back.”                                                                                            |
-| Password requirements            | “Use at least 20 characters, including 3 uppercase letters, 3 lowercase letters, 3 digits and 2 symbols. Leave out your username.” Explain common-password or predictable-pattern rejection when it happens.                |
-| Password tools                   | **Generate password**, **Show password** / **Hide password**, **Copy password**. “Password generated on this device.” / “Password copied. Save it somewhere safe.”                                                          |
-| Acknowledgement and confirmation | “I’ve saved my password somewhere safe.” / **Confirm password** / “The passwords don’t match.”                                                                                                                              |
-| Sign-in failure                  | “That username and password didn’t match.” Use one response for either credential so it reveals no additional account information.                                                                                          |
-| Optional setup                   | “You’re in!” / “Your bio is public. You can add it later.” / “Your interests help you find discussions. Other people can’t see the interests you select here.” / **Skip for now**                                           |
-| Delete identity                  | “This permanently removes your profile and posts and retires @username. Copies other people saved may remain.” / **Permanently delete identity** / **Cancel**                                                               |
+| Decision                         | Working copy                                                                                                                                                                        |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Eligibility and policies         | “This preview is for adults 18 and over.” Give the privacy, terms and community links visible names and keyboard access. Use a clear acknowledgement control.                       |
+| Public username                  | “This is the name people will see. Pick one you don’t use elsewhere. You can’t change it after joining.” / “I understand my username is permanent.”                                 |
+| Username requirements            | “Use 3 to 24 ASCII letters, numbers or single hyphens. Start and end with a letter or number. We’ll save it in lowercase.” / “@nobody is reserved for anonymous posts and replies.” |
+| Username taken                   | “That username is taken. Try another.” Show it after a confirmed collision.                                                                                                         |
+| Password                         | “Got a pen?” is an optional heading. “Save your password in a password manager. If you lose it, we can’t get your account back.”                                                    |
+| Password requirements            | “Use a unique password or passphrase of at least 20 characters.” Explain common-password rejection when it happens.                                                                 |
+| Password tools                   | **Generate password**, **Show password** / **Hide password**, **Copy password**. “Password generated on this device.” / “Password copied. Save it somewhere safe.”                  |
+| Acknowledgement and confirmation | “I’ve saved my password somewhere safe.” / **Confirm password** / “The passwords don’t match.”                                                                                      |
+| Sign-in failure                  | “That username and password didn’t match.” Use one response for either credential so it reveals no additional account information.                                                  |
+| Optional setup                   | “You’re in!” / “Your bio is public. You can add it later.” / “Your interests help you find discussions. Other people can’t see the interests you select here.” / **Skip for now**   |
+| Delete identity                  | “This permanently removes your profile and posts and retires @username. Copies other people saved may remain.” / **Permanently delete identity** / **Cancel**                       |
 
 Prefer short inline requirements before entry and precise errors after validation. Support typing, pasting and password managers. Associate each field with its instruction or error and move focus to the first invalid field at submission. A return from an optional setup step should preserve the distinction between an identity already created and a setup choice still pending.
+
+## Public identity, profile and verification
+
+- Use **Post as**, **@username**, and **@nobody** for the identity choice. “With @nobody, readers see the shared name and avatar. You can still manage the contribution from your account.” Apply the same labels to replies and preview which identity will be shown.
+- Use **Contribution score** and **Show my contribution score**. Explain that public profiles show points from contributions made under the permanent username. Keep the displayed profile minimum out of vote feedback. An individual discussion can have a negative score.
+- Use **Verify you’re human**, **Checking…**, **Verification couldn’t finish**, **Try again**, and **Verification complete**. State whether entries remain only when verified. Keep status messages accessible independently of the widget. Provide a way back without asking for a new identity choice.
+- Use **Latest**, **Saved**, **From the author**, and **Solved**. Give vote buttons the accessible names **Upvote** and **Downvote**. Keep poll instructions and author-provided context next to the decision they support.
 
 ## Messaging and introductions
 
@@ -72,6 +79,10 @@ These are fixture strings and semantic requirements for review. Check each state
 | Shared deletion                   | **Request deletion for everyone** / **Deletion requested** / “Couldn’t complete the deletion request.” Other people may have saved copies. Use **Original message unavailable** when a reply still refers to a removed message.                                                                                                                                    |
 | Device storage                    | “Chat history is stored on this device. Clearing site data, losing your device or using private browsing can make it unavailable.” Show before a device change or in chat settings when this model is verified.                                                                                                                                                    |
 | Mutual Restore                    | “Verify this device before asking @orbit to share their retained history.” / **Request history from @orbit** / “Waiting for @orbit to approve.” On the sender’s side show the verified device and what would be shared before **Share retained history**. Use **Imported history**, **Restore incomplete** or **No history available** as supported by the result. |
+
+Use **Search conversations**, **Message requests**, **Archived chats**, **Pin conversation**, **Mute conversation**, **Private nickname**, **Private note**, and **Show message previews in Chats**. Label unsent content **Draft**. Local unread numbers describe this device and convey no information about the other participant.
+
+For proposed anonymous matching, use **Your match** and **Exchange usernames?**. “If the other person agrees, you’ll each see the other’s permanent username.” Keep expiration and restore language specific about copies and consent.
 
 Matchmaking entry is voluntary. Joining conveys permission to look for an introduction. Starting a chat and allowing later contact require their own consent. **Anywhere** requires a deliberate choice when someone originally asks for shared interests. Never publish a queue participant’s online status. Keep status text out of jokes when the reader could confuse a pending, failed or completed action.
 

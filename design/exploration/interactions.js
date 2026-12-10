@@ -23,11 +23,11 @@ function updateSearch(current = "People") {
     const results = [
       [
         "o",
-        "orbit_17",
+        "orbit-17",
         "I make bread, repair old radios and take the long way home.",
       ],
       ["n", "nightglass", "Collecting good corners of the internet."],
-      ["s", "secondhand_signal", "Making things last a little longer."],
+      ["s", "secondhand-signal", "Making things last a little longer."],
     ].filter(([, user]) => user.includes(query));
     list.innerHTML = results.length
       ? `<h2 class="visually-hidden">People</h2>${results

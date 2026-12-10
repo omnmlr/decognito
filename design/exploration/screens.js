@@ -1,14 +1,17 @@
 "use strict";
 
+const unified = document.documentElement.hasAttribute("data-unified");
 const params = new URLSearchParams(location.search);
 const directions = {
   centered: "Centered",
   editorial: "Editorial",
   compact: "Compact",
 };
-const direction = Object.hasOwn(directions, params.get("d"))
-  ? params.get("d")
-  : "editorial";
+const direction = unified
+  ? "centered"
+  : Object.hasOwn(directions, params.get("d"))
+    ? params.get("d")
+    : "editorial";
 const currentTheme = params.get("theme") || "dark";
 const fixture = params.get("state") || "";
 const page = params.get("screen") || "review";
@@ -50,7 +53,9 @@ const safe = (value) =>
       ],
   );
 const href = (screen, state = "") => {
-  const query = new URLSearchParams({ d: direction, screen });
+  const query = new URLSearchParams(
+    unified ? { screen } : { d: direction, screen },
+  );
   if (state) query.set("state", state);
   if (["light", "system"].includes(currentTheme))
     query.set("theme", currentTheme);
@@ -72,6 +77,7 @@ const button = (label, attrs = "", className = "button") =>
   `<button type="button" class="${className}" ${attrs}>${label}</button>`;
 
 function header(publicPage = false) {
+  if (unified && !publicPage) return unifiedHeader();
   return `<header class="site-header"><div class="site-header-inner">
     ${brand(publicPage ? "landing" : "early")}
     ${
@@ -81,7 +87,7 @@ function header(publicPage = false) {
           ${link("search", icon("search") + "<span>Search</span>", "nav-link nav-search")}
           ${link("chats", icon("chat") + "<span>Chats</span>", "nav-link nav-chats")}
           <details class="disclosure identity-menu"><summary class="icon-control" aria-label="Identity menu" title="Identity menu">${avatar("p")}</summary>
-          <div class="menu-panel">${link("profile", "Your profile", "", "paper_moon")}${link("settings", "Settings")}${link("home", "Discussions")}${link("support", "Support us")}</div></details>
+          <div class="menu-panel">${link("profile", "Your profile", "", "paper-moon")}${link("settings", "Settings")}${link("home", "Discussions")}${link("support", "Support us")}</div></details>
         </nav>`
     }
   </div></header>`;
@@ -101,6 +107,7 @@ function layout(
   return `<div class="layout">${header(publicPage)}
     <main id="main" class="page ${narrow ? "narrow" : ""}">${content}</main>
     ${footerOn ? footer() : ""}
+    ${unified && !publicPage ? unifiedNav() : ""}
   </div>`;
 }
 
@@ -129,9 +136,9 @@ function identity() {
         <p id="permanence">Pick a name you don’t use elsewhere. You can’t change it after joining.</p>
         <label for="example-name">Try an example username</label>
         <select id="example-name" aria-describedby="permanence">
-          <option value="">Choose an example</option><option>paper_moon</option><option>orbit_17</option><option>nightglass</option>
+          <option value="">Choose an example</option><option>paper-moon</option><option>orbit-17</option><option>nightglass</option>
         </select>
-        <details class="inline-detail"><summary>Username rules</summary><p>Use 3 to 24 characters. Start with a letter, include two letters in a row and use only lowercase letters, digits and single underscores.</p></details>
+        <details class="inline-detail"><summary>Username rules</summary><p>Use 3 to 24 ASCII letters, numbers or single hyphens. Start and end with a letter or number. Names are stored in lowercase. @nobody is reserved.</p></details>
         <label class="checkbox"><input id="permanent-name" type="checkbox" /> I understand my username is permanent.</label>
         <details class="inline-detail"><summary>Before you join</summary><p>Your public profile and posts can be seen and copied by anyone. Use a separate username and leave personal details out. Read the ${link("privacy", "privacy notice")}, ${link("terms", "terms")} and ${link("community", "community principles")}.</p></details>
         ${button("Continue", 'data-step="2"', "button primary")}
@@ -139,9 +146,9 @@ function identity() {
       <div data-identity-step="2" hidden>
         <h2>Got a pen?</h2>
         <p>Save your password in a password manager. If you lose it, we can’t get your account back.</p>
-        <p>Use at least 20 characters, including three uppercase letters, three lowercase letters, three digits and two symbols.</p>
+        <p>Use a unique password or passphrase of at least 20 characters.</p>
         <label for="example-password">Example password</label>
-        <div class="field-row"><input id="example-password" class="technical" type="password" value="V7r*HM94yq#foBz62ped" readonly autocomplete="off" />
+        <div class="field-row"><input id="example-password" class="technical" type="password" value="quiet trains pass beneath the river" readonly autocomplete="off" />
         ${button("Show", 'data-show aria-controls="example-password" aria-pressed="false"')}</div>
         <p class="meta">The example is public. Use a different password for a real account.</p>
         <label class="checkbox"><input id="saved-example" type="checkbox" /> I understand I’d need to save my password somewhere safe.</label>
@@ -154,7 +161,7 @@ function identity() {
           <label class="checkbox"><input type="checkbox" /> Making things</label>
           <label class="checkbox"><input type="checkbox" /> The old web</label>
         </fieldset>
-        <div class="button-row">${action("early", "Preview home")}${button("Back", 'data-step="2"')}</div>
+        <div class="button-row">${unified ? action("verify", "Continue to verification") : action("early", "Preview home")}${button("Back", 'data-step="2"')}</div>
       </div>
       ${localStatus()}
     </div>
@@ -174,7 +181,7 @@ const posts = [
     votes: 28,
   },
   {
-    user: "secondhand_signal",
+    user: "secondhand-signal",
     time: "4 hours ago",
     tag: "Making things",
     title: "The satisfaction of fixing something with the wrong tool",
@@ -258,7 +265,7 @@ function match() {
       ],
     ],
     intro: [
-      "Meet @orbit_17",
+      "Meet @orbit-17",
       "You both picked Music. Chat starts when you both accept.",
       [
         action("match", "Accept introduction", "accepted"),
@@ -267,7 +274,7 @@ function match() {
     ],
     accepted: [
       "You accepted.",
-      "Chat will open after @orbit_17 also accepts.",
+      "Chat will open after @orbit-17 also accepts.",
       [
         action("chat", "Preview mutual acceptance"),
         link("match", "Cancel introduction", "button"),
@@ -315,7 +322,7 @@ function search() {
   return layout(
     `${heading("Find someone", "Know their username? Start there.")}
     <form id="search-form" role="search" class="search-form"><label class="visually-hidden" for="query">Search Decognito</label>
-      <div class="field-row">${icon("search")}<input id="query" type="search" spellcheck="false" autocomplete="off" placeholder="Username or discussion" value="${fixture === "empty" ? "no_such_user" : "@orbit"}" /><button class="button primary">Search</button></div>
+      <div class="field-row">${icon("search")}<input id="query" type="search" spellcheck="false" autocomplete="off" placeholder="Username or discussion" value="${fixture === "empty" ? "no-such-user" : "@orbit"}" /><button class="button primary">Search</button></div>
     </form>
     <div class="filters" role="group" aria-label="Result type">${["People", "Discussions", "Interests", "Channels"].map((text) => button(text, `data-search-type="${text}" aria-pressed="${text === "People"}"`, "filter")).join("")}</div>
     <div id="search-results" class="search-results" aria-live="polite"></div>`,
@@ -324,8 +331,8 @@ function search() {
 }
 
 const contacts = [
-  ["o", "orbit_17", "Told you.", "12:15"],
-  ["s", "secondhand_signal", "That’s exactly the lamp I meant.", "Yesterday"],
+  ["o", "orbit-17", "Told you.", "12:15"],
+  ["s", "secondhand-signal", "That’s exactly the lamp I meant.", "Yesterday"],
   ["n", "northofnothing", "I found the name of that record.", "Mon"],
 ];
 function conversations(side = false) {
@@ -356,8 +363,10 @@ function group(who, messages, time = "", status = "") {
     ${time ? `<div class="message-meta"><time>${time}</time>${status ? ` · ${status}` : ""}</div>` : ""}
   </div>`;
 }
-function chat() {
-  const contact = contacts.find((entry) => entry[1] === fixture) || contacts[0];
+function chat(options = {}) {
+  const contact =
+    options.contact ??
+    (contacts.find((entry) => entry[1] === fixture) || contacts[0]);
   const earlier =
     group(
       "incoming",
@@ -409,19 +418,20 @@ function chat() {
         ) +
         group("incoming", ["Told you."]);
   return `<div class="chat-shell">
-    <aside class="chat-side" aria-label="Conversations"><div class="chat-side-title">${link("chats", "Chats")}</div>${conversations(true)}</aside>
+    <aside class="chat-side" aria-label="Conversations"><div class="chat-side-title">${link("chats", "Chats")}</div>${options.aside ?? conversations(true)}</aside>
     <main class="conversation" id="main">
       <header class="conversation-header">
         ${link("chats", icon("back"), "icon-control back-chat").replace("href=", 'aria-label="Back to chats" title="Back to chats" href=')}
-        <h1>${profileLink(contact[1])}</h1>
+        <h1>${options.title ?? profileLink(contact[1])}</h1>
         <details class="disclosure"><summary class="icon-control" aria-label="Conversation options" title="Conversation options">${icon("more")}</summary>
-          <div class="menu-panel">${link("profile", "View profile")}${link("restore", "Restore history")}${link("match", "End chat", "", "ended")}${link("block", "Block")}${link("report", "Report")}</div>
+          <div class="menu-panel">${options.actions ?? link("profile", "View profile")}${link("restore", "Restore history")}${link("match", "End chat", "", "ended")}${link("block", "Block")}${link("report", "Report")}</div>
         </details>
       </header>
+      ${options.banner ?? ""}
       ${fixture === "offline" ? '<p class="connection" role="status">Connection lost. You can still edit your draft.</p>' : ""}
       <div class="history" id="history" role="log" aria-label="Conversation" tabindex="0">
         <p class="day">Today</p>
-        ${contact === contacts[0] ? history : group("incoming", [contact[2]], contact[3])}
+        ${contact[1] === contacts[0][1] ? history : group("incoming", [contact[2]], contact[3])}
         ${fixture === "failed" ? group("outgoing", ["I’ll write it down."], "12:16", 'Couldn’t send · <button type="button" class="inline-button" data-retry>Retry</button>') : ""}
       </div>
       <button type="button" class="jump button" id="jump" hidden>Jump to latest</button>
@@ -431,7 +441,7 @@ function chat() {
             <div class="menu-panel emoji-panel" aria-label="Sample emojis">${["🙂", "😂", "❤️", "👍", "🌒", "🍞", "🫶🏽", "👋"].map((emoji, i) => button(emoji, `data-emoji="${emoji}" aria-label="${["Slight smile", "Tears of joy", "Heart", "Thumbs up", "Crescent moon", "Bread", "Heart hands", "Wave"][i]}"`, "icon-control")).join("")}</div>
           </details>
           <label for="message" class="visually-hidden">Message</label>
-          <textarea id="message" placeholder="Message" rows="1" maxlength="4000">${fixture === "offline" ? "I’ll write down the recipe." : ""}</textarea>
+          <textarea id="message" placeholder="Message" rows="1" maxlength="4000">${fixture === "offline" ? "I’ll write down the recipe." : safe(options.draft ?? "")}</textarea>
         </div>
         <button class="send icon-control" aria-label="Send message" title="Send message" disabled>${icon("send")}</button>
       </form>
@@ -441,7 +451,7 @@ function chat() {
 
 function profile() {
   const profiles = {
-    orbit_17: [
+    "orbit-17": [
       "o",
       "I make bread, repair old radios and take the long way home.",
       "Music · Making things",
@@ -451,7 +461,7 @@ function profile() {
       "Collecting good corners of the internet.",
       "The old web",
     ],
-    secondhand_signal: [
+    "secondhand-signal": [
       "s",
       "Making things last a little longer.",
       "Making things",
@@ -461,15 +471,15 @@ function profile() {
       "I take walks with a notebook and listen to records when I get home.",
       "Music",
     ],
-    paper_moon: [
+    "paper-moon": [
       "p",
       "A small notebook and a lot of bookmarks.",
       "The old web",
     ],
   };
-  const name = Object.hasOwn(profiles, fixture) ? fixture : "orbit_17";
+  const name = Object.hasOwn(profiles, fixture) ? fixture : "orbit-17";
   const [initial, bio, interests] = profiles[name];
-  const isSelf = name === "paper_moon";
+  const isSelf = name === "paper-moon";
   return layout(
     `<div class="profile page-heading">
       ${avatar(initial)}<div><h1 class="handle">@${name}</h1>${meta("Joined December 2026")}</div>
@@ -511,7 +521,7 @@ function thread() {
   return layout(
     `${link("home", icon("back", 16) + " Discussions", "quiet-button")}${discussion(posts[0], true)}${localStatus()}
     <section class="replies" aria-labelledby="replies"><div class="section-head"><h2 id="replies">Replies</h2>${link("compose", "Write a reply", "quiet-button", "reply")}</div>
-      <article class="reply"><div class="post-meta">${profileLink("orbit_17")}<span>·</span><span>1 hour ago</span></div>
+      <article class="reply"><div class="post-meta">${profileLink("orbit-17")}<span>·</span><span>1 hour ago</span></div>
         <p>There’s a site that archives the little instruction booklets that came with old radios. The owner adds a scan every time they find a better copy. Some pages still have handwritten notes from the people who owned the radio.</p>
         <div class="post-actions">${link("compose", "Reply", "", "reply")}</div>
         <article class="reply nested"><div class="post-meta">${profileLink("nightglass")}<span>·</span><span>42 minutes ago</span></div><p>That’s exactly the sort of place I mean. A hand-drawn wiring diagram in the margin would make my day.</p></article>
@@ -563,7 +573,7 @@ function typeSpecimen() {
       .map(
         (name, i) => `<section class="specimen specimen-${i}">
       <h2>${name}</h2><div class="specimen-title">Who are you?<span>Actually, don’t tell us.</span></div>
-      <p>The long way home makes for a better story. @orbit_17 · Il1 O0 B8 rn m · 12:15 · ¿Qué tal? 🌒</p>
+      <p>The long way home makes for a better story. @orbit-17 · Il1 O0 B8 rn m · 12:15 · ¿Qué tal? 🌒</p>
     </section>`,
       )
       .join("")}</div>`,
@@ -605,7 +615,7 @@ function info() {
     ],
     request: [
       "Request a chat",
-      `Ask @${contacts.some((entry) => entry[1] === fixture) || fixture === "nightglass" ? fixture : "orbit_17"} if they’d like to talk. Adding a friend doesn’t automatically open a chat.`,
+      `Ask @${contacts.some((entry) => entry[1] === fixture) || fixture === "nightglass" ? fixture : "orbit-17"} if they’d like to talk. Adding a friend doesn’t automatically open a chat.`,
       "This example uses mutual consent.",
     ],
     report: [
@@ -667,7 +677,7 @@ function review() {
   ];
   return `<main id="main" class="review">
     <h1>Decognito design review</h1>
-    <p>Three directions use the same example people and conversations. The preview uses local files and example interactions.</p>
+    <p><a href="unified.html">Open the second design iteration</a></p><p>Three directions use the same example people and conversations. The preview uses local files and example interactions.</p>
     <div class="review-directions">${Object.entries(directions)
       .map(
         ([key, name]) =>
@@ -716,6 +726,7 @@ document.documentElement.dataset.theme = ["dark", "light", "system"].includes(
   ? currentTheme
   : "dark";
 document.title = `${pages[page] || "Design review"} · Decognito (fixture)`;
-document.querySelector("#app").innerHTML = (
-  Object.hasOwn(screens, page) ? screens[page] : review
-)();
+if (!unified)
+  document.querySelector("#app").innerHTML = (
+    Object.hasOwn(screens, page) ? screens[page] : review
+  )();
