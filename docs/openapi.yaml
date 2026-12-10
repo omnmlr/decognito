@@ -1,0 +1,473 @@
+openapi: 3.1.0
+info:
+  title: Decognito development API
+  version: 1.0.0
+  description: |
+    Same-origin JSON API. Mutations require an exact Origin match. Public reads accept an optional
+    session cookie. Individual votes, saves and subscriptions are viewer-specific. Responses are no-store.
+    Invalid requests return a JSON error string. Rate limits return 429 with Retry-After seconds.
+servers:
+  - url: /api/v1
+paths:
+  /status:
+    get:
+      responses:
+        "200": { description: "Instance status with previewData boolean" }
+  /me:
+    get:
+      responses:
+        "200": { description: "Current account or null, wrapped in account" }
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bio: { type: string, maxLength: 160 }
+                feedEnabled: { type: boolean }
+      responses:
+        "200": { description: "Updated account, wrapped in account" }
+    delete:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { $ref: "#/components/schemas/Password" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /auth/register:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Credentials"
+                - type: object
+                  required: [policy, permanentUsername, savedPassword]
+                  properties:
+                    policy: { const: true }
+                    permanentUsername: { const: true }
+                    savedPassword: { const: true }
+      responses:
+        "201": { description: "Permanent account created, with session cookie" }
+        "409": { description: Username unavailable or already signed in }
+        "422": { description: Username or password policy was rejected }
+  /auth/login:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200": { description: Signed in and issued a new session cookie }
+        "401": { description: Username and password failed to authenticate }
+  /auth/logout:
+    post:
+      security: [{ session: [] }, {}]
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /me/password:
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, next]
+              properties:
+                current: { $ref: "#/components/schemas/Password" }
+                next: { $ref: "#/components/schemas/Password" }
+      responses:
+        "200":
+          {
+            description: Password and current session rotated,
+            other sessions revoked,
+          }
+  /me/sessions:
+    get:
+      security: [{ session: [] }]
+      responses:
+        "200":
+          { description: "Array of session summaries, wrapped in sessions" }
+  /me/sessions/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      security: [{ session: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /channels:
+    get:
+      security: [{ session: [] }, {}]
+      responses:
+        "200":
+          {
+            description: "Curated channels and viewer settings, wrapped in channels",
+          }
+  /channels/{slug}:
+    parameters:
+      - in: path
+        name: slug
+        required: true
+        schema: { type: string, pattern: "^[a-z][a-z-]{1,29}$" }
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subscribed: { type: boolean }
+                pinned: { type: boolean }
+                muted: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /people:
+    get:
+      security: [{ session: [] }, {}]
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string, pattern: "^[a-z0-9_]{0,24}$" }
+      responses:
+        "200": { description: "Up to 12 public profiles, wrapped in people" }
+  /people/{username}:
+    parameters: [{ $ref: "#/components/parameters/Username" }]
+    get:
+      security: [{ session: [] }, {}]
+      responses:
+        "200": { description: "Public profile, wrapped in person" }
+        "404": { description: Profile is unavailable }
+  /people/{username}/friend:
+    parameters: [{ $ref: "#/components/parameters/Username" }]
+    put:
+      security: [{ session: [] }]
+      requestBody: { $ref: "#/components/requestBodies/Active" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /people/{username}/block:
+    parameters: [{ $ref: "#/components/parameters/Username" }]
+    put:
+      security: [{ session: [] }]
+      requestBody: { $ref: "#/components/requestBodies/Active" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /posts:
+    get:
+      security: [{ session: [] }, {}]
+      parameters:
+        - in: query
+          name: view
+          schema:
+            {
+              enum: [interests, friends, world, latest, saved],
+              default: interests,
+            }
+        - in: query
+          name: q
+          schema: { type: string, maxLength: 100 }
+        - in: query
+          name: channel
+          schema: { type: string }
+        - in: query
+          name: author
+          schema: { $ref: "#/components/schemas/Username" }
+        - in: query
+          name: type
+          schema: { $ref: "#/components/schemas/PostType" }
+        - in: query
+          name: status
+          schema: { enum: [solved, unanswered] }
+        - in: query
+          name: sort
+          schema: { enum: [recent, popular] }
+        - $ref: "#/components/parameters/Page"
+      responses:
+        "200": { description: "Page of up to 15 results with posts and next" }
+        "401": { description: A session is required for saved or friends views }
+    post:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PostText"
+                - type: object
+                  required: [type, channels]
+                  properties:
+                    type: { $ref: "#/components/schemas/PostType" }
+                    channels:
+                      {
+                        type: array,
+                        items: { type: string },
+                        minItems: 1,
+                        maxItems: 3,
+                        uniqueItems: true,
+                      }
+                    options:
+                      {
+                        type: array,
+                        items: { type: string, minLength: 1, maxLength: 80 },
+                        minItems: 2,
+                        maxItems: 6,
+                        uniqueItems: true,
+                      }
+                    closesAt: { type: string, format: date-time }
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+  /posts/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      security: [{ session: [] }, {}]
+      responses:
+        "200":
+          {
+            description: "Public discussion with totals and viewer state, wrapped in post",
+          }
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PostText"
+                - type: object
+                  required: [context]
+                  properties:
+                    solved: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "403": { description: The session does not own the post }
+    delete:
+      security: [{ session: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /posts/{id}/vote:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value:
+                  {
+                    enum: [-1, 0, 1],
+                    description: "Downvote, remove vote, or upvote",
+                  }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /posts/{id}/reaction:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active, emoji]
+              properties:
+                active: { type: boolean }
+                emoji: { enum: [👍, ❤️, 😂, 🤔, 🎉, 👀] }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /posts/{id}/choices:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position]
+              properties:
+                position: { type: integer, minimum: 0, maximum: 5 }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "409": { description: The poll has closed }
+  /posts/{id}/preferences:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                saved: { type: boolean }
+                muted: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+  /posts/{id}/reports:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 5, maxLength: 500 }
+      responses:
+        "201": { $ref: "#/components/responses/Done" }
+  /posts/{id}/replies:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      security: [{ session: [] }, {}]
+      parameters: [{ $ref: "#/components/parameters/Page" }]
+      responses:
+        "200":
+          {
+            description: "Chronological page of 50 replies, with replies and next",
+          }
+    post:
+      security: [{ session: [] }]
+      requestBody: { $ref: "#/components/requestBodies/Reply" }
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+  /posts/{id}/replies/{reply}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - in: path
+        name: reply
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      security: [{ session: [] }]
+      requestBody: { $ref: "#/components/requestBodies/Reply" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+    delete:
+      security: [{ session: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-decognito
+      description: Loopback HTTP development uses the decognito cookie name.
+  parameters:
+    Id:
+      in: path
+      name: id
+      required: true
+      schema: { type: string, format: uuid }
+    Username:
+      in: path
+      name: username
+      required: true
+      schema: { $ref: "#/components/schemas/Username" }
+    Page:
+      in: query
+      name: page
+      schema: { type: integer, minimum: 1, maximum: 50, default: 1 }
+  schemas:
+    Username: { type: string, pattern: "^[a-zA-Z][a-zA-Z0-9_]{2,23}$" }
+    Password: { type: string, minLength: 1, maxLength: 256, format: password }
+    Credentials:
+      type: object
+      required: [username, password]
+      properties:
+        username: { $ref: "#/components/schemas/Username" }
+        password: { $ref: "#/components/schemas/Password" }
+    PostType:
+      {
+        enum:
+          [
+            Discussion,
+            Question,
+            Help,
+            Opinion,
+            Resource,
+            Recommendation,
+            Experience,
+            Poll,
+            Random,
+          ],
+      }
+    PostText:
+      type: object
+      required: [title, body]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        context: { type: string, maxLength: 1000 }
+  requestBodies:
+    Active:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [active]
+            properties:
+              active: { type: boolean }
+    Reply:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [body]
+            properties:
+              body: { type: string, minLength: 1, maxLength: 2000 }
+              parent:
+                {
+                  type: string,
+                  format: uuid,
+                  description: "Parent when creating a reply",
+                }
+  responses:
+    Done:
+      description: "Request succeeded"
+      content:
+        application/json:
+          schema:
+            {
+              type: object,
+              required: [ok],
+              properties: { ok: { const: true } },
+            }
+    Created:
+      description: "Created object ID"
+      content:
+        application/json:
+          schema:
+            {
+              type: object,
+              required: [id],
+              properties: { id: { type: string, format: uuid } },
+            }

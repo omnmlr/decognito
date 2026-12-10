@@ -1,0 +1,35 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+
+# Local state, databases and temporary output
+.data/
+.cache/
+tmp/
+*.tmp
+*.log
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Local configuration and credentials
+.env
+.env.*
+!/.env.example
+.envrc
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx

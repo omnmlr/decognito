@@ -1,0 +1,714 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import {
+  channelInput,
+  feedQuery,
+  names,
+  password,
+  postEdit,
+  postInput,
+  registration,
+  replyInput,
+  settingsInput,
+  slug,
+  text,
+  username,
+  uuid,
+} from "../src/contracts.ts";
+import { emojis } from "../src/model.ts";
+import {
+  admission,
+  hashPassword,
+  passwordIssue,
+  sessions,
+  usernameIssue,
+  verifyPassword,
+  type Viewer,
+} from "./auth.ts";
+import { row, rows, transaction } from "./db.ts";
+import {
+  channels,
+  createPost,
+  feed,
+  people,
+  person,
+  post,
+  replies,
+} from "./social.ts";
+
+const minute = 60_000;
+const day = 24 * 60 * minute;
+const credentials = z.object({ current: password, next: password });
+const bool = z.object({ active: z.boolean() });
+const postPrefs = z.object({
+  saved: z.boolean().optional(),
+  muted: z.boolean().optional(),
+});
+type Credential = { id: string; password: string | null };
+export type NetworkBindings = {
+  incoming?: { socket?: { remoteAddress?: string } };
+};
+type NetworkVariables = { network: string };
+
+function fail(
+  status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422,
+  message: string,
+): never {
+  throw new HTTPException(status, { message });
+}
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success)
+    fail(
+      400,
+      result.error.issues[0]?.message ?? "Check the information and try again.",
+    );
+  return result.data;
+}
+
+async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+  if (
+    c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+    "application/json"
+  ) {
+    fail(415, "Send an application/json request.");
+  }
+  const value: unknown = await c.req
+    .json()
+    .catch(() => fail(400, "That JSON could not be read."));
+  return parse(schema, value);
+}
+
+function limited(c: Context, seconds: number) {
+  return c.json(
+    { error: "Too many attempts. Take a moment and try again." },
+    429,
+    { "Retry-After": String(seconds) },
+  );
+}
+
+function account(viewer: Viewer) {
+  const { id, username, bio, feedEnabled } = viewer;
+  return { id, username, bio, feedEnabled };
+}
+
+export function createApp(
+  db: DatabaseSync,
+  origin: string,
+  now = Date.now,
+  breached?: ReadonlySet<string>,
+) {
+  const app = new Hono<{
+    Bindings: NetworkBindings;
+    Variables: NetworkVariables;
+  }>().basePath("/api/v1");
+  const session = sessions(db, origin.startsWith("https:"), now);
+  const limits = admission(now);
+
+  function requireViewer(c: Context) {
+    const viewer = session.read(c);
+    if (!viewer) fail(401, "Sign in to do that.");
+    return viewer;
+  }
+
+  function visiblePost(c: Context, viewer: Viewer) {
+    const id = parse(uuid, c.req.param("id"));
+    const result = post(db, viewer.id, id);
+    if (!result) fail(404, "That discussion is unavailable.");
+    return result;
+  }
+
+  function activeCredential(identity: string) {
+    return row<Credential>(
+      db,
+      "SELECT id, password FROM identities WHERE id = ? AND deleted_at IS NULL",
+      identity,
+    );
+  }
+
+  function verifyCurrent(c: Context, viewer: Viewer, current: string) {
+    const credential = activeCredential(viewer.id);
+    return limits
+      .login(
+        c.get("network") ?? "local",
+        session.browser(c),
+        viewer.username,
+        () => verifyPassword(credential?.password, current),
+      )
+      .then((result) => ({ ...result, credential }));
+  }
+
+  function target(c: Context, viewer: Viewer, allowBlocked: boolean) {
+    const handle = parse(username, c.req.param("username"));
+    const result = row<{ id: string; username: string }>(
+      db,
+      "SELECT id, username FROM identities WHERE username = ? AND deleted_at IS NULL",
+      handle,
+    );
+    if (!result || (!allowBlocked && !person(db, viewer.id, handle)))
+      fail(404, "That identity is unavailable.");
+    if (result.id === viewer.id) fail(422, "Choose another identity.");
+    return result;
+  }
+
+  app.use("*", async (c, next) => {
+    c.set("network", c.env?.incoming?.socket?.remoteAddress ?? "local");
+    c.header("Cache-Control", "no-store");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Robots-Tag", "noindex, nofollow");
+    c.header("Referrer-Policy", "no-referrer");
+    if (
+      !["GET", "HEAD"].includes(c.req.method) &&
+      c.req.header("origin") !== origin
+    ) {
+      fail(403, "This request came from another site.");
+    }
+    await next();
+  });
+  app.use(
+    "*",
+    bodyLimit({
+      maxSize: 20_480,
+      onError: () => fail(413, "This request is too large."),
+    }),
+  );
+  app.use("*", async (c, next) => {
+    const network = c.get("network") ?? "local";
+    const viewer = session.read(c);
+    const wait = ["GET", "HEAD"].includes(c.req.method)
+      ? limits.budget("reads", network, 360, minute)
+      : limits.budget(
+          "writes",
+          viewer?.id ?? network,
+          viewer &&
+            now() -
+              (row<{ created: number }>(
+                db,
+                "SELECT created_at AS created FROM identities WHERE id = ?",
+                viewer.id,
+              )?.created ?? now()) >
+              day
+            ? 100
+            : 35,
+          minute,
+        );
+    if (wait) return limited(c, wait);
+    await next();
+  });
+  app.onError((error, c) => {
+    if (error instanceof HTTPException)
+      return c.json({ error: error.message }, error.status);
+    console.error("Decognito API request failed.");
+    return c.json(
+      { error: "Something went wrong. Try again in a moment." },
+      500,
+    );
+  });
+  app.notFound((c) =>
+    c.json({ error: "That address could not be found." }, 404),
+  );
+
+  app.get("/status", (c) =>
+    c.json({
+      previewData: Boolean(
+        row(db, "SELECT 1 FROM metadata WHERE key = 'demo'"),
+      ),
+    }),
+  );
+  app.get("/me", (c) => {
+    const viewer = session.read(c);
+    return c.json({ account: viewer ? account(viewer) : null });
+  });
+
+  app.post("/auth/register", async (c) => {
+    const input = await body(c, registration);
+    if (session.read(c))
+      fail(409, "Sign out before creating another identity.");
+    const wait = limits.budget(
+      "signup",
+      c.get("network") ?? "local",
+      5,
+      60 * minute,
+    );
+    if (wait) return limited(c, wait);
+    const issue =
+      usernameIssue(input.username) ??
+      passwordIssue(input.username, input.password, breached);
+    if (issue) fail(422, issue);
+    const digest = await limits.work(() => hashPassword(input.password));
+    if (!digest) return limited(c, 2);
+    const id = randomUUID();
+    const token = transaction(db, () => {
+      const inserted = db
+        .prepare(
+          `INSERT INTO identities(id, username, password, created_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(username) DO NOTHING`,
+        )
+        .run(id, input.username, digest, now());
+      if (!inserted.changes)
+        fail(409, "This username is unavailable. Try another.");
+      return session.create(id);
+    });
+    session.attach(c, token);
+    return c.json(
+      { account: { id, username: input.username, bio: "", feedEnabled: true } },
+      201,
+    );
+  });
+
+  app.post("/auth/login", async (c) => {
+    const input = await body(c, names);
+    if (session.read(c)) fail(409, "Sign out before switching identities.");
+    const entry = row<Credential>(
+      db,
+      "SELECT id, password FROM identities WHERE username = ? AND deleted_at IS NULL",
+      input.username,
+    );
+    const result = await limits.login(
+      c.get("network") ?? "local",
+      session.browser(c),
+      input.username,
+      () => verifyPassword(entry?.password, input.password),
+    );
+    if (result.wait) return limited(c, result.wait);
+    if (
+      !result.ok ||
+      !entry ||
+      activeCredential(entry.id)?.password !== entry.password
+    )
+      fail(401, "That username and password didn’t match.");
+    const token = transaction(db, () => session.create(entry.id));
+    session.attach(c, token);
+    return c.json({ ok: true });
+  });
+
+  app.post("/auth/logout", (c) => {
+    const viewer = session.read(c);
+    if (viewer)
+      db.prepare("DELETE FROM sessions WHERE id = ?").run(viewer.session);
+    session.clear(c);
+    return c.json({ ok: true });
+  });
+
+  app.put("/me", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, settingsInput);
+    db.prepare(
+      "UPDATE identities SET bio = COALESCE(?, bio), feed_enabled = COALESCE(?, feed_enabled) WHERE id = ?",
+    ).run(
+      input.bio ?? null,
+      input.feedEnabled === undefined ? null : Number(input.feedEnabled),
+      viewer.id,
+    );
+    return c.json({ account: { ...account(viewer), ...input } });
+  });
+
+  app.get("/me/sessions", (c) => {
+    const viewer = requireViewer(c);
+    const list = rows<{ id: string; createdAt: number; expiresAt: number }>(
+      db,
+      "SELECT id, created_at AS createdAt, expires_at AS expiresAt FROM sessions WHERE identity_id = ? AND expires_at > ? ORDER BY created_at DESC",
+      viewer.id,
+      now(),
+    );
+    return c.json({
+      sessions: list.map((item) => ({
+        ...item,
+        current: item.id === viewer.session,
+      })),
+    });
+  });
+
+  app.delete("/me/sessions/:id", (c) => {
+    const viewer = requireViewer(c);
+    const id = parse(uuid, c.req.param("id"));
+    const result = db
+      .prepare("DELETE FROM sessions WHERE identity_id = ? AND id = ?")
+      .run(viewer.id, id);
+    if (!result.changes) fail(404, "That session is unavailable.");
+    if (viewer.session === id) session.clear(c);
+    return c.json({ ok: true });
+  });
+
+  app.put("/me/password", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, credentials);
+    const issue = passwordIssue(viewer.username, input.next, breached);
+    if (issue) fail(422, issue);
+    const result = await verifyCurrent(c, viewer, input.current);
+    if (result.wait) return limited(c, result.wait);
+    if (!result.ok || !result.credential)
+      fail(401, "The current password didn’t match.");
+    const digest = await limits.work(() => hashPassword(input.next));
+    if (!digest) return limited(c, 2);
+    const token = transaction(db, () => {
+      if (session.read(c)?.session !== viewer.session)
+        fail(401, "Sign in again.");
+      const changed = db
+        .prepare(
+          "UPDATE identities SET password = ? WHERE id = ? AND password = ?",
+        )
+        .run(digest, viewer.id, result.credential?.password ?? null);
+      if (!changed.changes) fail(409, "The password changed. Sign in again.");
+      db.prepare("DELETE FROM sessions WHERE identity_id = ?").run(viewer.id);
+      return session.create(viewer.id);
+    });
+    session.attach(c, token);
+    return c.json({ ok: true });
+  });
+
+  app.delete("/me", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, z.object({ password }));
+    const result = await verifyCurrent(c, viewer, input.password);
+    if (result.wait) return limited(c, result.wait);
+    if (!result.ok) fail(401, "The current password didn’t match.");
+    transaction(db, () => {
+      if (
+        session.read(c)?.session !== viewer.session ||
+        activeCredential(viewer.id)?.password !== result.credential?.password
+      ) {
+        fail(401, "Sign in again.");
+      }
+      for (const table of [
+        "sessions",
+        "channel_settings",
+        "votes",
+        "reactions",
+        "post_settings",
+        "poll_votes",
+      ]) {
+        db.prepare(`DELETE FROM ${table} WHERE identity_id = ?`).run(viewer.id);
+      }
+      for (const table of ["friends", "blocks"]) {
+        db.prepare(`DELETE FROM ${table} WHERE owner = ? OR target = ?`).run(
+          viewer.id,
+          viewer.id,
+        );
+      }
+      db.prepare("DELETE FROM reports WHERE reporter = ?").run(viewer.id);
+      db.prepare("DELETE FROM posts WHERE author = ?").run(viewer.id);
+      db.prepare(
+        "UPDATE replies SET body = '', deleted_at = ? WHERE author = ? AND deleted_at IS NULL",
+      ).run(now(), viewer.id);
+      db.prepare(
+        "UPDATE identities SET password = NULL, bio = '', deleted_at = ?, created_at = 0, feed_enabled = 1 WHERE id = ?",
+      ).run(now(), viewer.id);
+    });
+    session.clear(c);
+    return c.json({ ok: true });
+  });
+
+  app.get("/channels", (c) =>
+    c.json({ channels: channels(db, session.read(c)?.id ?? "") }),
+  );
+  app.put("/channels/:slug", async (c) => {
+    const viewer = requireViewer(c);
+    const channel = parse(slug, c.req.param("slug"));
+    const input = await body(c, channelInput);
+    if (!row(db, "SELECT 1 FROM channels WHERE slug = ?", channel))
+      fail(404, "That channel is unavailable.");
+    const subscribed =
+      input.subscribed === undefined ? null : Number(input.subscribed);
+    const pinned = input.pinned === undefined ? null : Number(input.pinned);
+    const muted = input.muted === undefined ? null : Number(input.muted);
+    db.prepare(
+      `INSERT INTO channel_settings(identity_id, channel, subscribed, pinned, muted)
+      VALUES (?1, ?2, COALESCE(?3,0), COALESCE(?4,0), COALESCE(?5,0))
+      ON CONFLICT(identity_id, channel) DO UPDATE SET
+      subscribed = COALESCE(?3, subscribed), pinned = COALESCE(?4, pinned), muted = COALESCE(?5, muted)`,
+    ).run(viewer.id, channel, subscribed, pinned, muted);
+    return c.json({ ok: true });
+  });
+
+  app.get("/people", (c) => {
+    const q = parse(
+      z
+        .string()
+        .toLowerCase()
+        .regex(/^[a-z0-9_]{0,24}$/),
+      c.req.query("q") ?? "",
+    );
+    return c.json({ people: people(db, session.read(c)?.id ?? "", q) });
+  });
+  app.get("/people/:username", (c) => {
+    const match = person(
+      db,
+      session.read(c)?.id ?? "",
+      parse(username, c.req.param("username")),
+    );
+    if (!match) fail(404, "That identity is unavailable.");
+    return c.json({ person: match });
+  });
+  app.put("/people/:username/friend", async (c) => {
+    const viewer = requireViewer(c);
+    const { active } = await body(c, bool);
+    const match = target(c, viewer, false);
+    if (active) {
+      if (
+        row(
+          db,
+          "SELECT 1 FROM blocks WHERE owner = ? AND target = ?",
+          viewer.id,
+          match.id,
+        )
+      )
+        fail(409, "Unblock this identity first.");
+      db.prepare(
+        "INSERT INTO friends VALUES (?, ?) ON CONFLICT DO NOTHING",
+      ).run(viewer.id, match.id);
+    } else
+      db.prepare("DELETE FROM friends WHERE owner = ? AND target = ?").run(
+        viewer.id,
+        match.id,
+      );
+    return c.json({ ok: true });
+  });
+  app.put("/people/:username/block", async (c) => {
+    const viewer = requireViewer(c);
+    const { active } = await body(c, bool);
+    const match = target(c, viewer, true);
+    transaction(db, () => {
+      if (active) {
+        db.prepare(
+          "INSERT INTO blocks VALUES (?, ?) ON CONFLICT DO NOTHING",
+        ).run(viewer.id, match.id);
+        db.prepare(
+          "DELETE FROM friends WHERE (owner = ?1 AND target = ?2) OR (owner = ?2 AND target = ?1)",
+        ).run(viewer.id, match.id);
+      } else
+        db.prepare("DELETE FROM blocks WHERE owner = ? AND target = ?").run(
+          viewer.id,
+          match.id,
+        );
+    });
+    return c.json({ ok: true });
+  });
+
+  app.get("/posts", (c) => {
+    const viewer = session.read(c);
+    const filters = parse(feedQuery, c.req.query());
+    if (!viewer && ["saved", "friends"].includes(filters.view))
+      fail(401, "Sign in to see this feed.");
+    return c.json(feed(db, viewer?.id ?? "", filters, now()));
+  });
+
+  app.post("/posts", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, postInput);
+    const available = new Set(
+      channels(db, viewer.id).map((channel) => channel.slug),
+    );
+    if (input.channels.some((channel) => !available.has(channel)))
+      fail(422, "Choose an existing channel.");
+    if (
+      input.closesAt &&
+      (Date.parse(input.closesAt) <= now() ||
+        Date.parse(input.closesAt) > now() + 365 * day)
+    ) {
+      fail(422, "Choose a closing time within the next year.");
+    }
+    const wait = limits.budget("posts", viewer.id, 8, 10 * minute);
+    if (wait) return limited(c, wait);
+    const id = createPost(db, viewer.id, input, now());
+    return c.json({ id }, 201);
+  });
+
+  app.get("/posts/:id", (c) => {
+    const match = post(
+      db,
+      session.read(c)?.id ?? "",
+      parse(uuid, c.req.param("id")),
+    );
+    if (!match) fail(404, "That discussion is unavailable.");
+    return c.json({ post: match });
+  });
+  app.put("/posts/:id", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, postEdit);
+    const match = visiblePost(c, viewer);
+    if (match.author !== viewer.username)
+      fail(403, "You can only edit your own posts.");
+    if (match.type === "Poll" && match.title !== input.title)
+      fail(422, "Poll questions stay fixed after posting.");
+    if (input.solved && !["Question", "Help"].includes(match.type))
+      fail(422, "Only questions and help posts can be marked solved.");
+    db.prepare(
+      "UPDATE posts SET title = ?, body = ?, context = ?, solved = COALESCE(?, solved), edited_at = ? WHERE id = ? AND author = ?",
+    ).run(
+      input.title,
+      input.body,
+      input.context,
+      input.solved === undefined ? null : Number(input.solved),
+      now(),
+      match.id,
+      viewer.id,
+    );
+    return c.json({ ok: true });
+  });
+  app.delete("/posts/:id", (c) => {
+    const viewer = requireViewer(c);
+    const match = visiblePost(c, viewer);
+    if (match.author !== viewer.username)
+      fail(403, "You can only delete your own posts.");
+    db.prepare("DELETE FROM posts WHERE id = ? AND author = ?").run(
+      match.id,
+      viewer.id,
+    );
+    return c.json({ ok: true });
+  });
+  app.put("/posts/:id/vote", async (c) => {
+    const viewer = requireViewer(c);
+    const { value } = await body(
+      c,
+      z.object({ value: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
+    );
+    const match = visiblePost(c, viewer);
+    if (match.author === viewer.username)
+      fail(422, "You can’t vote on your own post.");
+    if (value)
+      db.prepare(
+        "INSERT INTO votes VALUES (?, ?, ?) ON CONFLICT(identity_id, post) DO UPDATE SET value = excluded.value",
+      ).run(viewer.id, match.id, value);
+    else
+      db.prepare("DELETE FROM votes WHERE identity_id = ? AND post = ?").run(
+        viewer.id,
+        match.id,
+      );
+    return c.json({ ok: true });
+  });
+  app.put("/posts/:id/reaction", async (c) => {
+    const viewer = requireViewer(c);
+    const { emoji, active } = await body(
+      c,
+      bool.extend({ emoji: z.enum(emojis) }),
+    );
+    const match = visiblePost(c, viewer);
+    if (active)
+      db.prepare(
+        "INSERT INTO reactions VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      ).run(viewer.id, match.id, emoji);
+    else
+      db.prepare(
+        "DELETE FROM reactions WHERE identity_id = ? AND post = ? AND emoji = ?",
+      ).run(viewer.id, match.id, emoji);
+    return c.json({ ok: true });
+  });
+  app.put("/posts/:id/choices", async (c) => {
+    const viewer = requireViewer(c);
+    const { position } = await body(
+      c,
+      z.object({ position: z.number().int().min(0).max(5) }),
+    );
+    const match = visiblePost(c, viewer);
+    if (
+      match.type !== "Poll" ||
+      !match.poll.some((option) => option.position === position)
+    )
+      fail(422, "That option is unavailable.");
+    if (match.closesAt !== null && match.closesAt <= now())
+      fail(409, "Voting has closed.");
+    db.prepare(
+      "INSERT INTO poll_votes VALUES (?, ?, ?) ON CONFLICT(identity_id, post) DO UPDATE SET position = excluded.position",
+    ).run(viewer.id, match.id, position);
+    return c.json({ ok: true });
+  });
+  app.put("/posts/:id/preferences", async (c) => {
+    const viewer = requireViewer(c);
+    const { saved, muted } = await body(c, postPrefs);
+    const match = visiblePost(c, viewer);
+    db.prepare(
+      `INSERT INTO post_settings VALUES (?1, ?2, COALESCE(?3,0), COALESCE(?4,0))
+      ON CONFLICT(identity_id, post) DO UPDATE SET saved = COALESCE(?3, saved), muted = COALESCE(?4, muted)`,
+    ).run(
+      viewer.id,
+      match.id,
+      saved === undefined ? null : Number(saved),
+      muted === undefined ? null : Number(muted),
+    );
+    return c.json({ ok: true });
+  });
+  app.post("/posts/:id/reports", async (c) => {
+    const viewer = requireViewer(c);
+    const { reason } = await body(
+      c,
+      z.object({ reason: z.string().trim().min(5).max(500) }),
+    );
+    const match = visiblePost(c, viewer);
+    const wait = limits.budget("reports", viewer.id, 5, 60 * minute);
+    if (wait) return limited(c, wait);
+    db.prepare(
+      "INSERT INTO reports VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    ).run(viewer.id, match.id, reason, now());
+    return c.json({ ok: true }, 201);
+  });
+  app.get("/posts/:id/replies", (c) => {
+    const viewer = session.read(c)?.id ?? "";
+    const id = parse(uuid, c.req.param("id"));
+    if (!post(db, viewer, id)) fail(404, "That discussion is unavailable.");
+    const page = parse(
+      z.coerce.number().int().min(1).max(50),
+      c.req.query("page") ?? "1",
+    );
+    const list = replies(db, viewer, id, page);
+    return c.json({
+      replies: list.slice(0, 50),
+      next: list.length > 50 && page < 50,
+    });
+  });
+  app.post("/posts/:id/replies", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, replyInput);
+    const match = visiblePost(c, viewer);
+    if (
+      input.parent &&
+      !row(
+        db,
+        `SELECT 1 FROM replies r WHERE r.post = ? AND r.id = ? AND r.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE (owner = ?3 AND target = r.author) OR (target = ?3 AND owner = r.author))`,
+        match.id,
+        input.parent,
+        viewer.id,
+      )
+    ) {
+      fail(422, "That reply is unavailable.");
+    }
+    const id = randomUUID();
+    db.prepare(
+      "INSERT INTO replies(id, post, parent, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(id, match.id, input.parent ?? null, viewer.id, input.body, now());
+    return c.json({ id }, 201);
+  });
+  app.put("/posts/:id/replies/:reply", async (c) => {
+    const viewer = requireViewer(c);
+    const input = await body(c, z.object({ body: text(2000) }));
+    const match = visiblePost(c, viewer);
+    const id = parse(uuid, c.req.param("reply"));
+    const changed = db
+      .prepare(
+        "UPDATE replies SET body = ?, edited_at = ? WHERE post = ? AND id = ? AND author = ? AND deleted_at IS NULL",
+      )
+      .run(input.body, now(), match.id, id, viewer.id);
+    if (!changed.changes) fail(404, "That reply is unavailable.");
+    return c.json({ ok: true });
+  });
+  app.delete("/posts/:id/replies/:reply", (c) => {
+    const viewer = requireViewer(c);
+    const match = visiblePost(c, viewer);
+    const id = parse(uuid, c.req.param("reply"));
+    const changed = db
+      .prepare(
+        "UPDATE replies SET body = '', deleted_at = ? WHERE post = ? AND id = ? AND author = ? AND deleted_at IS NULL",
+      )
+      .run(now(), match.id, id, viewer.id);
+    if (!changed.changes) fail(404, "That reply is unavailable.");
+    return c.json({ ok: true });
+  });
+
+  return app;
+}

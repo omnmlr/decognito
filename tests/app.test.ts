@@ -1,0 +1,520 @@
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../server/app.ts";
+import {
+  admission,
+  hashPassword,
+  passwordIssue,
+  verifyPassword,
+} from "../server/auth.ts";
+import { openDatabase, row } from "../server/db.ts";
+import type { Account, Person, Post, Reply } from "../src/model.ts";
+
+const origin = "https://decognito.test";
+const secret = "Z7a!!yRQz5NmeL#U43?qqv";
+const replacement = "U43?qqvX&8pkR5DLz72mW$";
+let now: number;
+let db: ReturnType<typeof openDatabase>;
+let app: ReturnType<typeof createApp>;
+
+beforeEach(() => {
+  now = Date.UTC(2026, 10, 9, 12);
+  db = openDatabase(":memory:");
+  app = createApp(db, origin, () => now);
+});
+afterEach(() => db.close());
+
+function call(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  cookie = "",
+  source = origin,
+) {
+  const headers = new Headers({ Origin: source, Cookie: cookie });
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+  return app.request(
+    origin + "/api/v1" + path,
+    {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+    { incoming: { socket: { remoteAddress: "192.0.2.1" } } },
+  );
+}
+
+async function register(username: string) {
+  const response = await call("/auth/register", "POST", {
+    username,
+    password: secret,
+    policy: true,
+    permanentUsername: true,
+    savedPassword: true,
+  });
+  expect(response.status).toBe(201);
+  const header = response.headers.get("set-cookie") ?? "";
+  expect(header).toMatch(/^__Host-decognito=/);
+  for (const attr of ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"])
+    expect(header.split("; ")).toContain(attr);
+  const payload = (await response.json()) as { account: Account };
+  return {
+    ...payload.account,
+    cookie: response.headers.get("set-cookie")!.split(";")[0]!,
+  };
+}
+
+const postData = {
+  title: "Field notes on a quiet evening",
+  body: "A thing worth discussing. <script>fake</script>",
+  context: "Useful background",
+  type: "Question",
+  channels: ["life", "technology"],
+};
+
+async function publish(cookie: string, overrides = {}) {
+  const result = await call(
+    "/posts",
+    "POST",
+    { ...postData, ...overrides },
+    cookie,
+  );
+  expect(result.status).toBe(201);
+  return ((await result.json()) as { id: string }).id;
+}
+
+describe("identity boundaries", () => {
+  it("case-folds uniqueness, blocks cross-origin changes, and retires a deleted name", async () => {
+    const owner = await register("MoonWare");
+    expect(owner.username).toBe("moonware");
+    expect(
+      (
+        await call(
+          "/me",
+          "PUT",
+          { bio: "cross origin" },
+          owner.cookie,
+          "https://other.test",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await call("/me", "PUT", { bio: "Visible bio" }, owner.cookie)).status,
+    ).toBe(200);
+    expect(
+      (await call("/me", "DELETE", { password: secret }, owner.cookie)).status,
+    ).toBe(200);
+    expect((await call("/people/moonware")).status).toBe(404);
+    expect((await call("/me", "GET", undefined, owner.cookie)).status).toBe(
+      200,
+    );
+    expect(
+      await (await call("/me", "GET", undefined, owner.cookie)).json(),
+    ).toEqual({ account: null });
+    expect(
+      (
+        await call("/auth/register", "POST", {
+          username: "MOONWARE",
+          password: secret,
+          policy: true,
+          permanentUsername: true,
+          savedPassword: true,
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      row(
+        db,
+        "SELECT password, bio, created_at FROM identities WHERE id = ?",
+        owner.id,
+      ),
+    ).toEqual({
+      password: null,
+      bio: "",
+      created_at: 0,
+    });
+  });
+
+  it("commits only one account when normalized usernames are registered concurrently", async () => {
+    const form = {
+      password: secret,
+      policy: true,
+      permanentUsername: true,
+      savedPassword: true,
+    };
+    const responses = await Promise.all(
+      ["MoonWare", "moonware"].map((username) =>
+        call("/auth/register", "POST", { ...form, username }),
+      ),
+    );
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      201, 409,
+    ]);
+    expect(row(db, "SELECT COUNT(*) AS count FROM identities")).toEqual({
+      count: 1,
+    });
+    expect(row(db, "SELECT COUNT(*) AS count FROM sessions")).toEqual({
+      count: 1,
+    });
+  });
+
+  it("requires acknowledgements and rejects a username-derived password", async () => {
+    expect(
+      (
+        await call("/auth/register", "POST", {
+          username: "moonware",
+          password: secret,
+          policy: false,
+        })
+      ).status,
+    ).toBe(400);
+    expect(passwordIssue("moonware", `moonware${secret}`)).toMatch(/username/);
+    expect(
+      passwordIssue("moonware", "Password123!!!Password123!!!Password123!!!"),
+    ).toMatch(/common pattern/);
+    expect(passwordIssue("moonware", secret)).toBeUndefined();
+    const corpus = new Set([createHash("sha256").update(secret).digest("hex")]);
+    expect(passwordIssue("moonware", secret, corpus)).toMatch(
+      /known or commonly used/,
+    );
+  });
+
+  it("uses randomized Argon2id hashes and gives the same failure for unknown usernames", async () => {
+    const first = await hashPassword(secret);
+    const second = await hashPassword(secret);
+    expect(first).not.toBe(second);
+    expect(await verifyPassword(first, secret)).toBe(true);
+    expect(await verifyPassword(second, replacement)).toBe(false);
+    await register("moonware");
+    const unknown = await call("/auth/login", "POST", {
+      username: "unknownuser",
+      password: replacement,
+    });
+    const bad = await call("/auth/login", "POST", {
+      username: "moonware",
+      password: replacement,
+    });
+    expect(unknown.status).toBe(401);
+    expect(bad.status).toBe(401);
+    expect(await unknown.json()).toEqual(await bad.json());
+  });
+
+  it("revokes only the requested session, rotates after password change and expires credentials", async () => {
+    const owner = await register("moonware");
+    const other = await register("pebble");
+    const login = await call("/auth/login", "POST", {
+      username: owner.username,
+      password: secret,
+    });
+    expect(login.status).toBe(200);
+    const old = login.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("__Host-decognito="))!
+      .split(";")[0]!;
+    const list = (await (
+      await call("/me/sessions", "GET", undefined, owner.cookie)
+    ).json()) as {
+      sessions: { id: string; current: boolean }[];
+    };
+    expect(list.sessions).toHaveLength(2);
+    const otherSession = list.sessions.find((item) => !item.current)!;
+    expect(
+      (
+        await call(
+          `/me/sessions/${otherSession.id}`,
+          "DELETE",
+          undefined,
+          other.cookie,
+        )
+      ).status,
+    ).toBe(404);
+    const changed = await call(
+      "/me/password",
+      "PUT",
+      { current: secret, next: replacement },
+      owner.cookie,
+    );
+    expect(changed.status).toBe(200);
+    const fresh = changed.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("__Host-decognito="))!
+      .split(";")[0]!;
+    for (const cookie of [old, owner.cookie]) {
+      expect(
+        await (await call("/me", "GET", undefined, cookie)).json(),
+      ).toEqual({ account: null });
+    }
+    expect((await call("/me/sessions", "GET", undefined, fresh)).status).toBe(
+      200,
+    );
+    now += 31 * 86_400_000;
+    expect((await call("/me/sessions", "GET", undefined, fresh)).status).toBe(
+      401,
+    );
+  });
+
+  it("applies the exact cooldown sequence on one browser lane without a username-only lock", async () => {
+    const limiter = admission(() => now);
+    const invalid = async () => false;
+    const attempt = () => limiter.login("network", "one", "moonware", invalid);
+    for (let index = 0; index < 3; index++)
+      expect(await attempt()).toEqual({ ok: false, wait: 0 });
+    expect((await attempt()).wait).toBe(300);
+    expect(
+      await limiter.login("network", "two", "moonware", async () => true),
+    ).toEqual({ ok: true, wait: 0 });
+    now += 300_000;
+    expect((await attempt()).wait).toBe(0);
+    expect((await attempt()).wait).toBe(0);
+    expect((await attempt()).wait).toBe(3600);
+    now += 3_600_000;
+    expect((await attempt()).wait).toBe(0);
+    expect((await attempt()).wait).toBe(3600);
+    now += 3_600_000;
+    expect(
+      (await limiter.login("network", "one", "moonware", async () => true)).ok,
+    ).toBe(true);
+    expect((await attempt()).wait).toBe(0);
+  });
+
+  it("bounds simultaneous expensive work", async () => {
+    const limiter = admission(() => now);
+    let release!: () => void;
+    const waiting = new Promise<boolean>((resolve) => {
+      release = () => resolve(true);
+    });
+    const first = limiter.login("network", "one", "moonware", () => waiting);
+    const second = limiter.login("network", "two", "moonware", () => waiting);
+    expect(
+      (await limiter.login("network", "one", "moonware", () => waiting)).wait,
+    ).toBe(1);
+    expect(
+      (await limiter.login("network", "three", "moonware", () => waiting)).wait,
+    ).toBe(2);
+    release();
+    expect((await first).ok).toBe(true);
+    expect((await second).ok).toBe(true);
+  });
+});
+
+describe("public discussions", () => {
+  it("keeps saves, interest preferences and individual votes private and restricts edits", async () => {
+    const creator = await register("moonware");
+    const reader = await register("paperclip");
+    const id = await publish(creator.cookie);
+    expect(
+      (await call(`/posts/${id}`, "PUT", postData, reader.cookie)).status,
+    ).toBe(403);
+    expect(
+      (await call(`/posts/${id}`, "DELETE", undefined, reader.cookie)).status,
+    ).toBe(403);
+    expect(
+      (await call(`/posts/${id}/vote`, "PUT", { value: 1 }, reader.cookie))
+        .status,
+    ).toBe(200);
+    expect(
+      (await call(`/posts/${id}/vote`, "PUT", { value: 1 }, reader.cookie))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          `/posts/${id}/preferences`,
+          "PUT",
+          { saved: true },
+          reader.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          "/channels/art",
+          "PUT",
+          { subscribed: true, pinned: true },
+          reader.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    const publicPost = (
+      (await (await call(`/posts/${id}`)).json()) as { post: Post }
+    ).post;
+    expect(publicPost).toMatchObject({
+      score: 1,
+      vote: 0,
+      saved: false,
+      channels: ["life", "technology"],
+    });
+    const readerProfile = (
+      (await (await call("/people/paperclip")).json()) as { person: Person }
+    ).person;
+    expect(readerProfile.channels).toEqual([]);
+    const saved = (await (
+      await call("/posts?view=saved", "GET", undefined, reader.cookie)
+    ).json()) as { posts: Post[] };
+    expect(saved.posts[0]).toMatchObject({ id, vote: 1, saved: true });
+    expect((await call("/posts?view=saved")).status).toBe(401);
+  });
+
+  it("keeps polls distinct from regular votes, fixes the question and honours closing", async () => {
+    const author = await register("moonware");
+    const reader = await register("paperclip");
+    const id = await publish(author.cookie, {
+      type: "Poll",
+      options: ["One", "Two"],
+      closesAt: new Date(now + 60_000).toISOString(),
+    });
+    await Promise.all(
+      [0, 1, 1, 0].map(async (position) => {
+        expect(
+          (
+            await call(
+              `/posts/${id}/choices`,
+              "PUT",
+              { position },
+              reader.cookie,
+            )
+          ).status,
+        ).toBe(200);
+      }),
+    );
+    const result = (await (await call(`/posts/${id}`)).json()) as {
+      post: Post;
+    };
+    expect(result.post.score).toBe(0);
+    expect(
+      result.post.poll.reduce((sum, option) => sum + option.votes, 0),
+    ).toBe(1);
+    expect(result.post.poll.some((option) => option.active)).toBe(false);
+    expect(
+      (
+        await call(
+          `/posts/${id}`,
+          "PUT",
+          { ...postData, title: "Replaced question" },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(422);
+    now += 60_000;
+    expect(
+      (
+        await call(
+          `/posts/${id}/choices`,
+          "PUT",
+          { position: 1 },
+          reader.cookie,
+        )
+      ).status,
+    ).toBe(409);
+  });
+
+  it("enforces asymmetric and mutual friendship plus two-way authenticated blocking", async () => {
+    const author = await register("moonware");
+    const reader = await register("paperclip");
+    const id = await publish(author.cookie);
+    const friend = (name: string, cookie: string) =>
+      call(`/people/${name}/friend`, "PUT", { active: true }, cookie);
+    expect((await friend(author.username, reader.cookie)).status).toBe(200);
+    const getProfile = async () =>
+      (
+        (await (
+          await call("/people/moonware", "GET", undefined, reader.cookie)
+        ).json()) as { person: Person }
+      ).person;
+    expect(await getProfile()).toMatchObject({
+      friends: 1,
+      added: true,
+      mutual: false,
+    });
+    expect((await friend(reader.username, author.cookie)).status).toBe(200);
+    expect(await getProfile()).toMatchObject({
+      friends: 1,
+      added: true,
+      mutual: true,
+    });
+    expect(
+      (
+        await call(
+          "/people/paperclip/block",
+          "PUT",
+          { active: true },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await call(`/posts/${id}`, "GET", undefined, reader.cookie)).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies`,
+          "POST",
+          { body: "Should be refused" },
+          reader.cookie,
+        )
+      ).status,
+    ).toBe(404);
+    expect((await call(`/posts/${id}`)).status).toBe(200);
+    expect((await friend(author.username, reader.cookie)).status).toBe(404);
+  });
+
+  it("indexes replies, preserves children of removed replies and removes deleted posts from FTS", async () => {
+    const author = await register("moonware");
+    const reader = await register("paperclip");
+    const id = await publish(author.cookie);
+    const reply = await call(
+      `/posts/${id}/replies`,
+      "POST",
+      { body: "Gardenias by the gate" },
+      reader.cookie,
+    );
+    expect(reply.status).toBe(201);
+    const { id: parent } = (await reply.json()) as { id: string };
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies`,
+          "POST",
+          { body: "Good to know", parent },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(201);
+    async function search(q: string) {
+      return ((await (await call(`/posts?q=${q}`)).json()) as { posts: Post[] })
+        .posts;
+    }
+    expect(await search("Gardenias")).toHaveLength(1);
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${parent}`,
+          "DELETE",
+          undefined,
+          reader.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    const replies = (
+      (await (await call(`/posts/${id}/replies`)).json()) as {
+        replies: Reply[];
+      }
+    ).replies;
+    expect(replies).toHaveLength(2);
+    expect(replies.find((reply) => reply.id === parent)).toMatchObject({
+      author: null,
+      body: "",
+    });
+    expect(replies.find((reply) => reply.parent === parent)?.body).toBe(
+      "Good to know",
+    );
+    expect(await search("Gardenias")).toHaveLength(0);
+    expect(await search("Field")).toHaveLength(1);
+    expect(
+      (await call(`/posts/${id}`, "DELETE", undefined, author.cookie)).status,
+    ).toBe(200);
+    expect(await search("Field")).toHaveLength(0);
+  });
+});

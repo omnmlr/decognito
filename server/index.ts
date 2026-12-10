@@ -1,0 +1,104 @@
+import { readFileSync, statSync } from "node:fs";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import { compress } from "hono/compress";
+import { createApp, type NetworkBindings } from "./app.ts";
+import { openDatabase } from "./db.ts";
+
+const port = Number(process.env.PORT ?? "3000");
+const host = process.env.HOST ?? "127.0.0.1";
+const origin = new URL(
+  process.env.DECOGNITO_ORIGIN ?? `http://localhost:${port}`,
+);
+const local = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+if (
+  (!local && origin.protocol !== "https:") ||
+  origin.href !== origin.origin + "/" ||
+  origin.username ||
+  origin.password
+) {
+  throw new Error(
+    "DECOGNITO_ORIGIN must be an HTTPS origin or a local HTTP origin.",
+  );
+}
+if (!local && process.env.DECOGNITO_DEV === "1")
+  throw new Error("Use a local origin in development.");
+if (local && !["localhost", "127.0.0.1", "::1"].includes(host)) {
+  throw new Error("Use a loopback bind for local HTTP.");
+}
+process.umask(0o077);
+
+const db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
+const blocklist = process.env.DECOGNITO_PASSWORD_BLOCKLIST;
+let breached: Set<string> | undefined;
+if (blocklist) {
+  const file = statSync(blocklist);
+  if (!file.isFile() || file.size > 8 * 1024 * 1024)
+    throw new Error(
+      "The password blocklist must be a regular file up to 8 MiB.",
+    );
+  const hashes = readFileSync(blocklist, "utf8")
+    .split(/\r?\n/)
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  if (
+    !hashes.length ||
+    !hashes.every((value) => /^[a-f0-9]{64}$/.test(value))
+  ) {
+    throw new Error(
+      "The password blocklist must contain one SHA-256 hex digest per line.",
+    );
+  }
+  breached = new Set(hashes);
+}
+const api = createApp(db, origin.origin, Date.now, breached);
+const app = new Hono<{ Bindings: NetworkBindings }>();
+const development = process.env.DECOGNITO_DEV === "1";
+const shell = development ? "" : readFileSync("dist/index.html", "utf8");
+
+app.use("*", async (c, next) => {
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Robots-Tag", "noindex, nofollow");
+  c.header("Referrer-Policy", "no-referrer");
+  c.header("X-Frame-Options", "DENY");
+  c.header(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=()",
+  );
+  c.header(
+    "Content-Security-Policy",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+  );
+  if (!local) c.header("Strict-Transport-Security", "max-age=31536000");
+  await next();
+});
+
+app.all("/api/*", (c) => {
+  // Socket address only. Forwarding headers are untrusted until deployed behind an explicit proxy boundary.
+  return api.fetch(c.req.raw, c.env);
+});
+app.use("*", (c, next) =>
+  c.req.path.startsWith("/api/") ? next() : compress()(c, next),
+);
+app.use(
+  "/assets/*",
+  serveStatic({
+    root: "./dist",
+    onFound: (_, c) =>
+      c.header("Cache-Control", "public, max-age=31536000, immutable"),
+  }),
+);
+app.use("/brand/*", serveStatic({ root: "./dist" }));
+app.use("/third-party-notices.txt", serveStatic({ root: "./dist" }));
+app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
+app.get("*", (c) => {
+  if (development || !c.req.header("accept")?.includes("text/html"))
+    return c.notFound();
+  c.header("Cache-Control", "no-store");
+  return c.html(shell);
+});
+
+serve({ fetch: app.fetch, port, hostname: host }, ({ address, port }) => {
+  console.info(`Decognito listening on ${address}:${port}`);
+});
