@@ -23,6 +23,7 @@ export const reservedNames = [
   "moderator",
   "moderators",
   "mods",
+  "nobody",
   "official",
   "register",
   "root",

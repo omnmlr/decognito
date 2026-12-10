@@ -2,27 +2,27 @@
   import {
     ArrowLeft,
     ArrowRight,
-    Copy,
+    Check,
     Eye,
     EyeOff,
-    Shuffle,
+    Info,
+    ShieldCheck,
   } from "@lucide/svelte";
-  import { usernameIssue, usernameGuidance } from "./usernames";
-  import { message, request } from "./api";
+  import { tick } from "svelte";
+  import { ApiError, message, request } from "./api";
   import type { Account, Channel } from "./model";
+  import { usernameIssue } from "./usernames";
 
   let {
     mode,
     channels,
     registered,
     finish,
-    switchMode,
   }: {
     mode: "join" | "signin";
     channels: Channel[];
     registered: (account: Account) => void;
     finish: (account: Account) => void;
-    switchMode: (mode: "join" | "signin") => void;
   } = $props();
 
   let step = $state(0);
@@ -33,379 +33,571 @@
   let permanentUsername = $state(false);
   let savedPassword = $state(false);
   let show = $state(false);
+  let showConfirmation = $state(false);
   let busy = $state(false);
   let error = $state("");
-  let notice = $state("");
+  let errorElement = $state<HTMLElement>();
+  let stageHeading = $state<HTMLElement>();
+  let created = $state<Account | null>(null);
   let bio = $state("");
   let selected = $state<string[]>([]);
-  let created = $state<Account | null>(null);
-  const stages = [
-    "Before you begin",
-    "Pick a name",
-    "Protect your identity",
-    "One last check",
-    "Make it yours",
-    "What are you into?",
+  let editingSetup = $state(false);
+  let checking = $state(false);
+  let registrationInterrupted = $state(false);
+
+  const privacyNo = [
+    "Your real name",
+    "Your email address",
+    "Your phone number",
+    "Your contact list",
   ];
-
-  function draw(max: number) {
-    const range = 2 ** 32;
-    const ceiling = range - (range % max);
-    const bytes = new Uint32Array(1);
-    do {
-      crypto.getRandomValues(bytes);
-    } while (bytes[0]! >= ceiling);
-    return bytes[0]! % max;
-  }
-
-  function generate() {
-    const groups = [
-      "ABCDEFGHJKLMNPQRSTUVWXYZ",
-      "abcdefghijkmnopqrstuvwxyz",
-      "23456789",
-      "!@#$%&*+-?",
-    ];
-    const all = groups.join("");
-    const chars = groups.flatMap((group) =>
-      Array.from({ length: 3 }, () => group[draw(group.length)]!),
+  const privacyLimits = [
+    "Public posts and replies can be copied.",
+    "People can retain what you send.",
+    "Connection information may be visible to the service and its infrastructure providers.",
+    "Passwords cannot be recovered.",
+  ];
+  const formatIssue = $derived(
+    username && mode === "join" && step === 1
+      ? usernameIssue(username)
+      : undefined,
+  );
+  const strength = $derived.by(() => {
+    if (!password) return { level: 0, label: "Strength estimate" };
+    if (Array.from(password).length < 20)
+      return { level: 1, label: "Too short" };
+    const points = Array.from(password.toLowerCase());
+    const distinct = new Set(points).size;
+    const words = new Set(
+      password
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean),
     );
-    while (chars.length < 28) chars.push(all[draw(all.length)]!);
-    for (let index = chars.length - 1; index > 0; index--) {
-      const other = draw(index + 1);
-      [chars[index], chars[other]] = [chars[other]!, chars[index]!];
-    }
-    password = chars.join("");
-    savedPassword = false;
-    show = true;
-    notice = "Password generated on this device.";
+    if (
+      distinct < 7 ||
+      /(.{2,8})\1{2,}|password|123456|abcdef|qwerty|letmein/iu.test(password)
+    )
+      return { level: 1, label: "Easy to guess" };
+    if (words.size >= 4 || (points.length >= 26 && distinct >= 14))
+      return { level: 4, label: "Strong estimate" };
+    return distinct >= 12
+      ? { level: 3, label: "Fair estimate" }
+      : { level: 2, label: "Could be stronger" };
+  });
+
+  async function move(next: number) {
+    step = next;
+    show = false;
+    showConfirmation = false;
     error = "";
+    await tick();
+    stageHeading?.focus();
   }
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(password);
-      notice = "Copied. Save it in your password manager.";
-    } catch {
-      notice = "Clipboard unavailable. Select the password to copy it.";
+  async function fail(text: string) {
+    error = text;
+    await tick();
+    errorElement?.focus();
+  }
+
+  function completed(account: Account) {
+    password = "";
+    confirmation = "";
+    if (mode === "signin") {
+      finish(account);
+      return;
     }
+    created = account;
+    registered(account);
+    void move(4);
   }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy) return;
     error = "";
-    notice = "";
     if (mode === "join") {
-      if (step === 0 && !policy) return;
+      if (step === 0 && !policy)
+        return fail("Please acknowledge the privacy information to continue.");
       if (step === 1) {
         const issue = usernameIssue(username);
-        if (issue) {
-          error = issue;
-          return;
-        }
+        if (issue) return fail(issue);
         username = username.toLowerCase();
-        if (!permanentUsername) return;
       }
       if (step === 2) {
-        if (Array.from(password).length < 20) {
-          error = "Use at least 20 characters.";
-          return;
-        }
-        if (!savedPassword) return;
-        confirmation = "";
+        if (Array.from(password).length < 20)
+          return fail("Use at least 20 characters.");
+        if (!savedPassword)
+          return fail("Confirm that you’ve saved your password.");
       }
-      if (step < 3) {
-        step++;
-        show = false;
-        return;
-      }
-      if (step === 3 && password !== confirmation) {
-        error = "The passwords don’t match.";
-        return;
-      }
+      if (step < 3) return move(step + 1);
+      if (password !== confirmation) return fail("The passwords don’t match.");
+      if (!permanentUsername)
+        return fail("Confirm that you understand your username is permanent.");
     }
+
     busy = true;
     try {
       if (mode === "signin") {
         await request("/auth/login", "POST", { username, password });
         const result = await request<{ account: Account | null }>("/me");
-        if (!result.account) {
-          error = "This browser couldn’t keep the sign-in cookie.";
-          return;
-        }
-        password = "";
-        finish(result.account);
-      } else if (step === 3) {
+        if (!result.account)
+          return await fail("This browser couldn’t keep the sign-in cookie.");
+        completed(result.account);
+      } else {
         const result = await request<{ account: Account }>(
           "/auth/register",
           "POST",
-          { username, password, policy, permanentUsername, savedPassword },
+          {
+            username,
+            password,
+            policy,
+            permanentUsername,
+            savedPassword,
+          },
         );
-        created = result.account;
-        registered(result.account);
-        password = "";
-        confirmation = "";
-        step = 4;
-      } else if (step === 4 && created) {
-        const result = await request<{ account: Account }>("/me", "PUT", {
-          bio,
-        });
-        created = result.account;
-        step = 5;
-      } else if (step === 5 && created) {
-        await Promise.all(
-          selected.map((slug) =>
-            request(`/channels/${slug}`, "PUT", { subscribed: true }),
-          ),
-        );
-        finish(created);
+        completed(result.account);
       }
     } catch (cause) {
-      error = message(cause);
+      // A registration or sign-in response can be lost after the cookie is set.
+      // Recover only our own session. The server owns name reservation and uniqueness.
+      const interrupted = !(cause instanceof ApiError) || cause.status >= 500;
+      if (mode === "join" && interrupted) registrationInterrupted = true;
+      if (interrupted || (cause instanceof ApiError && cause.status === 409)) {
+        checking = true;
+        try {
+          const { account } = await request<{ account: Account | null }>("/me");
+          if (account?.username === username.toLowerCase()) {
+            completed(account);
+            return;
+          }
+        } catch {
+          // Preserve the initial error and the user’s input.
+        } finally {
+          checking = false;
+        }
+      }
+      await fail(
+        mode === "join" &&
+          registrationInterrupted &&
+          cause instanceof ApiError &&
+          cause.status === 409
+          ? "This username is unavailable. If your earlier submission succeeded, sign in with the password you chose."
+          : message(cause),
+      );
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function saveSetup(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || !created) return;
+    busy = true;
+    error = "";
+    try {
+      const result = await request<{ account: Account }>("/me", "PUT", { bio });
+      created = result.account;
+      registered(result.account);
+      await Promise.all(
+        selected.map((slug) =>
+          request(`/channels/${slug}`, "PUT", { subscribed: true }),
+        ),
+      );
+      finish(result.account);
+    } catch (cause) {
+      await fail(message(cause));
     } finally {
       busy = false;
     }
   }
 </script>
 
-<form class="dialog-body stack" onsubmit={submit}>
-  {#if mode === "join"}
-    <div aria-live="polite">
-      <p class="eyebrow">Step {step + 1} of {stages.length}</p>
-      <h3>{stages[step]}</h3>
-    </div>
-    {#if step === 0}
-      <p>
-        One username and one password. We don’t ask for your email, phone
-        number, or real name.
-      </p>
-      <ul class="policy-list">
-        <li>
-          Decognito is for adults 18 and over. Take responsibility for what you
-          share and respect others’ boundaries.
-        </li>
-        <li>
-          Your public posts and profile can be copied or indexed by anyone. A
-          pseudonym helps, but your own words can identify you.
-        </li>
-        <li>
-          Your name is permanent. If you lose your password, we can’t get your
-          account back.
-        </li>
-        <li>
-          Private messaging is unavailable here. When available, message history
-          will live on devices and could be lost if you clear site data or lose
-          your device.
-        </li>
-        <li>
-          Use the report option for serious abuse. You can block an identity
-          from their profile.
-        </li>
-      </ul>
-      <nav class="policy-links" aria-label="Decognito policies">
-        <a href="/privacy" target="_blank" rel="noopener">Privacy</a>
-        <a href="/rules" target="_blank" rel="noopener">Community principles</a>
-        <a href="/security" target="_blank" rel="noopener">Security</a>
-      </nav>
-      <label class="check">
-        <input type="checkbox" bind:checked={policy} required />
-        <span>I’m 18 or older and I understand how this works.</span>
-      </label>
-    {:else if step === 1}
-      <p>
-        Pick a name that belongs here. We recommend using something different
-        from your real name and usernames you use elsewhere.
-      </p>
-      <label>
-        Username <input
-          autocomplete="username"
-          autocapitalize="none"
-          spellcheck="false"
-          required
-          minlength="3"
-          maxlength="24"
-          bind:value={username}
-        />
-      </label>
-      <small>
-        {usernameGuidance}
-      </small>
-      <label class="check">
-        <input type="checkbox" bind:checked={permanentUsername} required />
-        <span>I know I can’t change this username once I join.</span>
-      </label>
-    {:else if step === 2}
-      <p>
-        Got a pen? Better yet, use a password manager. We don’t have a magic
-        button for lost passwords.
-      </p>
-      <label>
-        Password <input
-          autocomplete="new-password"
-          type={show ? "text" : "password"}
-          maxlength="256"
-          required
-          bind:value={password}
-          oninput={() => {
-            savedPassword = false;
-          }}
-        />
-      </label>
-      <div class="button-row">
-        <button class="button subtle" type="button" onclick={generate}>
-          <Shuffle size={15} /> Generate
-        </button>
-        <button
-          class="button subtle"
-          type="button"
-          onclick={() => (show = !show)}
-        >
-          {#if show}<EyeOff size={15} /> Hide{:else}<Eye size={15} /> Show{/if}
-        </button>
-        {#if password}<button
-            class="button subtle"
-            type="button"
-            onclick={copy}
-          >
-            <Copy size={15} /> Copy
-          </button>{/if}
-      </div>
-      <small>
-        Use a unique password or passphrase of at least 20 characters.
-      </small>
-      <label class="check">
-        <input type="checkbox" bind:checked={savedPassword} required /><span>
-          I’ve saved my password safely. Decognito can’t recover it. Anyone who
-          gets it may be able to use my account.
-        </span>
-      </label>
-    {:else if step === 3}
-      <p>
-        You’ll join as <strong>@{username}</strong>. Go back if you’d like to
-        change it.
-      </p>
-      <label>
-        Enter your password again <input
-          autocomplete="new-password"
-          type="password"
-          required
-          maxlength="256"
-          bind:value={confirmation}
-        />
-      </label>
-    {:else if step === 4}
-      <p>
-        You’re in, @{username}. You can add a short bio now or come back to it
-        later. Your bio is public.
-      </p>
-      <label>
-        Bio <textarea maxlength="160" rows="3" bind:value={bio}></textarea>
-      </label>
-    {:else}
-      <p>
-        Pick a few channels to shape your feed. Your choices are private and you
-        can change them anytime.
-      </p>
-      <div class="chip-list">
-        {#each channels as channel (channel.slug)}
-          <button
-            type="button"
-            class="chip"
-            class:selected={selected.includes(channel.slug)}
-            aria-pressed={selected.includes(channel.slug)}
-            onclick={() =>
-              (selected = selected.includes(channel.slug)
-                ? selected.filter((slug) => slug !== channel.slug)
-                : [...selected, channel.slug])}
-          >
-            {channel.name}
-          </button>
-        {/each}
-      </div>
-    {/if}
-  {:else}
-    <p>Welcome back.</p>
-    <label>
-      Username <input
-        autocomplete="username"
-        autocapitalize="none"
-        spellcheck="false"
-        required
-        maxlength="24"
-        bind:value={username}
-      />
-    </label>
-    <label>
-      Password <input
-        autocomplete="current-password"
-        type={show ? "text" : "password"}
-        required
-        maxlength="256"
-        bind:value={password}
-      />
-    </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={show} /> Show password
-    </label>
-  {/if}
-
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="muted" role="status">{notice}</p>{/if}
-  <div class="button-row split">
+<main
+  id="main"
+  class="auth-page"
+  class:privacy-intro={mode === "join" && step === 0}
+  tabindex="-1"
+>
+  <header class="auth-top">
     {#if mode === "join" && step > 0 && step < 4}
       <button
         type="button"
-        class="button subtle"
-        onclick={() => {
-          step--;
-          error = "";
-        }}
-      >
-        <ArrowLeft size={16} /> Back
-      </button>
-    {:else if mode === "join" && step === 4}
-      <button
-        type="button"
-        class="button subtle"
+        class="icon-button"
+        aria-label={step === 1 ? "Review privacy" : "Previous step"}
         disabled={busy}
-        onclick={() => {
-          step = 5;
-          error = "";
-        }}
+        onclick={() => move(step - 1)}
       >
-        Skip
+        <ArrowLeft size={20} />
       </button>
-    {:else if mode === "join" && step === 5}
-      <button
-        type="button"
-        class="button subtle"
-        disabled={busy}
-        onclick={() => {
-          if (created) finish(created);
-        }}
-      >
-        Skip
-      </button>
+      <span>{step} of 3</span>
     {:else}
-      <button
-        type="button"
-        class="button subtle"
-        onclick={() => switchMode(mode === "join" ? "signin" : "join")}
-      >
-        {mode === "join" ? "Sign in instead" : "Create an identity"}
-      </button>
+      <a href="/" class="wordmark" aria-label="Decognito home">decognito</a>
     {/if}
-    <button class="button primary" disabled={busy}>
-      {busy
-        ? "One moment…"
-        : mode === "signin"
-          ? "Sign in"
-          : step === 3
-            ? "Create identity"
-            : step === 5
-              ? "Enter Decognito"
-              : "Continue"}
-      <ArrowRight size={16} />
-    </button>
-  </div>
-</form>
+  </header>
+
+  {#if created}
+    <section class="auth-step stack">
+      <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+        You’re in!
+      </h1>
+      <p>A name of your own. See what’s happening.</p>
+      {#if !editingSetup}
+        <button
+          type="button"
+          class="button primary"
+          onclick={() => created && finish(created)}
+        >
+          Continue to Home
+        </button>
+        <button
+          type="button"
+          class="button subtle"
+          onclick={() => (editingSetup = true)}
+        >
+          Set up your profile
+        </button>
+      {:else}
+        <form class="stack" onsubmit={saveSetup}>
+          <label>
+            Bio <textarea rows="3" maxlength="160" bind:value={bio}></textarea>
+          </label>
+          <p class="muted">Your bio is public. You can add it later.</p>
+          {#if channels.length}
+            <fieldset class="stack">
+              <legend>Interests</legend>
+              <p class="muted">
+                Your interests help you find discussions. Other people can’t see
+                the interests you select here.
+              </p>
+              <div class="chip-list">
+                {#each channels as channel (channel.slug)}
+                  <button
+                    type="button"
+                    class="chip"
+                    class:selected={selected.includes(channel.slug)}
+                    aria-pressed={selected.includes(channel.slug)}
+                    onclick={() =>
+                      (selected = selected.includes(channel.slug)
+                        ? selected.filter((slug) => slug !== channel.slug)
+                        : [...selected, channel.slug])}
+                  >
+                    {channel.name}
+                  </button>
+                {/each}
+              </div>
+            </fieldset>
+          {/if}
+          {#if error}<p
+              class="error"
+              role="alert"
+              tabindex="-1"
+              bind:this={errorElement}
+            >
+              {error}
+            </p>{/if}
+          <button class="button primary" disabled={busy}>
+            {busy ? "Saving…" : "Save and continue"}
+          </button>
+          <button
+            type="button"
+            class="button subtle"
+            disabled={busy}
+            onclick={() => created && finish(created)}
+          >
+            Skip for now
+          </button>
+        </form>
+      {/if}
+    </section>
+  {:else}
+    <form
+      class="auth-step stack"
+      class:privacy-form={mode === "join" && step === 0}
+      onsubmit={submit}
+    >
+      {#if mode === "signin"}
+        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+          Welcome back.
+        </h1>
+        <label>
+          Username <input
+            name="username"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="24"
+            required
+            bind:value={username}
+          />
+        </label>
+        <label>
+          Password <input
+            name="password"
+            autocomplete="current-password"
+            type={show ? "text" : "password"}
+            maxlength="256"
+            required
+            bind:value={password}
+          />
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={show} /> Show password
+        </label>
+      {:else if step === 0}
+        <div class="privacy-heading">
+          <EyeOff size={29} />
+          <h1 bind:this={stageHeading} tabindex="-1">
+            A little privacy goes a long way.
+          </h1>
+        </div>
+        <p class="auth-lede">
+          Decognito gives you a place to communicate without requiring your
+          real-world identity. But privacy also depends on what you choose to
+          share.
+        </p>
+        <div class="privacy-groups">
+          <section>
+            <h2>We don’t require:</h2>
+            <ul>
+              {#each privacyNo as item (item)}<li>
+                  <Check size={16} />
+                  {item}
+                </li>{/each}
+            </ul>
+          </section>
+          <section>
+            <h2>Keep in mind:</h2>
+            <ul>
+              {#each privacyLimits as item (item)}<li>
+                  <Info size={16} />
+                  {item}
+                </li>{/each}
+            </ul>
+          </section>
+        </div>
+        <div class="auth-callout stack">
+          <strong>Keep your identities separate.</strong>
+          <p>
+            Using your usual username or sharing identifying details can make it
+            easier for people to recognize you.
+          </p>
+        </div>
+        <nav class="policy-links" aria-label="Decognito policies">
+          <a href="/privacy" target="_blank" rel="noopener">Privacy policy</a>
+          <a href="/terms" target="_blank" rel="noopener">Terms</a>
+          <a href="/rules" target="_blank" rel="noopener">
+            Community principles
+          </a>
+        </nav>
+        <label class="check">
+          <input type="checkbox" bind:checked={policy} required /> I’m 18 or older
+          and I’ve read and understood the information above.
+        </label>
+      {:else if step === 1}
+        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+          Who are you?<span>Actually, don’t tell us.</span>
+        </h1>
+        <p class="auth-lede">
+          Pick a name that belongs to this part of your life. Preferably one you
+          don’t use anywhere else.
+        </p>
+        <label for="join-name">Username</label>
+        <div class="auth-entry">
+          <span aria-hidden="true">@</span>
+          <input
+            id="join-name"
+            name="username"
+            type="text"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="24"
+            required
+            bind:value={username}
+            aria-describedby="join-name-rules join-name-status"
+            aria-invalid={Boolean(formatIssue)}
+            placeholder="Choose a username"
+          />
+        </div>
+        <p class="auth-hint" id="join-name-rules">
+          3–24 characters. Letters, numbers and hyphens.
+        </p>
+        <p class="auth-hint" id="join-name-status" aria-live="polite">
+          {formatIssue ||
+            "We’ll check availability when you create your identity."}
+        </p>
+        <p class="auth-callout">
+          <Info size={16} /><span>
+            Choose carefully. Your username can’t be changed later.
+          </span>
+        </p>
+      {:else if step === 2}
+        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+          Got a pen?
+        </h1>
+        <p class="auth-lede">
+          Your password is your way back into Decognito. If you lose it, we
+          can’t recover your account.
+        </p>
+        <input
+          type="text"
+          name="username"
+          autocomplete="username"
+          value={username}
+          hidden
+        />
+        <label for="new-password">Create a password</label>
+        <div class="auth-entry">
+          <input
+            id="new-password"
+            name="new-password"
+            type={show ? "text" : "password"}
+            autocomplete="new-password"
+            maxlength="256"
+            required
+            bind:value={password}
+            oninput={() => {
+              savedPassword = false;
+            }}
+            aria-describedby="password-advice password-strength"
+            placeholder="Enter a password or passphrase"
+          />
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={show ? "Hide password" : "Show password"}
+            aria-pressed={show}
+            onclick={() => (show = !show)}
+          >
+            {#if show}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
+          </button>
+        </div>
+        <meter
+          aria-label="Local password strength estimate"
+          min="0"
+          max="4"
+          value={strength.level}
+        ></meter>
+        <div class="auth-strength auth-hint">
+          <span id="password-strength" aria-live="polite">
+            {strength.label}
+          </span><span>20 characters minimum</span>
+        </div>
+        <p class="auth-hint" id="password-advice">
+          A long passphrase works too. Avoid using passwords you use elsewhere.
+        </p>
+        <div class="auth-divider auth-safe">
+          <ShieldCheck size={20} />
+          <div>
+            <strong>Keep it somewhere safe.</strong>
+            <p class="auth-hint">We recommend using a password manager.</p>
+          </div>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={savedPassword} required /> I’ve saved
+          my password and understand that Decognito cannot recover it for me.
+        </label>
+      {:else}
+        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+          Once more.
+        </h1>
+        <p class="auth-lede">Let’s make sure you’ve got your password right.</p>
+        <input
+          type="text"
+          name="username"
+          autocomplete="username"
+          value={username}
+          hidden
+        />
+        <label for="confirm-password">Confirm your password</label>
+        <div class="auth-entry">
+          <input
+            id="confirm-password"
+            name="confirm-password"
+            type={showConfirmation ? "text" : "password"}
+            autocomplete="new-password"
+            maxlength="256"
+            required
+            bind:value={confirmation}
+            placeholder="Enter your password again"
+          />
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={showConfirmation
+              ? "Hide password confirmation"
+              : "Show password confirmation"}
+            aria-pressed={showConfirmation}
+            onclick={() => (showConfirmation = !showConfirmation)}
+          >
+            {#if showConfirmation}<EyeOff size={18} />{:else}<Eye
+                size={18}
+              />{/if}
+          </button>
+        </div>
+        <div class="auth-divider stack">
+          <p class="auth-hint">Your new identity</p>
+          <h2>@{username}</h2>
+          <p class="auth-hint">
+            This username is yours for as long as your account exists. It can’t
+            be changed or reassigned.
+          </p>
+          <label class="check">
+            <input type="checkbox" bind:checked={permanentUsername} required /> I
+            understand my username is permanent.
+          </label>
+        </div>
+      {/if}
+
+      {#if error}<p
+          class="error"
+          role="alert"
+          tabindex="-1"
+          bind:this={errorElement}
+        >
+          {error}
+        </p>{/if}
+      {#if error && mode === "join" && step === 3 && registrationInterrupted}<a
+          class="text-button align-left"
+          href="/sign-in"
+        >
+          Sign in
+        </a>{/if}
+      <div
+        class="auth-actions"
+        class:confirmation={mode === "join" && step === 3}
+      >
+        <button
+          class="button"
+          class:primary={mode === "signin" || step === 1 || step === 2}
+          class:subtle={mode === "join" && step === 0}
+          class:signature={mode === "join" && step === 3}
+          disabled={busy}
+        >
+          {#if busy}
+            {checking
+              ? "Checking your session…"
+              : mode === "signin"
+                ? "Signing in…"
+                : "Creating your identity…"}
+          {:else if mode === "signin"}Sign in
+          {:else if step === 3}<span aria-hidden="true">[</span> Go decognito
+            <span aria-hidden="true">]</span>
+          {:else}Continue {#if step > 0}<ArrowRight size={17} />{/if}
+          {/if}
+        </button>
+      </div>
+      {#if mode === "signin"}
+        <p class="auth-switch">
+          New to Decognito? <a href="/join">Create an identity</a>
+        </p>
+      {:else if step <= 1}
+        <p class="auth-switch">
+          Already have an identity? <a href="/sign-in">Sign in</a>
+        </p>
+      {/if}
+    </form>
+  {/if}
+</main>
