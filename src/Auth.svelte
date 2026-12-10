@@ -106,15 +106,8 @@
         if (!permanentUsername) return;
       }
       if (step === 2) {
-        if (
-          Array.from(password).length < 20 ||
-          (password.match(/\p{Lu}/gu)?.length ?? 0) < 3 ||
-          (password.match(/\p{Ll}/gu)?.length ?? 0) < 3 ||
-          (password.match(/[0-9]/g)?.length ?? 0) < 3 ||
-          (password.match(/[\p{P}\p{S}]/gu)?.length ?? 0) < 2
-        ) {
-          error =
-            "Use at least 20 characters, including three uppercase letters, three lowercase letters, three digits and two symbols.";
+        if (Array.from(password).length < 20) {
+          error = "Use at least 20 characters.";
           return;
         }
         if (!savedPassword) return;
@@ -278,8 +271,7 @@
           </button>{/if}
       </div>
       <small>
-        At least 20 characters, with 3 uppercase letters, 3 lowercase letters, 3
-        numbers and 2 symbols. Use a unique password.
+        Use a unique password or passphrase of at least 20 characters.
       </small>
       <label class="check">
         <input type="checkbox" bind:checked={savedPassword} required /><span>

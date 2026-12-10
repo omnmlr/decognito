@@ -276,33 +276,41 @@ export function createPost(
   input: PostInput,
   now: number,
 ) {
-  return transaction(db, () => {
-    const id = randomUUID();
-    db.prepare(
-      `INSERT INTO posts(id, author, title, body, context, type, created_at, closes_at)
+  return transaction(db, () => insertPost(db, author, input, now));
+}
+
+// Caller holds the write transaction for the post and all its child records.
+export function insertPost(
+  db: DatabaseSync,
+  author: string,
+  input: PostInput,
+  now: number,
+) {
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO posts(id, author, title, body, context, type, created_at, closes_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      author,
-      input.title,
-      input.body,
-      input.context,
-      input.type,
-      now,
-      input.closesAt ? Date.parse(input.closesAt) : null,
-    );
-    const tag = db.prepare(
-      "INSERT INTO post_channels(post, channel, priority) VALUES (?, ?, ?)",
-    );
-    for (const [index, channel] of input.channels.entries())
-      tag.run(id, channel, index);
-    const option = db.prepare(
-      "INSERT INTO poll_options(post, position, label) VALUES (?, ?, ?)",
-    );
-    for (const [index, label] of (input.options ?? []).entries())
-      option.run(id, index, label);
-    return id;
-  });
+  ).run(
+    id,
+    author,
+    input.title,
+    input.body,
+    input.context,
+    input.type,
+    now,
+    input.closesAt ? Date.parse(input.closesAt) : null,
+  );
+  const tag = db.prepare(
+    "INSERT INTO post_channels(post, channel, priority) VALUES (?, ?, ?)",
+  );
+  for (const [index, channel] of input.channels.entries())
+    tag.run(id, channel, index);
+  const option = db.prepare(
+    "INSERT INTO poll_options(post, position, label) VALUES (?, ?, ?)",
+  );
+  for (const [index, label] of (input.options ?? []).entries())
+    option.run(id, index, label);
+  return id;
 }
 
 export function replies(

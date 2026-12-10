@@ -12,15 +12,21 @@ export function openDatabase(path: string) {
   );
   transaction(db, () => {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
+    if (version !== 0 && version !== 1 && version !== 2)
+      throw new Error("Unsupported database schema");
     if (version === 0) {
       db.exec(
         readFileSync(new URL("./migrations/001.sql", import.meta.url), "utf8"),
       );
-      db.exec("PRAGMA user_version = 1;");
-    } else if (version !== 1) {
-      throw new Error("Unsupported database schema");
+    }
+    if (version < 2) {
+      db.exec(
+        readFileSync(new URL("./migrations/002.sql", import.meta.url), "utf8"),
+      );
+      db.exec("PRAGMA user_version = 2;");
     }
   });
+  db.prepare("DELETE FROM post_requests WHERE expires_at <= ?").run(Date.now());
   return db;
 }
 

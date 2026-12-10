@@ -14,6 +14,7 @@
     preset?: string;
     finish: (id: string) => void;
   } = $props();
+  const requestId = crypto.randomUUID();
   let title = $state("");
   let body = $state("");
   let context = $state("");
@@ -56,6 +57,7 @@
         finish(existing.id);
       } else {
         const result = await request<{ id: string }>("/posts", "POST", {
+          requestId,
           title,
           body,
           context,

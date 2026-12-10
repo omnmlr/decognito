@@ -17,10 +17,12 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await dialog.getByRole("checkbox", { name: /can’t change/ }).check();
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByRole("button", { name: "Generate" }).click();
-  const secret = await dialog
+  const generated = await dialog
     .getByLabel("Password", { exact: true })
     .inputValue();
-  expect(secret).toHaveLength(28);
+  expect(generated).toHaveLength(28);
+  const secret = "lagoon velvet oar orchard pewter";
+  await dialog.getByLabel("Password", { exact: true }).fill(secret);
   await dialog.getByRole("checkbox", { name: /saved my password/ }).check();
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByLabel("Enter your password again").fill(secret);
@@ -45,11 +47,14 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await dialog
     .getByLabel("Context (optional)")
     .fill("A small phone is enough for me.");
-  await page.route("**/api/v1/posts", (route) =>
-    route.request().method() === "POST"
-      ? route.abort("internetdisconnected")
-      : route.continue(),
-  );
+  let committedId = "";
+  await page.route("**/api/v1/posts", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const accepted = await route.fetch();
+    expect(accepted.status()).toBe(201);
+    committedId = (await accepted.json()).id;
+    await route.abort("internetdisconnected");
+  });
   await dialog.getByRole("button", { name: "Publish post" }).click();
   await expect(dialog.getByRole("alert")).toContainText(
     "Check your connection",
@@ -65,6 +70,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await page.getByRole("button", { name: "Author context" }).click();
   await expect(page.getByText("A small phone is enough for me.")).toBeVisible();
   const url = page.url();
+  expect(new URL(url).pathname).toBe(`/p/${committedId}`);
   await page.reload();
   await expect(page.getByRole("button", { name: "Post reply" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(

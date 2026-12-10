@@ -22,6 +22,7 @@ export const slug = z.string().regex(/^[a-z][a-z-]{1,29}$/);
 export const text = (max: number) => z.string().trim().min(1).max(max);
 export const postInput = z
   .object({
+    requestId: uuid.optional(),
     title: text(120),
     body: text(2000),
     context: z.string().trim().max(1000).default(""),

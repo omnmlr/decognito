@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHash, randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.ts";
 import {
   admission,
@@ -135,6 +135,33 @@ describe("identity boundaries", () => {
     });
   });
 
+  it("requires an active session when a profile edit commits", async () => {
+    const owner = await register("papertrail");
+    const payload = JSON.stringify({ bio: "A pending edit" });
+    const request = new Request(origin + "/api/v1/me", {
+      method: "PUT",
+      body: payload,
+      headers: {
+        origin,
+        cookie: owner.cookie,
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(payload)),
+      },
+    });
+    const read = request.text.bind(request);
+    vi.spyOn(request, "text").mockImplementationOnce(async () => {
+      const value = await read();
+      expect(
+        (await call("/auth/logout", "POST", undefined, owner.cookie)).status,
+      ).toBe(200);
+      return value;
+    });
+    expect((await app.fetch(request)).status).toBe(401);
+    expect(
+      row(db, "SELECT bio FROM identities WHERE id = ?", owner.id),
+    ).toEqual({ bio: "" });
+  });
+
   it("commits only one account when normalized usernames are registered concurrently", async () => {
     const form = {
       password: secret,
@@ -173,6 +200,10 @@ describe("identity boundaries", () => {
       passwordIssue("moonware", "Password123!!!Password123!!!Password123!!!"),
     ).toMatch(/common pattern/);
     expect(passwordIssue("moonware", secret)).toBeUndefined();
+    expect(
+      passwordIssue("moonware", "lagoon velvet oar orchard pewter"),
+    ).toBeUndefined();
+    expect(passwordIssue("moonware", "small phrase")).toMatch(/20/);
     const corpus = new Set([createHash("sha256").update(secret).digest("hex")]);
     expect(passwordIssue("moonware", secret, corpus)).toMatch(
       /known or commonly used/,
@@ -184,6 +215,7 @@ describe("identity boundaries", () => {
     const second = await hashPassword(secret);
     expect(first).not.toBe(second);
     expect(await verifyPassword(first, secret)).toBe(true);
+    expect(await verifyPassword(first + "$unexpected", secret)).toBe(false);
     expect(await verifyPassword(second, replacement)).toBe(false);
     await register("moonware");
     const unknown = await call("/auth/login", "POST", {
@@ -298,6 +330,90 @@ describe("identity boundaries", () => {
 });
 
 describe("public discussions", () => {
+  it("replays a committed publication once per author and draft", async () => {
+    const owner = await register("papertrail");
+    const other = await register("quietorbit");
+    const input = { ...postData, requestId: randomUUID() };
+    const responses = await Promise.all(
+      [1, 2].map(() => call("/posts", "POST", input, owner.cookie)),
+    );
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 201]);
+    const [first, retry] = await Promise.all(responses.map((r) => r.json()));
+    expect(retry.id).toBe(first.id);
+    expect(row(db, "SELECT COUNT(*) AS n FROM posts")).toEqual({ n: 1 });
+    expect(
+      (
+        await call(
+          "/posts",
+          "POST",
+          { ...input, title: "Another draft" },
+          owner.cookie,
+        )
+      ).status,
+    ).toBe(409);
+    expect((await call("/posts", "POST", input, other.cookie)).status).toBe(
+      201,
+    );
+    expect(
+      (await call(`/posts/${first.id}`, "DELETE", undefined, owner.cookie))
+        .status,
+    ).toBe(200);
+    expect((await call("/posts", "POST", input, owner.cookie)).status).toBe(
+      409,
+    );
+  });
+
+  it("honours a draft receipt after a poll closes, and releases it after 24 hours", async () => {
+    const owner = await register("papertrail");
+    const input = {
+      ...postData,
+      type: "Poll",
+      options: ["Morning", "Evening"],
+      closesAt: new Date(now + 60_000).toISOString(),
+      requestId: randomUUID(),
+    };
+    const id = await publish(owner.cookie, input);
+    now += 60_000;
+    expect(
+      await (await call("/posts", "POST", input, owner.cookie)).json(),
+    ).toEqual({ id });
+    now += 86_400_000;
+    expect(
+      (
+        await call(
+          "/posts",
+          "POST",
+          { ...postData, requestId: input.requestId },
+          owner.cookie,
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (await call("/me", "DELETE", { password: secret }, owner.cookie)).status,
+    ).toBe(200);
+    expect(row(db, "SELECT COUNT(*) AS n FROM post_requests")).toEqual({
+      n: 0,
+    });
+  });
+
+  it("acknowledges report retries accurately and erases reports with their source", async () => {
+    const owner = await register("papertrail");
+    const reader = await register("quietorbit");
+    const id = await publish(owner.cookie);
+    const send = (reason: string) =>
+      call(`/posts/${id}/reports`, "POST", { reason }, reader.cookie);
+    expect((await send("Example reason")).status).toBe(201);
+    expect((await send("Example reason")).status).toBe(200);
+    expect((await send("A different reason")).status).toBe(409);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", id)).toEqual({
+      reason: "Example reason",
+    });
+    expect(
+      (await call(`/posts/${id}`, "DELETE", undefined, owner.cookie)).status,
+    ).toBe(200);
+    expect(row(db, "SELECT COUNT(*) AS n FROM reports")).toEqual({ n: 0 });
+  });
+
   it("keeps saves, interest preferences and individual votes private and restricts edits", async () => {
     const creator = await register("moonware");
     const reader = await register("paperclip");

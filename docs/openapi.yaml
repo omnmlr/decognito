@@ -211,6 +211,10 @@ paths:
                 - type: object
                   required: [type, channels]
                   properties:
+                    requestId:
+                      type: string
+                      format: uuid
+                      description: Optional per-author draft ID. Retry the same normalized input for up to 24 hours.
                     type: { $ref: "#/components/schemas/PostType" }
                     channels:
                       {
@@ -230,7 +234,12 @@ paths:
                       }
                     closesAt: { type: string, format: date-time }
       responses:
+        "200": { $ref: "#/components/responses/Created" }
         "201": { $ref: "#/components/responses/Created" }
+        "409":
+          {
+            description: Draft already published with different input or its post was deleted,
+          }
   /posts/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
@@ -340,7 +349,12 @@ paths:
               properties:
                 reason: { type: string, minLength: 5, maxLength: 500 }
       responses:
+        "200": { description: Same report already recorded }
         "201": { $ref: "#/components/responses/Done" }
+        "409":
+          {
+            description: A different report from this identity already exists for this post,
+          }
   /posts/{id}/replies:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
