@@ -7,8 +7,9 @@
     EyeOff,
     Shuffle,
   } from "@lucide/svelte";
+  import { usernameIssue, usernameGuidance } from "./usernames";
   import { message, request } from "./api";
-  import { usernamePattern, type Account, type Channel } from "./model";
+  import type { Account, Channel } from "./model";
 
   let {
     mode,
@@ -97,12 +98,12 @@
     if (mode === "join") {
       if (step === 0 && !policy) return;
       if (step === 1) {
-        username = username.trim().toLowerCase();
-        if (!usernamePattern.test(username)) {
-          error =
-            "Use 3 to 24 characters. Start with a letter, then use letters, digits or underscores.";
+        const issue = usernameIssue(username);
+        if (issue) {
+          error = issue;
           return;
         }
+        username = username.toLowerCase();
         if (!permanentUsername) return;
       }
       if (step === 2) {
@@ -227,8 +228,7 @@
         />
       </label>
       <small>
-        3 to 24 characters. Start with a letter. Letters, numbers and
-        underscores are welcome.
+        {usernameGuidance}
       </small>
       <label class="check">
         <input type="checkbox" bind:checked={permanentUsername} required />

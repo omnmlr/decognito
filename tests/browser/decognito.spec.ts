@@ -13,7 +13,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog
     .getByRole("textbox", { name: "Username", exact: true })
-    .fill("mobiletester");
+    .fill("7-Mobile-Tester");
   await dialog.getByRole("checkbox", { name: /can’t change/ }).check();
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByRole("button", { name: "Generate" }).click();
@@ -21,7 +21,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
     .getByLabel("Password", { exact: true })
     .inputValue();
   expect(generated).toHaveLength(28);
-  const secret = "lagoon velvet oar orchard pewter";
+  const secret = "fjord rivière 🧑‍💻 amber + moss";
   await dialog.getByLabel("Password", { exact: true }).fill(secret);
   await dialog.getByRole("checkbox", { name: /saved my password/ }).check();
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -84,6 +84,11 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(visitor.getByText(/<script>window.testCodeRan/)).toBeVisible();
   await expect(
     visitor.getByRole("button", { name: "Sign in to reply" }),
+  ).toBeVisible();
+  await visitor.goto(new URL("/@7-MOBILE-TESTER", url).href);
+  await expect(visitor).toHaveURL(/\/@7-mobile-tester$/);
+  await expect(
+    visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
   await visitor.close();
 });

@@ -1,15 +1,13 @@
 import { z } from "zod";
 
-import { emojis, feedViews, postTypes, usernamePattern } from "./model.ts";
+import { emojis, feedViews, postTypes } from "./model.ts";
+
+import { usernamePattern, usernameGuidance } from "./usernames.ts";
 
 export const username = z
   .string()
-  .trim()
-  .toLowerCase()
-  .regex(
-    usernamePattern,
-    "Use 3 to 24 characters. Start with a letter, then use letters, digits or underscores.",
-  );
+  .regex(usernamePattern, usernameGuidance)
+  .toLowerCase();
 export const password = z.string().min(1).max(256);
 export const names = z.object({ username, password });
 export const registration = names.extend({
