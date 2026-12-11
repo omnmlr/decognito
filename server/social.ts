@@ -68,11 +68,23 @@ function expand(db: DatabaseSync, list: RawPost[], viewer: string) {
     viewer,
     ...ids,
   );
-  return list.map(({ solved, saved, muted, ...item }): Post => ({
-    ...item,
-    solved: Boolean(solved),
-    saved: Boolean(saved),
-    muted: Boolean(muted),
+  // Public DTOs explicitly name their fields; an internal query column is not a wire field.
+  return list.map((item): Post => ({
+    id: item.id,
+    author: item.author,
+    title: item.title,
+    body: item.body,
+    context: item.context,
+    type: item.type,
+    createdAt: item.createdAt,
+    editedAt: item.editedAt,
+    closesAt: item.closesAt,
+    score: item.score,
+    replies: item.replies,
+    vote: item.vote,
+    solved: Boolean(item.solved),
+    saved: Boolean(item.saved),
+    muted: Boolean(item.muted),
     channels: channels
       .filter((channel) => channel.post === item.id)
       .map((channel) => channel.channel),
@@ -231,21 +243,24 @@ type RawPerson = Omit<Person, "added" | "blocked" | "mutual" | "channels"> & {
 };
 
 function publicProfile(db: DatabaseSync, entry: RawPerson): Person {
-  const { id, added, addsViewer, blocked, joined, ...person } = entry;
-  const date = new Date(joined);
+  const date = new Date(entry.joined);
   const channelRows = rows<{ channel: string }>(
     db,
     `
     SELECT pc.channel FROM post_channels pc JOIN posts p ON p.id = pc.post
     WHERE p.author = ? GROUP BY pc.channel ORDER BY COUNT(*) DESC, pc.channel LIMIT 3`,
-    id,
+    entry.id,
   );
   return {
-    ...person,
+    username: entry.username,
+    bio: entry.bio,
+    friends: entry.friends,
+    posts: entry.posts,
+    upvotes: entry.upvotes,
     joined: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
-    added: Boolean(added),
-    mutual: Boolean(added && addsViewer),
-    blocked: Boolean(blocked),
+    added: Boolean(entry.added),
+    mutual: Boolean(entry.added && entry.addsViewer),
+    blocked: Boolean(entry.blocked),
     channels: channelRows.map((entry) => entry.channel),
   };
 }

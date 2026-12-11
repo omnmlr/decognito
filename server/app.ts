@@ -30,6 +30,7 @@ import {
   type Viewer,
 } from "./auth.ts";
 import { row, rows, transaction } from "./db.ts";
+import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import {
   channels,
   insertPost,
@@ -109,6 +110,7 @@ export function createApp(
   }>().basePath("/api/v1");
   const session = sessions(db, origin.startsWith("https:"), now);
   const limits = admission(now);
+  const localEnrollment = isLocalPreviewOrigin(new URL(origin));
 
   function requireViewer(c: Context) {
     const viewer = session.read(c);
@@ -135,6 +137,12 @@ export function createApp(
     if (!result) fail(404, "That discussion is unavailable.");
     return result;
   }
+
+  // Check ownership in the same transaction as the write, after visibility.
+  // The public byline is for display, not authorization.
+  const postOwnedBy = db.prepare(
+    "SELECT 1 FROM posts WHERE id = ? AND author = ?",
+  );
 
   function activeCredential(identity: string) {
     return row<Credential>(
@@ -239,6 +247,8 @@ export function createApp(
   });
 
   app.post("/auth/register", async (c) => {
+    if (!localEnrollment)
+      fail(403, "Registration is only available in the local preview.");
     const input = await body(c, registration);
     if (session.read(c))
       fail(409, "Sign out before creating another identity.");
@@ -575,7 +585,7 @@ export function createApp(
     "/posts/:id",
     write(postEdit, (c, viewer, input) => {
       const match = visiblePost(c, viewer);
-      if (match.author !== viewer.username)
+      if (!postOwnedBy.get(match.id, viewer.id))
         fail(403, "You can only edit your own posts.");
       if (match.type === "Poll" && match.title !== input.title)
         fail(422, "Poll questions stay fixed after posting.");
@@ -599,7 +609,7 @@ export function createApp(
     transaction(db, () => {
       const viewer = requireViewer(c);
       const match = visiblePost(c, viewer);
-      if (match.author !== viewer.username)
+      if (!postOwnedBy.get(match.id, viewer.id))
         fail(403, "You can only delete your own posts.");
       db.prepare("DELETE FROM posts WHERE id = ? AND author = ?").run(
         match.id,
@@ -614,7 +624,7 @@ export function createApp(
       z.object({ value: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
       (c, viewer, { value }) => {
         const match = visiblePost(c, viewer);
-        if (match.author === viewer.username)
+        if (postOwnedBy.get(match.id, viewer.id))
           fail(422, "You can’t vote on your own post.");
         if (value)
           db.prepare(
