@@ -57,11 +57,12 @@ try {
     }
   });
   let comparisons = 0,
-    statements = 0;
+    statements = 0,
+    optimizedStatements = 0;
   const prepare = db.prepare.bind(db);
   let seen: string[] = [];
-  // Compare every executed SQL statement after ignoring formatting whitespace only;
-  // compare exact returned public DTOs (including per-viewer fields) without normalization.
+  // Every DTO must match. The deep Interests page SQL may change; check that
+  // every other executed statement remains identical modulo whitespace.
   db.prepare = (sql: string) => {
     seen.push(sql.replace(/\s+/g, ""));
     return prepare(sql);
@@ -87,14 +88,33 @@ try {
           seen = [];
           const got = feed(db, viewer, filters, now);
           assert.deepEqual(got, expected);
-          assert.deepEqual(seen, before);
+          assert.equal(seen.length, before.length);
+          for (const [idx, sql] of seen.entries()) {
+            if (sql === before[idx]) continue;
+            assert.ok(
+              viewer &&
+                view === "interests" &&
+                page > 1 &&
+                !filters.sort &&
+                !filters.author &&
+                !filters.q &&
+                !filters.channel,
+            );
+            assert.ok(
+              idx === 0 &&
+                sql.startsWith("WITHpageASMATERIALIZED(") &&
+                before[idx]?.startsWith("SELECTp.id,"),
+            );
+            optimizedStatements++;
+          }
           comparisons++;
           statements += seen.length;
         }
   console.log(
     JSON.stringify({
       comparisons,
-      matchingStatements: statements,
+      unchangedStatements: statements - optimizedStatements,
+      optimizedStatements,
       syntheticPosts: 780,
       viewers: 3,
       views: 4,

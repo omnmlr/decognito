@@ -55,14 +55,21 @@ function recentPool(cutoff: string) {
   return `p.id IN (SELECT id FROM posts WHERE created_at >= ${cutoff}
       ORDER BY created_at DESC, id DESC LIMIT 600)`;
 }
-function rankOrder(
+function rankValue(
   recency: string,
   subscription: string | false,
   net: string = netVotes,
 ) {
   return `(${subscription ? `8 * ${subscription} +` : ""}
         min(6, max(-6, ${net})) +
-        max(0, 12.0 - (${recency} - p.created_at) / 21600000.0)) DESC, ${recentOrder}`;
+        max(0, 12.0 - (${recency} - p.created_at) / 21600000.0))`;
+}
+function rankOrder(
+  recency: string,
+  subscription: string | false,
+  net: string = netVotes,
+) {
+  return `${rankValue(recency, subscription, net)} DESC, ${recentOrder}`;
 }
 
 function expand(db: DatabaseSync, list: RawPost[], viewer: string) {
@@ -203,6 +210,7 @@ export function feed(
           WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author)) LIMIT 500))`);
   }
   let order = recentOrder;
+  let lateRank: string | undefined;
   if (
     (filters.view === "interests" || filters.view === "world") &&
     !filters.q &&
@@ -211,10 +219,17 @@ export function feed(
   ) {
     const cutoff = placeholder(now - 30 * 86_400_000);
     clauses.push(recentPool(cutoff));
-    order = rankOrder(
-      placeholder(now),
-      filters.view === "interests" && subscribedChannel,
-    );
+    const clock = placeholder(now);
+    // Later ranked pages otherwise hydrate intermediate candidates that OFFSET discards.
+    // Keep page one and every non-personalized/explicit-sort query on their original plan.
+    if (
+      viewer &&
+      filters.view === "interests" &&
+      !filters.sort &&
+      filters.page > 1
+    )
+      lateRank = rankValue(clock, subscribedChannel);
+    order = rankOrder(clock, filters.view === "interests" && subscribedChannel);
   }
   if (filters.sort === "recent") order = recentOrder;
   if (filters.sort === "popular")
@@ -222,7 +237,17 @@ export function feed(
   const offset = placeholder((filters.page - 1) * 15);
   const list = rows<RawPost>(
     db,
-    `${postSelect} WHERE ${clauses.join(" AND ")} ORDER BY ${order} LIMIT 16 OFFSET ${offset}`,
+    lateRank
+      ? `
+    WITH page AS MATERIALIZED (
+      SELECT p.id, ${lateRank} AS rank
+      ${postSource} WHERE ${clauses.join(" AND ")}
+      ORDER BY rank DESC, ${recentOrder} LIMIT 16 OFFSET ${offset}
+    )
+    ${postSelect} JOIN page ON page.id = p.id
+    ORDER BY page.rank DESC, ${recentOrder}
+    `
+      : `${postSelect} WHERE ${clauses.join(" AND ")} ORDER BY ${order} LIMIT 16 OFFSET ${offset}`,
     ...params,
   );
   return {
