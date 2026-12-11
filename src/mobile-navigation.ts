@@ -1,20 +1,43 @@
 /** Keep fixed mobile navigation from appearing over a tap as text focus ends. */
 export function mobileNavigation(node: HTMLElement) {
   const narrow = matchMedia("(max-width: 799px)");
-  let pointer: number | null = null;
+  let pointer: {
+    id: number;
+    x: number;
+    y: number;
+    target: Element;
+    href: string;
+  } | null = null;
   let frame = 0;
+  let observer: MutationObserver | undefined;
+  const actions =
+    'button, a[href], summary, input[type="checkbox"], input[type="radio"]';
+  function enabled(target: Element) {
+    return (
+      target.isConnected &&
+      target.matches(actions) &&
+      !target.matches(':disabled, [aria-disabled="true"]') &&
+      !target.closest("[inert], dialog") &&
+      !!target.closest("main")
+    );
+  }
 
   function clear() {
     cancelAnimationFrame(frame);
+    observer?.disconnect();
+    observer = undefined;
     pointer = null;
     node.style.removeProperty("visibility");
   }
   function restore() {
-    if (pointer === null) return;
+    if (!pointer) return;
+    const gesture = pointer;
     clear();
     const active = document.activeElement;
     if (
       !narrow.matches ||
+      location.href !== gesture.href ||
+      active !== gesture.target ||
       !(active instanceof HTMLElement) ||
       !active.closest("main") ||
       active.closest("dialog") ||
@@ -28,48 +51,89 @@ export function mobileNavigation(node: HTMLElement) {
   }
 
   function down(event: PointerEvent) {
-    if (!event.isPrimary) return;
     clear();
     if (
-      narrow.matches &&
-      event.target instanceof Element &&
-      event.target.closest("main") &&
-      !event.target.closest("dialog") &&
+      !narrow.matches ||
+      !event.isPrimary ||
+      !(event.target instanceof Element)
+    )
+      return;
+    const label = event.target.closest("label");
+    const target =
+      label?.control ??
+      event.target.closest(
+        'button, a[href], summary, input[type="checkbox"], input[type="radio"]',
+      );
+    if (
+      target &&
+      enabled(target) &&
       getComputedStyle(node).display === "none"
     ) {
-      // Leave the native gesture and compatibility click intact. Only keep the
-      // navigation from covering their target between focus change and click.
-      pointer = event.pointerId;
+      // Restrict the hold to native click-action controls. Disabled controls,
+      // native picker/text fields and background taps may produce no click.
+      pointer = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        target,
+        href: location.href,
+      };
       node.style.visibility = "hidden";
+      observer = new MutationObserver(() => {
+        if (!enabled(target)) clear();
+      });
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["disabled", "aria-disabled", "inert", "href", "type"],
+      });
     }
   }
+  // Pointerup is not activation: its compatibility click may arrive after
+  // another paint. Only the actual click or a cancellation releases this hold.
   function afterActivation() {
-    if (pointer !== null) {
+    if (pointer) {
+      // After activation, pending aria-disabled state is expected. It must not
+      // cancel visibility repair for the same focused control. Removal, route
+      // changes and focus moves are checked by restore instead.
+      observer?.disconnect();
+      observer = undefined;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(restore);
     }
   }
-  function up(event: PointerEvent) {
-    // Reveal on the next paint after native activation, including a drag that
-    // produces no click. No delayed navigation or intercepted default action.
-    if (event.pointerId === pointer) afterActivation();
+  function move(event: PointerEvent) {
+    if (
+      event.pointerId === pointer?.id &&
+      Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 12
+    )
+      clear();
   }
   function cancel(event: PointerEvent) {
-    if (event.pointerId === pointer) clear();
+    if (event.pointerId === pointer?.id) clear();
   }
   window.addEventListener("pointerdown", down, true);
-  window.addEventListener("pointerup", up, true);
+  window.addEventListener("pointermove", move, true);
   window.addEventListener("click", afterActivation, true);
   window.addEventListener("pointercancel", cancel, true);
+  window.addEventListener("wheel", clear, { capture: true, passive: true });
+  window.addEventListener("keydown", clear, true);
+  window.addEventListener("contextmenu", clear, true);
+  window.addEventListener("dragstart", clear, true);
   window.addEventListener("blur", clear);
   narrow.addEventListener("change", clear);
   return {
     destroy() {
       clear();
       window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointermove", move, true);
       window.removeEventListener("click", afterActivation, true);
       window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("wheel", clear, true);
+      window.removeEventListener("keydown", clear, true);
+      window.removeEventListener("contextmenu", clear, true);
+      window.removeEventListener("dragstart", clear, true);
       window.removeEventListener("blur", clear);
       narrow.removeEventListener("change", clear);
     },
