@@ -101,6 +101,23 @@ paths:
             description: Password and current session rotated,
             other sessions revoked,
           }
+  /me/profile-privacy:
+    get:
+      security: [{ session: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/ProfilePrivacy" }
+        "401": { description: A valid session is required }
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProfilePrivacy" }
+      responses:
+        "200": { $ref: "#/components/responses/ProfilePrivacy" }
+        "400": { description: A strict hideScore boolean is required }
+        "401": { description: A valid session is required }
   /me/sessions:
     get:
       security: [{ session: [] }]
@@ -154,13 +171,19 @@ paths:
               pattern: "^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-?)?$",
             }
       responses:
-        "200": { description: "Up to 12 public profiles, wrapped in people" }
+        "200":
+          {
+            description: "Up to 12 public profiles; their upvotes field is null when hidden",
+          }
   /people/{username}:
     parameters: [{ $ref: "#/components/parameters/Username" }]
     get:
       security: [{ session: [] }, {}]
       responses:
-        "200": { description: "Public profile, wrapped in person" }
+        "200":
+          {
+            description: "Public profile; its upvotes field is null when hidden",
+          }
         "404": { description: Profile is unavailable }
   /people/{username}/friend:
     parameters: [{ $ref: "#/components/parameters/Username" }]
@@ -510,6 +533,12 @@ components:
       name: id
       required: true
       schema: { type: string, format: uuid }
+    ProfilePrivacy:
+      type: object
+      additionalProperties: false
+      required: [hideScore]
+      properties:
+        hideScore: { type: boolean }
     Username:
       in: path
       name: username
@@ -607,6 +636,11 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ComposeReply" }
   responses:
+    ProfilePrivacy:
+      description: The current identity's saved profile-score visibility
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ProfilePrivacy" }
     Done:
       description: "Request succeeded"
       content:

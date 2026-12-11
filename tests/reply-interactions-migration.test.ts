@@ -50,7 +50,7 @@ it("upgrades a v5 database with an anonymous discussion, preserving attributed r
     for (let pass = 0; pass < 2; pass++) {
       const db = openDatabase(file);
       try {
-        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+        expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
         expect(
           db
             .prepare("SELECT author,anonymous FROM replies WHERE id='r1'")

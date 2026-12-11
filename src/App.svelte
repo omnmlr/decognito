@@ -1124,7 +1124,10 @@
               <div class="profile-stats">
                 <span><strong>{profile.friends}</strong> friends</span><span>
                   <strong>{profile.posts}</strong> posts
-                </span><span><strong>{profile.upvotes}</strong> upvotes</span>
+                </span>
+                {#if typeof profile.upvotes === "number"}
+                  <span><strong>{profile.upvotes}</strong> upvotes</span>
+                {/if}
                 {#if profile.mutual}<span>Mutual friends</span>{/if}
               </div>
               {#if account?.username !== profile.username}
