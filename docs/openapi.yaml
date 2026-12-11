@@ -191,6 +191,7 @@ paths:
           schema: { $ref: "#/components/schemas/PostType" }
         - in: query
           name: status
+          description: Unanswered returns unsolved Question or Help posts with zero replies visible to this viewer, using the same rules as the response count.
           schema: { enum: [solved, unanswered] }
         - in: query
           name: sort
