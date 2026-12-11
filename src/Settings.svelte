@@ -3,6 +3,7 @@
   import { tick, untrack } from "svelte";
   import { message, request } from "./api";
   import type { Account, Session } from "./model";
+  import ProfileScorePrivacy from "./ProfileScorePrivacy.svelte";
 
   let {
     account,
@@ -171,6 +172,9 @@
         Save bio
       </button>
     </form>
+    {#key account.id}
+      <ProfileScorePrivacy />
+    {/key}
     <section class="panel stack" aria-labelledby="active-sessions-heading">
       <h2
         id="active-sessions-heading"
