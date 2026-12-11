@@ -301,6 +301,17 @@ window.lab = {
     }, "peer plaintext");
     return ev.getId() === id;
   },
+  liveTimelineMatches({ room, id }) {
+    const trackedRoom = c.getRoom(room);
+    assert(trackedRoom, "missing test room");
+    return trackedRoom
+      .getLiveTimeline()
+      .getEvents()
+      .filter((event) => event.getId() === id).length;
+  },
+  retrySync() {
+    c.retryImmediately();
+  },
   async withheld({ room, id }) {
     const e = await until(() => {
       const ev = c.getRoom(room)?.findEventById(id);
