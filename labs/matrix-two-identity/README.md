@@ -30,7 +30,7 @@ If the Playwright CDN is unavailable and a trusted local Chromium is installed, 
 
 **Verification metadata is not message content.** The SDK’s standard in-room request, ready, start, acceptance, key, MAC, cancellation or completion messages can be visible to the relay as protocol events. The runner checks their types, rejects clear ordinary room messages and never records payloads. The relay can associate the devices and the verification event timing; do not claim the handshake is invisible. Two clean fixtures prevent a failed ceremony from passing on previously established trust. Immediate re-attempt after cancellation in the _same_ room is not qualified: one test attempt timed out waiting for readiness. No automatic fallback, retry or trust override is justified.
 
-One machine and one Chromium build with isolated browser profiles are not two physical devices or a cross-engine compatibility result. Login to Matrix is not login to Decognito; a browser decrypting an event is not a durable, verified-device delivery acknowledgment. Temporary crypto stores and in-memory storage keys intentionally do not demonstrate restart recovery.
+One machine and one Chromium build with isolated browser profiles are not two physical devices or a cross-engine compatibility result. Login to Matrix is not login to Decognito; a browser decrypting an event is not a durable, verified-device delivery acknowledgment. The standard runs use temporary stores and do not test persistence through restart. See the separate cold-restart test below.
 
 ## Reconnect smoke test
 
@@ -41,6 +41,18 @@ DECOGNITO_APP_BINDING=1 node src/run.mjs --reconnect
 ```
 
 After both Decognito sessions and Matrix devices are independently verified, the driver takes only B's browser context offline. A still submits through its normal verified path. The driver checks that the relay stored ciphertext for that event and that B's live timeline does not yet contain it. B reconnects, catches up using the same SDK store and decrypts the exact event once in the observed timeline. This is a same-browser reconnect check, not a durable receipt, end-to-end exactly-once guarantee, restart, new-device recovery or physical-device test. No read receipts or online presence are sent. Account switches and separate relay logout are still checked by the binding fixture.
+
+## Cold-restart smoke test
+
+Run with the same root, Python, lab and Chromium dependencies as the bound reconnect test:
+
+```sh
+DECOGNITO_APP_BINDING=1 node src/run.mjs --restart
+```
+
+B is the only device that uses a temporary persistent Chromium profile. Both accounts sign in and complete the standard SAS ceremony. B closes cleanly. The controller checks that the original Chromium process has exited, then A sends while B is gone. Before any B browser restarts, the controller checks that the authenticated relay event and its independently read persisted SQLite row contain ciphertext. A different Chromium process opens B's **same** profile. Before login, a different 32-byte key must fail to open the existing SDK encrypted IndexedDB store. B signs in again with its synthetic **Matrix** password and existing device ID, supplies the original store key, and **does not** bootstrap cross-signing or repeat SAS. B must retain the same fingerprint and a verified view of A's device, decrypt the exact missed event, and return an encrypted reply to A. The unsigned third device remains unable to decrypt either event. [Sanitized result](evidence/chromium-restart.json).
+
+The 32-byte store key is random and held by the test controller across browser processes, then supplied only to that local page via Playwright; it is not saved to disk by the harness, sent to the relay, or derived from an app password. This is a controlled unlock fixture, **not** a deployable browser key-custody or account-recovery design. The process exits cleanly, not via a sudden crash. Node, the Decognito cookie fixture and the relay stay running. The checked final logout applies to the current Matrix bearer only; the earlier bearer discarded at restart is not separately tested. This does not demonstrate durable Delivered acknowledgments, retention or deletion guarantees, selective history restoration, mobile or cross-engine support, or more than one physical machine.
 
 ## Smallest next integration
 

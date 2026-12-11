@@ -106,8 +106,13 @@ export function openDatabase(path: string) {
   }
 }
 
-export function transaction<T>(db: DatabaseSync, operation: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
+export function transaction<T>(
+  db: DatabaseSync,
+  operation: () => T,
+  mode: "write" | "read" = "write",
+): T {
+  // A read snapshot should not reserve the single SQLite writer.
+  db.exec(mode === "read" ? "BEGIN" : "BEGIN IMMEDIATE");
   try {
     const result = operation();
     db.exec("COMMIT");

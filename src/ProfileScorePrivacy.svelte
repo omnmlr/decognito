@@ -149,10 +149,3 @@
   {/if}
   <p role="status" class={report ? "muted" : "sr-only"}>{report}</p>
 </section>
-
-<style>
-  .score-toggle {
-    min-block-size: 44px;
-    align-content: center;
-  }
-</style>

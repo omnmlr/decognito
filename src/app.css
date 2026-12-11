@@ -800,6 +800,9 @@ p.auth-callout,
   display: grid;
   gap: 12px;
 }
+.settings-stack .score-toggle {
+  min-block-size: 44px;
+}
 .post-card,
 .panel,
 .rail-card {

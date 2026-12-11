@@ -30,6 +30,7 @@ import {
   type Viewer,
 } from "./auth.ts";
 import { row, rows, transaction } from "./db.ts";
+import { interestSet, readInterests, replaceInterests } from "./interests.ts";
 import { publicationReceipt } from "./publication-receipts.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import { profileScoreHidden, setProfileScoreHidden } from "./profile-score.ts";
@@ -333,6 +334,23 @@ export function createApp(
         viewer.id,
       );
       return c.json({ account: { ...account(viewer), ...input } });
+    }),
+  );
+
+  app.get("/me/interests", (c) => {
+    const interests = transaction(
+      db,
+      () => readInterests(db, requireViewer(c).id),
+      "read",
+    );
+    return c.json({ interests });
+  });
+  app.put(
+    "/me/interests",
+    write(interestSet, (c, viewer, { interests }) => {
+      if (!replaceInterests(db, viewer.id, interests))
+        fail(422, "Choose existing channels.");
+      return c.json({ interests: readInterests(db, viewer.id) });
     }),
   );
 
