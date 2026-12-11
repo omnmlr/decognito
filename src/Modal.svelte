@@ -8,6 +8,11 @@
     children,
   }: { title: string; close: () => void; children: Snippet } = $props();
   let dialog: HTMLDialogElement;
+  function dismiss() {
+    // Close while still mounted so the browser can restore the opener's focus.
+    dialog.close();
+    close();
+  }
   $effect(() => {
     if (!dialog.open) dialog.showModal();
   });
@@ -17,7 +22,7 @@
   bind:this={dialog}
   oncancel={(event) => {
     event.preventDefault();
-    close();
+    dismiss();
   }}
   aria-labelledby="dialog-heading"
 >
@@ -27,7 +32,7 @@
       class="icon-button"
       type="button"
       aria-label="Close dialog"
-      onclick={close}
+      onclick={dismiss}
     >
       <X size={20} />
     </button>
