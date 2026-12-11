@@ -20,6 +20,7 @@
   let parent = $state<Reply | null>(null);
   let editing = $state<Reply | null>(null);
   let draft = $state("");
+  let beforeEdit = $state<{ body: string; parent: Reply | null } | null>(null);
   let next = $state(false);
   let page = $state(1);
   let busy = $state(false);
@@ -98,6 +99,8 @@
     if (busy || loadingReplies) return;
     busy = true;
     error = "";
+    const previous = editing ? beforeEdit : null;
+    const viewer = account.id;
     try {
       if (editing)
         await request(`/posts/${id}/replies/${editing.id}`, "PUT", {
@@ -108,9 +111,11 @@
           body: draft,
           ...(parent ? { parent: parent.id } : {}),
         });
-      parent = null;
+      if (account?.id !== viewer) return;
+      parent = previous?.parent ?? null;
       editing = null;
-      draft = "";
+      draft = previous?.body ?? "";
+      beforeEdit = null;
       await load(id, 1);
       changed();
     } catch (cause) {
@@ -144,10 +149,13 @@
         <button
           class="text-button"
           type="button"
+          disabled={busy}
           onclick={() => {
-            parent = null;
+            parent = editing ? (beforeEdit?.parent ?? null) : null;
+            draft = editing ? (beforeEdit?.body ?? "") : "";
             editing = null;
-            draft = "";
+            beforeEdit = null;
+            editor?.focus();
           }}
         >
           Cancel
@@ -158,12 +166,13 @@
       placeholder="Add to the discussion…"
       bind:this={editor}
       bind:value={draft}
+      readonly={busy}
       rows="3"
       maxlength="2000"
       required></textarea>
     <button
-      class="button primary align-right"
-      disabled={busy || loadingReplies}
+      class="button primary align-right reply-submit"
+      aria-disabled={busy || loadingReplies}
     >
       {editing ? "Save reply" : "Post reply"}
     </button>
@@ -194,11 +203,14 @@
       <div class="button-row">
         <button
           class="text-button"
+          disabled={busy}
           onclick={() => {
             if (!account) signin();
             else {
+              if (editing) draft = beforeEdit?.body ?? "";
               parent = item;
               editing = null;
+              beforeEdit = null;
               editor?.focus();
             }
           }}
@@ -208,7 +220,9 @@
         {#if item.author === account?.username}
           <button
             class="text-button"
+            disabled={busy}
             onclick={() => {
+              if (!editing) beforeEdit = { body: draft, parent };
               editing = item;
               parent = null;
               draft = item.body;
@@ -234,3 +248,10 @@
   >
     More replies
   </button>{/if}
+
+<style>
+  .reply-submit[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.63;
+  }
+</style>
