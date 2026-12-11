@@ -114,7 +114,9 @@ test("channel subscriptions announce pending state and suppress repeated activat
   });
   await expect(subscribed).toHaveAttribute("aria-busy", "false");
   await expect(subscribed).toBeFocused();
-  await expect(page.getByRole("status")).toContainText("Channel subscribed.");
+  await expect(
+    page.getByRole("status").filter({ hasText: /^Channel subscribed\.$/ }),
+  ).toBeVisible();
   await page.unroute("**/api/v1/channels/technology");
   await page.route("**/api/v1/channels/technology", (route) =>
     route.request().method() === "PUT"

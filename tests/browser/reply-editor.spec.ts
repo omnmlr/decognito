@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Account, Post, Reply } from "../../src/model";
+import type { Account, Post, ReplyPageItem as Reply } from "../../src/model";
 
 async function fixture(page: Page, feedEnabled = true) {
   let account: Account | null = {
@@ -33,6 +33,8 @@ async function fixture(page: Page, feedEnabled = true) {
   const replies: Reply[] = [
     {
       id: "existing-reply",
+      authorKind: "named",
+      canManage: true,
       parent: null,
       author: "draft-reader",
       body: "Original published text",

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import InterestSelection from "./InterestSelection.svelte";
   import { LogOut } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import { message, request } from "./api";
   import type { Account, Session } from "./model";
+  import ProfileScorePrivacy from "./ProfileScorePrivacy.svelte";
 
   let {
     account,
@@ -10,12 +12,14 @@
     signedOut,
     theme,
     setTheme,
+    interestsChanged,
   }: {
     account: Account | null;
     change: (account: Account) => void;
     signedOut: () => void;
     theme: string;
     setTheme: (theme: string) => void;
+    interestsChanged: () => void;
   } = $props();
   let bio = $state("");
   let newPassword = $state("");
@@ -155,6 +159,9 @@
         public profile and posts.
       </p>
     </section>
+    {#key account.id}
+      <InterestSelection changed={interestsChanged} />
+    {/key}
     <form
       class="panel stack"
       onsubmit={(event) => {
@@ -171,6 +178,9 @@
         Save bio
       </button>
     </form>
+    {#key account.id}
+      <ProfileScorePrivacy />
+    {/key}
     <section class="panel stack" aria-labelledby="active-sessions-heading">
       <h2
         id="active-sessions-heading"
