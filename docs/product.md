@@ -23,7 +23,15 @@ The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robot
 
 Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Profile upvotes currently count positive votes received on posts; each discussion shows its signed net score.
 
-The reply list also uses an explicit field list: `id`, `parent`, `author`, `body`, `createdAt` and `editedAt`. A deleted reply keeps its place in the discussion with a null author and an empty body.
+The current server adds `authorKind` and `canManage` to the explicit post/reply field lists. `author` is the actual public handle for `named`, the literal `nobody` for `anonymous`, and null for a `deleted` reply. A deleted reply remains in its thread with an empty body and no management capability. `canManage` is about the current session only; it contains no actor or device ID. The service authenticates every edit, delete and vote separately.
+
+### Anonymous publishing (opt-in loopback API only)
+
+`DECOGNITO_ANONYMOUS_PREVIEW=1` on a configured loopback origin enables two separate creation paths: `POST /api/v1/anonymous/posts` and `POST /api/v1/anonymous/posts/{id}/replies`. Both require a signed-in session and a UUID `requestId`. The existing named routes remain available. A capable client must check `GET /api/v1/status` for `anonymousPublishing: true`, send the chosen mode only to its dedicated route and keep the draft if unavailable. Never fall back to the named route, even on a 404 or lost response. Readers must render a neutral, unlinked byline for anonymous content and reload viewer-specific permissions after account changes. The existing UI does not yet implement this contract. There is no production or frontend activation in this milestone.
+
+Byline choice is fixed at creation. Named and anonymous retries share one 24-hour namespace per actor for posts and another for replies. Send the same normalized body, thread, request ID and mode on an immediate retry. A changed request or deleted target cannot be republished with the existing receipt. After expiry, do not automatically resubmit an uncertain result. Older named posts retain their original fingerprint comparison. Named replies without a request ID remain non-idempotent.
+
+Anonymous posts are excluded from named profile counts, upvotes, channels, author filters, friends' feeds and people-discovery ranking. Channel and World can still list them by topic. Text search finds public content, not the hidden byline: a named discussion can still match the text of someone else's anonymous reply. Channel-wide totals remain public totals, not viewer-specific counts or per-author counts. Stored actor IDs enforce block rules for reads, parents, interactions and Unanswered. Muting or reporting a discussion uses the content ID; `nobody` is neither a user nor a blanket block target.
 
 ## Hosting and capacity
 

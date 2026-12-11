@@ -12,7 +12,10 @@ paths:
   /status:
     get:
       responses:
-        "200": { description: "Instance status with previewData boolean" }
+        "200":
+          {
+            description: "Instance status with previewData and anonymousPublishing booleans; absence or false means the anonymous writer is unavailable",
+          }
   /me:
     get:
       responses:
@@ -214,39 +217,35 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: "#/components/schemas/PostText"
-                - type: object
-                  required: [type, channels]
-                  properties:
-                    requestId:
-                      type: string
-                      format: uuid
-                      description: Optional per-author draft ID. Retry the same normalized input for up to 24 hours.
-                    type: { $ref: "#/components/schemas/PostType" }
-                    channels:
-                      {
-                        type: array,
-                        items: { type: string },
-                        minItems: 1,
-                        maxItems: 3,
-                        uniqueItems: true,
-                      }
-                    options:
-                      {
-                        type: array,
-                        items: { type: string, minLength: 1, maxLength: 80 },
-                        minItems: 2,
-                        maxItems: 6,
-                        uniqueItems: true,
-                      }
-                    closesAt: { type: string, format: date-time }
+              $ref: "#/components/schemas/ComposePost"
       responses:
         "200": { $ref: "#/components/responses/Created" }
         "201": { $ref: "#/components/responses/Created" }
         "409":
           {
             description: Draft already published with different input or its post was deleted,
+          }
+  /anonymous/posts:
+    post:
+      description: Local opt-in only. A missing route is not a reason to retry as named.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ComposePost"
+                - required: [requestId]
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+        "201": { $ref: "#/components/responses/Created" }
+        "400": { description: Missing UUID request ID or invalid input }
+        "401": { description: Sign in first }
+        "404": { description: Anonymous writer unavailable }
+        "409":
+          {
+            description: "Changed input, changed byline or deleted prior publication",
           }
   /posts/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -391,6 +390,35 @@ paths:
       requestBody: { $ref: "#/components/requestBodies/Reply" }
       responses:
         "201": { $ref: "#/components/responses/Created" }
+        "200": { $ref: "#/components/responses/Created" }
+        "409":
+          {
+            description: A previous request ID cannot be reused for a different reply,
+          }
+  /anonymous/posts/{id}/replies:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      description: Local opt-in only. A missing route is not a reason to retry as named.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ComposeReply"
+                - required: [requestId]
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+        "201": { $ref: "#/components/responses/Created" }
+        "400": { description: Missing UUID request ID or invalid input }
+        "401": { description: Sign in first }
+        "404": { description: Anonymous writer or discussion unavailable }
+        "409":
+          {
+            description: "Changed input, thread, byline or deleted prior publication",
+          }
+        "422": { description: Parent unavailable }
   /posts/{id}/replies/{reply}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -400,7 +428,16 @@ paths:
         schema: { type: string, format: uuid }
     put:
       security: [{ session: [] }]
-      requestBody: { $ref: "#/components/requestBodies/Reply" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 2000 }
       responses:
         "200": { $ref: "#/components/responses/Done" }
     delete:
@@ -458,6 +495,42 @@ components:
             Random,
           ],
       }
+    ComposePost:
+      allOf:
+        - $ref: "#/components/schemas/PostText"
+        - type: object
+          required: [type, channels]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: Optional per-author draft ID. Retry the same normalized input for up to 24 hours.
+            type: { $ref: "#/components/schemas/PostType" }
+            channels:
+              {
+                type: array,
+                items: { type: string },
+                minItems: 1,
+                maxItems: 3,
+                uniqueItems: true,
+              }
+            options:
+              {
+                type: array,
+                items: { type: string, minLength: 1, maxLength: 80 },
+                minItems: 2,
+                maxItems: 6,
+                uniqueItems: true,
+              }
+            closesAt: { type: string, format: date-time }
+    ComposeReply:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        parent: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
     PostText:
       type: object
       required: [title, body]
@@ -479,17 +552,7 @@ components:
       required: true
       content:
         application/json:
-          schema:
-            type: object
-            required: [body]
-            properties:
-              body: { type: string, minLength: 1, maxLength: 2000 }
-              parent:
-                {
-                  type: string,
-                  format: uuid,
-                  description: "Parent when creating a reply",
-                }
+          schema: { $ref: "#/components/schemas/ComposeReply" }
   responses:
     Done:
       description: "Request succeeded"

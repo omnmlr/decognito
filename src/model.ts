@@ -75,6 +75,17 @@ export type Reply = {
   createdAt: number;
   editedAt: number | null;
 };
+// The new server always emits these fields. Earlier v1 readers can keep using
+// the existing DTOs; a client must not infer anonymous permissions from author.
+export type AttributedPost = Post & {
+  authorKind: "named" | "anonymous";
+  canManage: boolean;
+};
+export type AttributedReply = Reply & {
+  authorKind: "named" | "anonymous" | "deleted";
+  canManage: boolean;
+};
+
 export type Session = {
   id: string;
   createdAt: number;
