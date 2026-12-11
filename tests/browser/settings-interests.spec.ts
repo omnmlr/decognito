@@ -44,6 +44,8 @@ async function fixture(page: Page, feedEnabled = true) {
           },
         },
       });
+    if (path === "/me/profile-privacy" && method === "GET")
+      return route.fulfill({ json: { hideScore: false } });
     if (path === "/me/sessions")
       return route.fulfill({ json: { sessions: [] } });
     if (path === "/status")

@@ -67,9 +67,10 @@ export function score(method: Algorithm, p: Post, c: Context) {
   if (method === "chronological") return p.created;
   if (method === "world" || method === "interests")
     return (
-      Math.max(0, 12 - age / 6) +
+      // Match SQLite arithmetic order exactly: regrouping can break a score tie.
+      (method === "interests" && matches(p, c) ? 8 : 0) +
       Math.min(6, Math.max(-6, p.up - p.down)) +
-      (method === "interests" && matches(p, c) ? 8 : 0)
+      Math.max(0, 12 - (c.now - p.created) / (6 * HOUR))
     );
   if (method === "redditHot2017") return historicalHot(p);
   if (method === "wilson95") return wilsonLower(p.up, p.down);

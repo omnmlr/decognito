@@ -243,6 +243,27 @@ test("ordinary World/Interests, every page, match the real application SQL", () 
       const mute = db.prepare(
         "INSERT INTO post_settings(identity_id,post,muted) VALUES('viewer',?,1)",
       );
+      // Fractional ages where seemingly equivalent arithmetic can split SQLite ties.
+      for (const [id, minutes, net, tag] of [
+        ["older-a", 599, 0, "technology"],
+        ["newer-a", 239, -1, "technology"],
+        ["older-b", 554, -1, "technology"],
+        ["newer-b", 194, 6, "music"],
+      ] as const) {
+        const created = NOW - minutes * 60_000;
+        pub.run(id, "writer", created, 0);
+        chan.run(id, tag, 0);
+        for (let i = 0; i < Math.abs(net); i++)
+          vote.run("voter" + i, id, Math.sign(net));
+        posts.push(
+          post(id, {
+            created,
+            tags: [tag],
+            up: Math.max(0, net),
+            down: Math.max(0, -net),
+          }),
+        );
+      }
       for (let i = 0; i < 660; i++) {
         const id = String(i).padStart(4, "0"),
           author =
@@ -277,6 +298,18 @@ test("ordinary World/Interests, every page, match the real application SQL", () 
         const res = feed(db, "viewer", { view, q: "", page }, NOW);
         actual.push(...res.posts.map((p) => p.id));
         if (!res.next) break;
+      }
+      if (view === "interests") {
+        for (const pair of ["a", "b"]) {
+          const older = pool.find((p) => p.id === "older-" + pair)!;
+          const newer = pool.find((p) => p.id === "newer-" + pair)!;
+          assert.equal(
+            score(view, older, context),
+            score(view, newer, context),
+          );
+          assert.ok(actual.includes(older.id) && actual.includes(newer.id));
+          assert.ok(actual.indexOf(newer.id) < actual.indexOf(older.id));
+        }
       }
       assert.deepEqual(actual, expected);
       assert.ok(actual.length > 300 && actual.length < 600);
