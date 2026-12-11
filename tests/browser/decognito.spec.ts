@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Post } from "../../src/model";
 
 test("complete mobile onboarding and publishing with persistent sign-in", async ({
   page,
@@ -267,33 +268,40 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
 
 test("keyboard discussion links focus the matching heading", async ({
   page,
-  request,
-  baseURL,
 }) => {
-  const headers = { Origin: baseURL! };
-  const account = await request.post("/api/v1/auth/register", {
-    headers,
-    data: {
-      username: "discussion-focus-author",
-      password: "beacon almost fern winter harbor",
-      policy: true,
-      permanentUsername: true,
-      savedPassword: true,
-    },
-  });
-  expect(account.status()).toBe(201);
   const title = "Finding the discussion by keyboard";
-  const post = await request.post("/api/v1/posts", {
-    headers,
-    data: {
-      title,
-      body: "A synthetic discussion for the keyboard navigation check.",
-      channels: ["technology"],
-      type: "Discussion",
-    },
-  });
-  expect(post.status()).toBe(201);
-  const { id } = await post.json();
+  const id = "keyboard-focus-fixture";
+  // No registration is needed to browse a public discussion. Keep this browser
+  // check independent of the shared registration rate limit.
+  const post: Post = {
+    id,
+    title,
+    author: "focus-fixture",
+    body: "A synthetic discussion for the keyboard navigation check.",
+    channels: ["technology"],
+    type: "Discussion",
+    context: "",
+    createdAt: Date.UTC(2026, 0, 1),
+    editedAt: null,
+    solved: false,
+    closesAt: null,
+    score: 0,
+    replies: 0,
+    vote: 0,
+    saved: false,
+    muted: false,
+    reactions: [],
+    poll: [],
+  };
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [post], next: false } }),
+  );
+  await page.route(`**/api/v1/posts/${id}`, (route) =>
+    route.fulfill({ json: { post } }),
+  );
+  await page.route(`**/api/v1/posts/${id}/replies?**`, (route) =>
+    route.fulfill({ json: { replies: [], next: false } }),
+  );
 
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
