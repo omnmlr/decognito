@@ -26,7 +26,7 @@ npm run seed
 DECOGNITO_DB=.data/preview.sqlite npm run dev
 ```
 
-Use `npm run build && npm start` to run the built application on loopback. Use `.env.example` as a reference for shell environment variables. To load a file directly, run `node --env-file=.env server/index.ts` after building. Back up a running SQLite database through its backup API or take a filesystem snapshot that includes the WAL. Treat backups and their retention as sensitive operational configuration.
+Use `npm run build && npm start` to run the built application on loopback. Use `.env.example` as a reference for shell environment variables. To load a file directly, run `node --env-file=.env server/index.ts` after building. For a small local database, the [operator capture command](docs/operations/online-capture.md) uses SQLite’s Online Backup API to create a private, unpromoted candidate. Do not copy the main file from a running WAL database; a backup is sensitive and is not authority to restore it.
 
 Before creating or migrating the database, the launcher checks the configured port and origin, the optional offline password blocklist, and (outside development) that `dist/index.html` is readable and nonempty. `PORT=0` requests an ephemeral port. A refused prerequisite leaves the database untouched. This is not a release artifact integrity check and does not guarantee that SQLite can open or that the requested address can bind.
 
