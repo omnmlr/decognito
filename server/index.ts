@@ -55,6 +55,7 @@ if (blocklist) {
 }
 const api = createApp(db, origin.origin, Date.now, breached, {
   anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
+  opportunityFeedPreview: process.env.DECOGNITO_RANKING_PREVIEW === "1",
 });
 const app = new Hono<{ Bindings: NetworkBindings }>();
 const development = process.env.DECOGNITO_DEV === "1";

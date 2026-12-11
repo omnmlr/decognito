@@ -34,7 +34,15 @@ import { interestSet, readInterests, replaceInterests } from "./interests.ts";
 import { publicationReceipt } from "./publication-receipts.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import { profileScoreHidden, setProfileScoreHidden } from "./profile-score.ts";
-import { channels, insertPost, feed, people, person, post } from "./social.ts";
+import {
+  channels,
+  insertPost,
+  feed,
+  opportunityFeed,
+  people,
+  person,
+  post,
+} from "./social.ts";
 import { visibleReplyPage } from "./reply-interaction-page.ts";
 import { replyInteractionWrite } from "./reply-interaction-write.ts";
 
@@ -42,6 +50,7 @@ const minute = 60_000;
 const day = 24 * 60 * minute;
 const credentials = z.object({ current: password, next: password });
 const bool = z.object({ active: z.boolean() });
+const opportunityQuery = z.strictObject({ page: feedQuery.shape.page });
 const profilePrivacy = z.strictObject({ hideScore: z.boolean() });
 const postPrefs = z.object({
   saved: z.boolean().optional(),
@@ -101,7 +110,10 @@ export function createApp(
   origin: string,
   now = Date.now,
   breached?: ReadonlySet<string>,
-  options: { anonymousPublishing?: boolean } = {},
+  options: {
+    anonymousPublishing?: boolean;
+    opportunityFeedPreview?: boolean;
+  } = {},
 ) {
   const app = new Hono<{
     Bindings: NetworkBindings;
@@ -578,6 +590,21 @@ export function createApp(
       fail(401, "Sign in to see this feed.");
     return c.json(feed(db, viewer?.id ?? "", filters, now()));
   });
+
+  if (localEnrollment && options.opportunityFeedPreview === true) {
+    app.get("/preview/interests/opportunity", (c) => {
+      return transaction(
+        db,
+        () => {
+          const viewer = requireViewer(c);
+          if (!viewer.feedEnabled) fail(403, "Your feed is off.");
+          const { page } = parse(opportunityQuery, c.req.query());
+          return c.json(opportunityFeed(db, viewer.id, page, now()));
+        },
+        "read",
+      );
+    });
+  }
 
   function publishPost(anonymous: boolean) {
     return write(postInput, (c, viewer, input) => {

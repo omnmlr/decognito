@@ -1,0 +1,107 @@
+/** Differential verification on synthetic data only. Argument: a separate trusted checkout of the pre-change parent. */
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { openDatabase, transaction } from "../../server/db.ts";
+import { feed } from "../../server/social.ts";
+import { feedQuery } from "../../src/contracts.ts";
+
+const directory = process.argv[2];
+if (!directory)
+  throw new Error(
+    "Pass the path to a trusted parent checkout as the only argument.",
+  );
+const previous: typeof feed = (
+  await import(pathToFileURL(resolve(directory, "server/social.ts")).href)
+).feed;
+const db = openDatabase(":memory:"),
+  now = Date.UTC(2026, 0, 20);
+try {
+  transaction(db, () => {
+    const ident = db.prepare(
+      "INSERT INTO identities(id,username,created_at) VALUES(?,?,0)",
+    );
+    for (const id of ["lake", "moss", "stone", "river"]) ident.run(id, id);
+    db.exec(
+      "INSERT INTO channel_settings(identity_id,channel,subscribed,muted) VALUES ('lake','science',1,0),('moss','music',1,0),('moss','life',0,1); INSERT INTO blocks VALUES ('moss','stone'); INSERT INTO friends VALUES ('lake','river')",
+    );
+    const post = db.prepare(
+      "INSERT INTO posts(id,author,title,body,type,created_at,solved,anonymous) VALUES(?,?,?,'compare',?,?,?,?)",
+    );
+    const channel = db.prepare("INSERT INTO post_channels VALUES (?,?,0)");
+    const vote = db.prepare("INSERT INTO votes VALUES (?,?,?)");
+    const reply = db.prepare(
+      "INSERT INTO replies(id,post,author,body,created_at) VALUES(?,?,'stone','fixture',?)",
+    );
+    const prefs = db.prepare("INSERT INTO post_settings VALUES ('lake',?,?,?)");
+    for (let i = 0; i < 780; i++) {
+      const id = "p" + String(i).padStart(4, "0"),
+        type = i % 3 === 0 ? "Help" : i % 4 === 0 ? "Question" : "Discussion";
+      const age =
+        i % 11 === 0 ? 4 * 3600000 : Math.floor(i / 2) * 60000 + (i % 3);
+      post.run(
+        id,
+        i % 7 === 0 ? "stone" : "river",
+        "topic " + (i % 9),
+        type,
+        now - age,
+        Number(type !== "Discussion" && i % 17 === 0),
+        Number(i % 8 === 0),
+      );
+      channel.run(id, ["life", "science", "music"][i % 3]!);
+      if (i % 6 === 0) vote.run("lake", id, -1);
+      if (i % 5 === 0) vote.run("moss", id, 1);
+      if (i % 13 === 0) reply.run("r" + i, id, now - age + 1);
+      if (i % 12 === 0)
+        prefs.run(id, Number(i % 24 === 0), Number(i % 36 === 0));
+    }
+  });
+  let comparisons = 0,
+    statements = 0;
+  const prepare = db.prepare.bind(db);
+  let seen: string[] = [];
+  // Compare every executed SQL statement after ignoring formatting whitespace only;
+  // compare exact returned public DTOs (including per-viewer fields) without normalization.
+  db.prepare = (sql: string) => {
+    seen.push(sql.replace(/\s+/g, ""));
+    return prepare(sql);
+  };
+  for (const viewer of ["", "lake", "moss"])
+    for (const view of ["world", "interests", "saved", "friends"])
+      for (const page of [1, 2, 13, 40])
+        for (const extra of [
+          {},
+          { sort: "popular" },
+          { sort: "recent" },
+          { status: "unanswered" },
+          { status: "solved" },
+          { type: "Question" },
+          { q: "compare" },
+          { author: "river" },
+          { channel: "science" },
+        ]) {
+          const filters = feedQuery.parse({ view, page, ...extra });
+          seen = [];
+          const expected = previous(db, viewer, filters, now),
+            before = seen;
+          seen = [];
+          const got = feed(db, viewer, filters, now);
+          assert.deepEqual(got, expected);
+          assert.deepEqual(seen, before);
+          comparisons++;
+          statements += seen.length;
+        }
+  console.log(
+    JSON.stringify({
+      comparisons,
+      matchingStatements: statements,
+      syntheticPosts: 780,
+      viewers: 3,
+      views: 4,
+      pages: 4,
+      filterVariants: 9,
+    }),
+  );
+} finally {
+  db.close();
+}
