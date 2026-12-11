@@ -10,6 +10,12 @@ The public slice includes a 24-channel taxonomy, public profiles, asymmetric fri
 
 The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robots header, robots metadata and robots.txt discourage indexing. Public access remains possible and the platform cannot retract third-party copies. The development seed command creates fictional identities and discussions in a separate preview database. The normal application starts without sample content.
 
+### Private interests API
+
+`GET /api/v1/me/interests` returns only the signed-in identity’s own subscriptions as an alphabetically ordered `{"interests":["art","life"]}`. Use `PUT` at the same path to replace the entire set in one request. An empty list clears subscriptions. Unknown channels, duplicate entries or invalid input do not partially apply. Pins, mutes, other identities and public profile fields are unchanged. There is no selection history in this API; this is not a promise about existing backups.
+
+Single-channel edits still use `PUT /api/v1/channels/{slug}`. A full-set write is for an explicit complete selection, not for replaying a stale settings screen: simultaneous writes are ordered by SQLite, with the last committed change winning. If the outcome of a save is uncertain, read back the current selection. The existing frontend’s optional onboarding has not yet switched to the batch API; bio is still a separate operation.
+
 ## Feed and discussion rules
 
 - Interests is the default. For Interests and World, the newest 600 posts from the last 30 days are eligible. Rank by a recency score starting at 12 and declining by one every six hours, plus net votes clamped to −6 through +6. Interests adds eight points for a match to a subscribed channel. Break ties by creation timestamp then stable ID. No follower or personal trust score is involved.
