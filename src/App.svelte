@@ -50,6 +50,7 @@
   let sort = $state("");
   let filtersOpen = $state(false);
   let account = $state<Account | null>(null);
+  let signedOutKnown = $state(false);
   let channels = $state<Channel[]>([]);
   let matches = $state<Person[]>([]);
   let profile = $state<Person | null>(null);
@@ -158,6 +159,7 @@
         request<{ previewData: boolean }>("/status"),
       ]);
       account = viewer.account;
+      signedOutKnown = viewer.account === null;
       demo = status.previewData;
     } catch (cause) {
       error = message(cause);
@@ -487,6 +489,7 @@
 
   function signedOut() {
     account = null;
+    signedOutKnown = true;
     refresh++;
     navigate("/");
     announce("Signed out.");
@@ -806,7 +809,7 @@
     {/await}
   {/key}
 {:else if landing}
-  <Landing />
+  <Landing showCog={signedOutKnown} reserveCogSpace={!ready} />
 {:else}
   <div class="product-shell">
     <header class="site-header">
