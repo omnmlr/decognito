@@ -252,3 +252,20 @@ it("never displaces a protected question; among the remaining eligible posts exa
   expect(ids(alt)[7]).toBe("due-late");
   expect(ids(alt).slice(8)).toEqual(ids(regular).slice(7, 14));
 });
+
+it("checks every older answered candidate before promoting the last eligible one, and stops at an empty tail", async () => {
+  await interests("reader", ["science"]);
+  head(18);
+  for (let i = 0; i < 80; i++) {
+    const id = "question-" + String(i).padStart(2, "0");
+    add(id, "Question", 4 * hour);
+    if (i < 79) reply("answer-" + i, id, "guest-two");
+  }
+  // All timestamps tie. The opportunity scan is ID ascending; normal ranking is ID descending.
+  expect((await read(preview)).posts[7]?.id).toBe("question-79");
+  reply("final-answer", "question-79", "guest-two");
+  for (const page of [1, 2, 6, 7])
+    expect(await read(pages(preview, page))).toEqual(
+      await read(pages(ordinary, page)),
+    );
+});
