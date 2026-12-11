@@ -31,13 +31,11 @@ for (const mode of ["fails", "is delayed"] as const) {
         page.getByRole("heading", { name: /Who are you/ }),
       ).toHaveCount(0);
       await expect(page.locator(".cog-lockup")).toHaveCount(0);
-      await page
-        .getByRole("link", { name: "Discover", exact: true })
-        .first()
-        .click();
-      await expect(page).toHaveURL(/\/discover$/);
+      await page.locator('summary[aria-label="Profile and settings"]').click();
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
+      await expect(page).toHaveURL(/\/settings$/);
       await expect(
-        page.getByRole("heading", { name: "Search", exact: true }),
+        page.getByRole("heading", { name: "Appearance", exact: true }),
       ).toBeVisible();
     } finally {
       release.resolve();
