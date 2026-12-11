@@ -142,7 +142,12 @@ paths:
       parameters:
         - in: query
           name: q
-          schema: { type: string, pattern: "^[a-z0-9_]{0,24}$" }
+          schema:
+            {
+              type: string,
+              maxLength: 24,
+              pattern: "^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-?)?$",
+            }
       responses:
         "200": { description: "Up to 12 public profiles, wrapped in people" }
   /people/{username}:
@@ -191,6 +196,7 @@ paths:
           schema: { $ref: "#/components/schemas/PostType" }
         - in: query
           name: status
+          description: Unanswered returns unsolved Question or Help posts with zero replies visible to this viewer, using the same rules as the response count.
           schema: { enum: [solved, unanswered] }
         - in: query
           name: sort
@@ -414,7 +420,12 @@ components:
       name: page
       schema: { type: integer, minimum: 1, maximum: 50, default: 1 }
   schemas:
-    Username: { type: string, pattern: "^[a-zA-Z][a-zA-Z0-9_]{2,23}$" }
+    Username:
+      type: string
+      minLength: 3
+      maxLength: 24
+      pattern: "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+      description: ASCII handle without the presentation @. Returned in lowercase. System and administrative names are reserved at registration.
     Password: { type: string, minLength: 1, maxLength: 256, format: password }
     Credentials:
       type: object

@@ -162,6 +162,58 @@ describe("identity boundaries", () => {
     ).toEqual({ bio: "" });
   });
 
+  it("uses canonical numeric and hyphenated usernames across registration, login, discovery and profiles", async () => {
+    const owner = await register("7-Paper-2");
+    expect(owner.username).toBe("7-paper-2");
+    for (const name of [
+      "@7-Paper-2",
+      "paper_trail",
+      "Kay",
+      "a--b",
+      "-abc",
+      "abc-",
+    ]) {
+      expect(
+        (
+          await call("/auth/register", "POST", {
+            username: name,
+            password: secret,
+            policy: true,
+            permanentUsername: true,
+            savedPassword: true,
+          })
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await call("/auth/register", "POST", {
+          username: "admin-7",
+          password: secret,
+          policy: true,
+          permanentUsername: true,
+          savedPassword: true,
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await (await call("/people/7-PAPER-2")).json()).person.username,
+    ).toBe(owner.username);
+    expect(
+      (await (await call("/people?q=7-PAP")).json()).people.map(
+        (p: Person) => p.username,
+      ),
+    ).toContain(owner.username);
+    expect(
+      (
+        await call("/auth/login", "POST", {
+          username: "7-PAPER-2",
+          password: secret,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("commits only one account when normalized usernames are registered concurrently", async () => {
     const form = {
       password: secret,
@@ -170,7 +222,7 @@ describe("identity boundaries", () => {
       savedPassword: true,
     };
     const responses = await Promise.all(
-      ["MoonWare", "moonware"].map((username) =>
+      ["2-Aa", "2-aa"].map((username) =>
         call("/auth/register", "POST", { ...form, username }),
       ),
     );
@@ -607,6 +659,101 @@ describe("public discussions", () => {
     ).toBe(404);
     expect((await call(`/posts/${id}`)).status).toBe(200);
     expect((await friend(author.username, reader.cookie)).status).toBe(404);
+  });
+
+  it("classifies questions as unanswered only when their visible reply count is zero", async () => {
+    const author = await register("moonware");
+    const viewer = await register("paperclip");
+    const replier = await register("quietorbit");
+    const id = await publish(author.cookie);
+
+    async function check(cookie: string, count: number, unanswered: boolean) {
+      const path = "/posts?view=latest";
+      const all = await call(path, "GET", undefined, cookie);
+      const filtered = await call(
+        path + "&status=unanswered",
+        "GET",
+        undefined,
+        cookie,
+      );
+      expect(all.status).toBe(200);
+      expect(filtered.status).toBe(200);
+      expect((await all.json()) as { posts: Post[] }).toMatchObject({
+        posts: [{ id, replies: count }],
+      });
+      expect((await filtered.json()) as { posts: Post[] }).toMatchObject({
+        posts: unanswered ? [{ id, replies: count }] : [],
+      });
+    }
+
+    async function addReply(cookie: string) {
+      const result = await call(
+        `/posts/${id}/replies`,
+        "POST",
+        { body: "An ordinary answer" },
+        cookie,
+      );
+      expect(result.status).toBe(201);
+      return ((await result.json()) as { id: string }).id;
+    }
+
+    const block = (
+      owner: typeof viewer,
+      target: typeof replier,
+      active: boolean,
+    ) =>
+      call(`/people/${target.username}/block`, "PUT", { active }, owner.cookie);
+
+    await check(viewer.cookie, 0, true);
+    const first = await addReply(replier.cookie);
+    await check(viewer.cookie, 1, false);
+
+    expect((await block(viewer, replier, true)).status).toBe(200);
+    await check(viewer.cookie, 0, true);
+    await check("", 1, false);
+
+    expect((await block(viewer, replier, false)).status).toBe(200);
+    expect((await block(replier, viewer, true)).status).toBe(200);
+    await check(viewer.cookie, 0, true);
+
+    const second = await addReply(author.cookie);
+    await check(viewer.cookie, 1, false);
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${second}`,
+          "DELETE",
+          undefined,
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check(viewer.cookie, 0, true);
+    await check("", 1, false);
+
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${first}`,
+          "DELETE",
+          undefined,
+          replier.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check("", 0, true);
+
+    expect(
+      (
+        await call(
+          `/posts/${id}`,
+          "PUT",
+          { ...postData, solved: true },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check(viewer.cookie, 0, false);
   });
 
   it("indexes replies, preserves children of removed replies and removes deleted posts from FTS", async () => {

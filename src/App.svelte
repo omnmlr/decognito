@@ -24,6 +24,7 @@
     Users,
     X,
   } from "@lucide/svelte";
+  import { usernamePattern, usernamePrefixPattern } from "./usernames";
   import Avatar from "./Avatar.svelte";
   import Modal from "./Modal.svelte";
   import PostCard from "./PostCard.svelte";
@@ -111,6 +112,7 @@
   ] as const;
 
   onMount(() => {
+    updateLocation();
     try {
       const stored = localStorage.getItem("decognito-theme");
       if (stored && ["dark", "light", "system"].includes(stored))
@@ -234,6 +236,11 @@
         if (!signal.aborted) thread = result.post;
       } else if (state.feedOn) {
         if (state.path.startsWith("/@")) {
+          if (!usernamePattern.test(state.path.slice(2))) {
+            profile = null;
+            error = "That identity is unavailable.";
+            return;
+          }
           const result = await request<{ person: Person }>(
             `/people/${encodeURIComponent(state.path.slice(2))}`,
             "GET",
@@ -243,8 +250,8 @@
           if (!signal.aborted) profile = result.person;
         }
         if (state.path === "/discover") {
-          const name = state.query.toLowerCase().replace(/^@/, "");
-          const result = /^[a-z0-9_]{0,24}$/.test(name)
+          const name = state.query.replace(/^@/, "");
+          const result = usernamePrefixPattern.test(name)
             ? await request<{ people: Person[] }>(
                 `/people?${params({ q: name })}`,
                 "GET",
@@ -298,7 +305,16 @@
   }
 
   function updateLocation() {
-    const nextPath = location.pathname;
+    let nextPath = location.pathname;
+    if (nextPath.startsWith("/@") && usernamePattern.test(nextPath.slice(2))) {
+      nextPath = nextPath.toLowerCase();
+      if (nextPath !== location.pathname)
+        history.replaceState(
+          history.state,
+          "",
+          nextPath + location.search + location.hash,
+        );
+    }
     if (path !== nextPath) {
       posts = [];
       thread = null;
