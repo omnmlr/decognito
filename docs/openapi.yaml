@@ -171,6 +171,7 @@ paths:
         required: true
         schema: { type: string, pattern: "^[a-z][a-z-]{1,29}$" }
     put:
+      description: Update the current viewer's channel choices. Omitted flags are unchanged. Clearing the last active choice removes this viewer's setting for this channel and returns it to its default list position; no other settings are cleared.
       security: [{ session: [] }]
       requestBody:
         required: true
