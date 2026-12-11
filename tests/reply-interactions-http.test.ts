@@ -311,21 +311,45 @@ it("keeps anon authors private and attributes self-votes and blocks to the store
   expect(
     (await call(endpoint + "/vote", "PUT", "silverlake", { value: 1 })).status,
   ).toBe(422);
-  expect(
-    (await call(endpoint + "/vote", "PUT", "owlsong", { value: -1 })).status,
-  ).toBe(200);
-  const publicView = await page(undefined, listing);
-  expect(publicView.replies).toHaveLength(2);
-  for (const r of publicView.replies)
-    expect(r).toMatchObject({
-      author: "nobody",
-      authorKind: "anonymous",
-      canManage: false,
-    });
-  expect(publicView.replies.find((r) => r.id === picked)?.interactions).toEqual(
-    { score: -1, vote: 0, reactions: [] },
-  );
-  expect(JSON.stringify(publicView)).not.toMatch(/silverlake|owlsong|pinereed/);
+  // Both replies share a byline, score and emoji. Only the actual IDs and
+  // requesting session distinguish ownership and personal choices.
+  for (const [target, voter] of [
+    [picked, "owlsong"],
+    [ids[1]!, "silverlake"],
+  ] as const) {
+    const targetPath = `${listing}/${target}`;
+    for (const [kind, input] of [
+      ["vote", { value: -1 }],
+      ["reaction", { emoji: "🎉", active: true }],
+    ] as const) {
+      const result = await call(`${targetPath}/${kind}`, "PUT", voter, input);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ ok: true });
+    }
+  }
+  for (const viewer of ["silverlake", "owlsong", "greyfinch", undefined]) {
+    const listingView = await page(viewer, listing);
+    expect(listingView.replies).toHaveLength(2);
+    for (const [id, author, voter] of [
+      [picked, "silverlake", "owlsong"],
+      [ids[1]!, "owlsong", "silverlake"],
+    ] as const) {
+      const item = listingView.replies.find((r) => r.id === id);
+      expect(item).toMatchObject({
+        author: "nobody",
+        authorKind: "anonymous",
+        canManage: viewer === author,
+      });
+      expect(item?.interactions).toEqual({
+        score: -1,
+        vote: viewer === voter ? -1 : 0,
+        reactions: [{ emoji: "🎉", count: 1, active: viewer === voter }],
+      });
+    }
+    expect(JSON.stringify(listingView)).not.toMatch(
+      /silverlake|owlsong|pinereed|greyfinch/,
+    );
+  }
   expect(
     (
       await call("/people/greyfinch/block", "PUT", "silverlake", {
