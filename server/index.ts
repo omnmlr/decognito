@@ -53,7 +53,9 @@ if (blocklist) {
   }
   breached = new Set(hashes);
 }
-const api = createApp(db, origin.origin, Date.now, breached);
+const api = createApp(db, origin.origin, Date.now, breached, {
+  anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
+});
 const app = new Hono<{ Bindings: NetworkBindings }>();
 const development = process.env.DECOGNITO_DEV === "1";
 const shell = development ? "" : readFileSync("dist/index.html", "utf8");
