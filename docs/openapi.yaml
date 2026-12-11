@@ -353,9 +353,14 @@ paths:
               type: object
               required: [reason]
               properties:
-                reason: { type: string, minLength: 5, maxLength: 500 }
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+                  description: Well-formed text after trimming, without null characters.
       responses:
         "200": { description: Same report already recorded }
+        "400": { description: Invalid report text }
         "201": { $ref: "#/components/responses/Done" }
         "409":
           {
