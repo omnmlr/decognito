@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { Account, Post } from "../../src/model";
+import type { Account, AttributedPost } from "../../src/model";
 
 async function fixture(page: Page) {
   let account: Account = {
@@ -8,9 +8,11 @@ async function fixture(page: Page) {
     bio: "Saved bio",
     feedEnabled: true,
   };
-  const post: Post = {
+  const post: AttributedPost = {
     id: "lazy-post",
     author: account.username,
+    authorKind: "named",
+    canManage: true,
     title: "A discussion to edit",
     body: "Published body",
     type: "Discussion",

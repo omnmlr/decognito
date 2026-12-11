@@ -16,11 +16,17 @@
   } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
   import { timeAgo } from "./api";
-  import { emojis, type Account, type Post } from "./model";
+  import {
+    emojis,
+    type Account,
+    type Post,
+    type AttributedPost,
+  } from "./model";
 
   let {
     post,
     account,
+    permissionViewer = null,
     full = false,
     pending = false,
     mutate,
@@ -31,6 +37,7 @@
   }: {
     post: Post;
     account: Account | null;
+    permissionViewer?: string | null;
     full?: boolean;
     pending?: boolean;
     mutate: (id: string, action: string, payload: unknown) => void;
@@ -42,7 +49,15 @@
   let showContext = $state(false);
   let emojiMenu = $state<HTMLDetailsElement>();
   let optionsMenu = $state<HTMLDetailsElement>();
-  const own = $derived(account?.username === post.author);
+  const attribution = $derived(post as Partial<AttributedPost>);
+  const anonymous = $derived(attribution.authorKind === "anonymous");
+  const own = $derived(
+    Boolean(
+      account &&
+      permissionViewer === account.id &&
+      attribution.canManage === true,
+    ),
+  );
   const votes = $derived(
     post.poll.reduce((total, option) => total + option.votes, 0),
   );
@@ -78,9 +93,17 @@
 
 <article class="post-card" class:full aria-busy={pending}>
   <div class="post-top">
-    <a class="post-author" href={`/@${post.author}`}>
-      <Avatar name={post.author} /><span>@{post.author}</span>
-    </a>
+    {#if anonymous}
+      <span class="post-author">
+        <span class="avatar neutral-author" aria-hidden="true">n</span><span>
+          @nobody
+        </span>
+      </span>
+    {:else}
+      <a class="post-author" href={`/@${post.author}`}>
+        <Avatar name={post.author} /><span>@{post.author}</span>
+      </a>
+    {/if}
     <span class="post-dot">·</span><time
       datetime={new Date(post.createdAt).toISOString()}
     >
@@ -321,5 +344,10 @@
       padding-inline: 2px;
       min-inline-size: 48px;
     }
+  }
+  .neutral-author {
+    background: var(--panel);
+    color: var(--muted);
+    font-weight: 500;
   }
 </style>
