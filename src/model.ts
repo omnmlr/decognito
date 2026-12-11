@@ -86,6 +86,21 @@ export type AttributedReply = Reply & {
   canManage: boolean;
 };
 
+export type ReplyInteractions = {
+  score: number;
+  vote: -1 | 0 | 1;
+  reactions: {
+    emoji: (typeof emojis)[number];
+    count: number;
+    active: boolean;
+  }[];
+};
+// The live reply HTTP projection adds this nested object only to visible,
+// non-deleted items. Older clients can keep using the unannotated Reply type.
+export type ReplyPageItem = AttributedReply & {
+  interactions?: ReplyInteractions;
+};
+
 export type Session = {
   id: string;
   createdAt: number;

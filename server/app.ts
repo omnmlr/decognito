@@ -32,15 +32,9 @@ import {
 import { row, rows, transaction } from "./db.ts";
 import { publicationReceipt } from "./publication-receipts.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
-import {
-  channels,
-  insertPost,
-  feed,
-  people,
-  person,
-  post,
-  replies,
-} from "./social.ts";
+import { channels, insertPost, feed, people, person, post } from "./social.ts";
+import { visibleReplyPage } from "./reply-interaction-page.ts";
+import { replyInteractionWrite } from "./reply-interaction-write.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -733,19 +727,26 @@ export function createApp(
     ),
   );
   app.get("/posts/:id/replies", (c) => {
-    const viewer = session.read(c)?.id ?? "";
     const id = parse(uuid, c.req.param("id"));
-    if (!post(db, viewer, id)) fail(404, "That discussion is unavailable.");
     const page = parse(
       z.coerce.number().int().min(1).max(50),
       c.req.query("page") ?? "1",
     );
-    const list = replies(db, viewer, id, page);
-    return c.json({
-      replies: list.slice(0, 50),
-      next: list.length > 50 && page < 50,
-    });
+    const result = visibleReplyPage(db, id, page, () => session.read(c)?.id);
+    if (!result) fail(404, "That discussion is unavailable.");
+    return c.json(result);
   });
+  for (const kind of ["vote", "reaction"] as const) {
+    app.put(
+      `/posts/:id/replies/:reply/${kind}`,
+      replyInteractionWrite(
+        db,
+        kind,
+        (c) => session.read(c)?.id,
+        (c) => body(c, z.unknown()),
+      ),
+    );
+  }
   function publishReply(anonymous: boolean) {
     return write(replyInput, (c, viewer, input) => {
       if (anonymous && !input.requestId)

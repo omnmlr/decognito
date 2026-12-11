@@ -115,6 +115,7 @@ describe.each([false, true])(
             author: "paperbird",
             authorKind: "named",
             canManage: signedIn,
+            interactions: { score: 0, vote: 0, reactions: [] },
             body: "Still here.",
             createdAt: now - 2,
             editedAt: null,
