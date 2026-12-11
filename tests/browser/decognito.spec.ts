@@ -150,9 +150,38 @@ test("feed preference removes public navigation and theme persists", async ({
   });
   expect(registered.status()).toBe(201);
   await page.reload();
-  await page
-    .getByRole("checkbox", { name: "Show the public feed and discovery" })
-    .uncheck();
+  const feed = page.getByRole("checkbox", {
+    name: "Show the public feed and discovery",
+  });
+  await expect(feed).toHaveAccessibleDescription(
+    "Turning this off changes what you see. Other people can still find your public profile and posts.",
+  );
+  const bio = page.getByRole("textbox", { name: "Bio" });
+  await bio.fill("An unsaved bio draft.");
+  await page.route("**/api/v1/me", async (route) => {
+    if (route.request().method() === "PUT") {
+      await route.fulfill({
+        status: 503,
+        json: { error: "Settings unavailable." },
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  await feed.click();
+  await expect(page.getByRole("alert")).toHaveText("Settings unavailable.");
+  await expect(feed).toBeChecked();
+  await expect(bio).toHaveValue("An unsaved bio draft.");
+  await page.unroute("**/api/v1/me");
+  await feed.uncheck();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+  await expect(bio).toHaveValue("An unsaved bio draft.");
+  const visitor = await page.context().browser()!.newPage();
+  await visitor.goto(new URL("/@quietmode", page.url()).href);
+  await expect(
+    visitor.getByRole("heading", { name: "@quietmode" }),
+  ).toBeVisible();
+  await visitor.close();
   await expect(
     page.getByRole("link", { name: "Discover", exact: true }),
   ).toHaveCount(0);
