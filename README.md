@@ -13,6 +13,8 @@ npm run dev
 
 Open `http://localhost:3000`. The development process starts Vite on port 3000 and a Hono API on port 3101. The database migrates automatically on first open and defaults to `.data/decognito.sqlite`.
 
+New accounts can be created only when the configured HTTP(S) origin uses `localhost`, `127.0.0.1` or `[::1]`. Other origins refuse registration; existing accounts can still sign in. This is an application-level gate, not network isolation. Keep the preview on loopback and do not publish it through a proxy or tunnel.
+
 To check a version-one or version-two database before upgrading, run `node scripts/check-usernames.ts /path/to/database.sqlite` privately. It opens the database read-only and lists incompatible active names. Migration stops before changing such a database. Retired reservations are preserved.
 
 To browse clearly labeled fictional sample discussions, use a separate preview database.

@@ -5,13 +5,14 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { createApp, type NetworkBindings } from "./app.ts";
 import { openDatabase } from "./db.ts";
+import { isLocalPreviewOrigin } from "./preview-origin.ts";
 
 const port = Number(process.env.PORT ?? "3000");
 const host = process.env.HOST ?? "127.0.0.1";
 const origin = new URL(
   process.env.DECOGNITO_ORIGIN ?? `http://localhost:${port}`,
 );
-const local = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+const local = isLocalPreviewOrigin(origin);
 if (
   (!local && origin.protocol !== "https:") ||
   origin.href !== origin.origin + "/" ||
