@@ -1,0 +1,5 @@
+import os, pathlib, secrets, sys, yaml
+p=pathlib.Path(sys.argv[1]); port=int(sys.argv[2])
+os.umask(0o077)
+conf={'server_name':'lab.invalid','public_baseurl':f'http://127.0.0.1:{port}/','report_stats':False,'pid_file':str(p/'synapse.pid'),'signing_key_path':str(p/'signing.key'),'media_store_path':str(p/'media'),'trusted_key_servers':[],'suppress_key_server_warning':True,'enable_registration':False,'allow_guest_access':False,'registration_shared_secret':secrets.token_hex(32),'federation_domain_whitelist':[],'allow_public_rooms_without_auth':False,'allow_public_rooms_over_federation':False,'url_preview_enabled':False,'presence':{'enabled':False},'enable_metrics':False,'enable_media_repo':False,'listeners':[{'port':port,'tls':False,'type':'http','x_forwarded':False,'bind_addresses':['127.0.0.1'],'resources':[{'names':['client'],'compress':False}]}], 'database':{'name':'sqlite3','args':{'database':str(p/'relay.sqlite')}}}
+(p/'server.yaml').write_text(yaml.safe_dump(conf)); (p/'a.pwd').write_text(secrets.token_urlsafe(40)); (p/'b.pwd').write_text(secrets.token_urlsafe(40))
