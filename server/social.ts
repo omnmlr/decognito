@@ -234,19 +234,27 @@ export function feed(
 // This query is only exposed by the authenticated, loopback-only preview.
 // Restrict and rank the same global retrieval pool as the ordinary Interests feed.
 // Reserve one position across the whole list, not one position on every page.
+// Number the eligible subset of the bounded retrieval pool before consulting reply histories.
+// The single-chain probe stops once the oldest unanswered post is found. If every post is
+// answered it checks each eligible history once, without scanning older global posts.
 const opportunityPage = `
-  WITH candidates AS MATERIALIZED (
+  WITH RECURSIVE candidates AS MATERIALIZED (
     SELECT p.id, p.created_at, p.type, p.solved, ${netVotes} AS net, ${subscribedChannel} AS subscribed
     ${postSource}
     WHERE ${recentPool("?2")} AND ${visible} AND ${unmutedChannel} AND ${unmutedPost}
   ), ranked AS MATERIALIZED (
     SELECT p.*, ROW_NUMBER() OVER (ORDER BY ${rankOrder("?3", "p.subscribed", "p.net")}) AS pos FROM candidates p
-  ), chosen AS (
-    SELECT p.id FROM ranked p WHERE p.pos >= 8 AND p.subscribed = 1
-      AND p.type IN ('Question','Help') AND p.solved = 0
+  ), eligible AS MATERIALIZED (
+    SELECT p.id, ROW_NUMBER() OVER (ORDER BY p.created_at, p.id) AS n FROM ranked p
+    WHERE p.pos >= 8 AND p.subscribed = 1 AND p.type IN ('Question','Help') AND p.solved = 0
       AND p.created_at BETWEEN (?3 - 43200000) AND (?3 - 7200000)
-      AND NOT EXISTS (SELECT 1 ${visiblePostReplies})
-    ORDER BY p.created_at ASC, p.id ASC LIMIT 1
+  ), probe(n, id, unanswered) AS (
+    SELECT 0, NULL, 0
+    UNION ALL
+    SELECT p.n, p.id, NOT EXISTS (SELECT 1 ${visiblePostReplies})
+    FROM probe JOIN eligible p ON p.n = probe.n + 1 WHERE NOT probe.unanswered
+  ), chosen AS (
+    SELECT id FROM probe WHERE unanswered LIMIT 1
   ), page AS MATERIALIZED (
     SELECT id, pos, CASE WHEN pos < 8 THEN 0 WHEN id = (SELECT id FROM chosen) THEN 1 ELSE 2 END AS segment
     FROM ranked ORDER BY segment, pos LIMIT 16 OFFSET ?4
