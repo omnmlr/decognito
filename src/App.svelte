@@ -59,8 +59,12 @@
   let channels = $state<Channel[]>([]);
   let matches = $state<Person[]>([]);
   let profile = $state<Person | null>(null);
-  let posts = $state<Post[]>([]);
-  let thread = $state<Post | null>(null);
+  type ViewedPost = Post & { permissionViewer: string | null };
+  function viewedPost(post: Post, viewer: string | undefined): ViewedPost {
+    return { ...post, permissionViewer: viewer ?? null };
+  }
+  let posts = $state<ViewedPost[]>([]);
+  let thread = $state<ViewedPost | null>(null);
   let error = $state("");
   let toast = $state("");
   let toastTimer: ReturnType<typeof setTimeout>;
@@ -262,7 +266,7 @@
           undefined,
           signal,
         );
-        if (!signal.aborted) thread = result.post;
+        if (!signal.aborted) thread = viewedPost(result.post, state.viewer);
       } else if (state.feedOn) {
         if (state.path.startsWith("/@")) {
           if (!usernamePattern.test(state.path.slice(2))) {
@@ -311,7 +315,7 @@
             signal,
           );
           if (!signal.aborted) {
-            posts = result.posts;
+            posts = result.posts.map((post) => viewedPost(post, state.viewer));
             more = result.next;
           }
         } else if (!signal.aborted) posts = [];
@@ -540,8 +544,10 @@
       } else {
         const result = await request<{ post: Post }>(`/posts/${id}`);
         if (account?.id !== viewer) return;
-        posts = posts.map((post) => (post.id === id ? result.post : post));
-        if (thread?.id === id) thread = result.post;
+        posts = posts.map((post) =>
+          post.id === id ? viewedPost(result.post, viewer) : post,
+        );
+        if (thread?.id === id) thread = viewedPost(result.post, viewer);
       }
     } catch (cause) {
       if (account?.id === viewer) announce(message(cause));
@@ -660,6 +666,7 @@
   async function loadMore(event: MouseEvent) {
     const signal = feedSignal;
     if (!signal || signal.aborted || paging || loading || !more) return;
+    const viewer = account?.id;
     const nextPage = page + 1;
     const trigger = event.detail === 0 ? event.currentTarget : null;
     paging = true;
@@ -670,10 +677,12 @@
         undefined,
         signal,
       );
-      if (signal.aborted) return;
+      if (signal.aborted || account?.id !== viewer) return;
       const loaded = new Set(posts.map((post) => post.id));
       const firstNewIndex = posts.length;
-      const added = results.posts.filter((post) => !loaded.has(post.id));
+      const added = results.posts
+        .filter((post) => !loaded.has(post.id))
+        .map((post) => viewedPost(post, viewer));
       const ownedFocus = document.activeElement === trigger;
       posts = [...posts, ...added];
       more = results.next;
@@ -823,6 +832,7 @@
     {#each posts as item (item.id)}
       <PostCard
         post={item}
+        permissionViewer={item.permissionViewer}
         pending={pendingPosts.has(item.id)}
         {account}
         {mutate}
@@ -1203,6 +1213,7 @@
           {#if thread}
             <PostCard
               post={thread}
+              permissionViewer={thread.permissionViewer}
               pending={pendingPosts.has(thread.id)}
               full
               {account}
@@ -1479,6 +1490,7 @@
       {#snippet children({ default: Composer })}
         <Composer
           {channels}
+          {account}
           preset={channelSlug}
           {...selectedPost ? { existing: selectedPost } : {}}
           finish={(id) => {
@@ -1523,3 +1535,39 @@
     </form>
   </Modal>
 {/if}
+
+<style>
+  :global(.byline-choice) {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+  }
+  :global(.byline-choice .check) {
+    min-height: 44px;
+    align-items: center;
+  }
+  :global(.byline-choice legend) {
+    font-weight: 570;
+    margin-bottom: 8px;
+  }
+  :global(.byline-choice p) {
+    width: 100%;
+    font-size: 14px;
+  }
+  :global(.byline-choice input) {
+    width: 17px;
+    height: 17px;
+    min-height: 0;
+    margin: 2px 0 0;
+    accent-color: var(--primary);
+  }
+  @media (max-width: 420px) {
+    :global(.dialog-body .form-columns) {
+      flex-direction: column;
+      align-items: stretch;
+    }
+  }
+</style>

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { Reply as ReplyIcon } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
   import ReplyActions from "./ReplyActions.svelte";
-  import { message, request, timeAgo } from "./api";
+  import { ApiError, message, request, timeAgo } from "./api";
   import type { Account, ReplyPageItem as Reply } from "./model";
 
   let {
@@ -17,11 +17,49 @@
     signin: () => void;
     changed: () => void;
   } = $props();
+  let active = true;
+  onDestroy(() => {
+    active = false;
+  });
   let replies = $state<Reply[]>([]);
   let parent = $state<Reply | null>(null);
   let editing = $state<Reply | null>(null);
   let draft = $state("");
-  let beforeEdit = $state<{ body: string; parent: Reply | null } | null>(null);
+  let draftOwner = $state<{ viewer: string; post: string } | null>(null);
+  const ownsDraft = $derived(
+    !draftOwner ||
+      (draftOwner.viewer === account?.id && draftOwner.post === id),
+  );
+  function claimDraft() {
+    if (account) draftOwner ??= { viewer: account.id, post: id };
+  }
+  type Byline = "named" | "anonymous";
+  type Attempt = {
+    post: string;
+    viewer: string;
+    requestId: string;
+    body: string;
+    parent?: string;
+    startedAt: number;
+    startedMonotonic: number;
+  };
+  function retryExpired(value: Attempt) {
+    return (
+      Math.max(
+        Date.now() - value.startedAt,
+        performance.now() - value.startedMonotonic,
+      ) >= 86_400_000
+    );
+  }
+  let byline = $state<Byline>("named");
+  let anonymousAvailable = $state(false);
+  let uncertain = $state(false);
+  let attempt = $state<Attempt | null>(null);
+  let beforeEdit = $state<{
+    body: string;
+    parent: Reply | null;
+    byline: Byline;
+  } | null>(null);
   let next = $state(false);
   let page = $state(1);
   let busy = $state(false);
@@ -53,12 +91,32 @@
   });
 
   $effect(() => {
+    const controller = new AbortController();
+    void request<{ anonymousPublishing?: boolean }>(
+      "/status",
+      "GET",
+      undefined,
+      controller.signal,
+    )
+      .then((status) => {
+        anonymousAvailable = status.anonymousPublishing === true;
+      })
+      .catch(() => {
+        anonymousAvailable = false;
+      });
+    return () => controller.abort();
+  });
+
+  $effect(() => {
     const current = id;
     const viewer = account?.id;
     replies = [];
     ready = false;
     void viewer;
-    void untrack(() => load(current, 1));
+    void untrack(() => {
+      if (!draftOwner) byline = "named";
+      return load(current, 1);
+    });
   });
 
   let loadVersion = 0;
@@ -142,37 +200,130 @@
       signin();
       return;
     }
-    if (busy || loadingReplies) return;
+    if (busy || loadingReplies || !ownsDraft) return;
+    claimDraft();
     busy = true;
     error = "";
     const previous = editing ? beforeEdit : null;
     const viewer = account.id;
+    const post = id;
+    let sentAnonymous = false;
     try {
-      if (editing)
-        await request(`/posts/${id}/replies/${editing.id}`, "PUT", {
+      if (editing) {
+        if (!editing.canManage) return;
+        await request(`/posts/${post}/replies/${editing.id}`, "PUT", {
           body: draft,
         });
-      else
-        await request(`/posts/${id}/replies`, "POST", {
+      } else if (byline === "anonymous") {
+        if (attempt && (attempt.viewer !== viewer || attempt.post !== post)) {
+          error =
+            "This reply belongs to a different sign-in or discussion. Return there to retry.";
+          return;
+        }
+        if (attempt && retryExpired(attempt)) {
+          error =
+            "This reply’s retry window has ended. Check the discussion before starting another reply.";
+          return;
+        }
+        const status = await request<{ anonymousPublishing?: boolean }>(
+          "/status",
+        );
+        anonymousAvailable = status.anonymousPublishing === true;
+        if (!active || account?.id !== viewer || id !== post) return;
+        if (!anonymousAvailable) {
+          error =
+            "Posting as @nobody isn’t available. Your reply and byline are unchanged.";
+          return;
+        }
+        const session = await request<{ account: Account | null }>("/me");
+        if (!active || account?.id !== viewer || id !== post) return;
+        if (session.account?.id !== viewer) {
+          error =
+            "Your sign-in changed. Your reply and byline are unchanged. Sign in again before retrying.";
+          return;
+        }
+        // Preflight reads may have been delayed past the receipt window.
+        if (attempt && retryExpired(attempt)) {
+          error =
+            "This reply’s retry window has ended. Check the discussion before starting another reply.";
+          return;
+        }
+        attempt ??= {
+          post,
+          viewer,
+          requestId: crypto.randomUUID(),
+          body: draft,
+          ...(parent ? { parent: parent.id } : {}),
+          startedAt: Date.now(),
+          startedMonotonic: performance.now(),
+        };
+        const { requestId, body, parent: parentId } = attempt;
+        sentAnonymous = true;
+        const created = await request<{ id?: unknown }>(
+          `/anonymous/posts/${post}/replies`,
+          "POST",
+          {
+            requestId,
+            body,
+            ...(parentId ? { parent: parentId } : {}),
+          },
+        );
+        if (
+          typeof created?.id !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            created.id,
+          )
+        )
+          throw new Error("The publication receipt was not confirmed.");
+      } else {
+        await request(`/posts/${post}/replies`, "POST", {
           body: draft,
           ...(parent ? { parent: parent.id } : {}),
         });
-      if (account?.id !== viewer) return;
+      }
+      if (!active || account?.id !== viewer || id !== post) return;
+      attempt = null;
+      uncertain = false;
       parent = previous?.parent ?? null;
       editing = null;
       draft = previous?.body ?? "";
+      byline = previous?.byline ?? byline;
       beforeEdit = null;
-      await load(id, 1);
+      if (!draft && !parent) draftOwner = null;
+      await load(post, 1);
       changed();
     } catch (cause) {
-      error = message(cause);
+      if (!active || account?.id !== viewer || id !== post) return;
+      if (
+        sentAnonymous &&
+        (uncertain ||
+          !(cause instanceof ApiError) ||
+          cause.status >= 500 ||
+          cause.status < 400 ||
+          cause.status === 408)
+      ) {
+        uncertain = true;
+        error =
+          "We couldn’t confirm whether your reply was posted. Retry sends the same reply as @nobody, not a new one. Your draft is kept here until you leave.";
+      } else {
+        if (sentAnonymous) attempt = null;
+        error = message(cause);
+      }
     } finally {
+      if (sentAnonymous && attempt && account?.id !== viewer) uncertain = true;
       busy = false;
     }
   }
 
   async function remove(item: Reply) {
-    if (busy || loadingReplies || !confirm("Delete this reply?")) return;
+    if (
+      busy ||
+      uncertain ||
+      loadingReplies ||
+      !item.canManage ||
+      !confirm("Delete this reply?")
+    )
+      return;
     busy = true;
     try {
       await request(`/posts/${id}/replies/${item.id}`, "DELETE");
@@ -186,8 +337,13 @@
   }
 </script>
 
-{#if account}
-  <form class="stack" onsubmit={submit}>
+{#if account && !ownsDraft}
+  <p role="status">
+    Your unfinished reply is kept for the original sign-in and discussion.
+    Return there to continue.
+  </p>
+{:else if account}
+  <form class="stack" onsubmit={submit} oninput={claimDraft}>
     {#if parent || editing}<div class="button-row">
         <small>
           {editing ? "Editing your reply" : `Replying to @${parent?.author}`}
@@ -195,10 +351,11 @@
         <button
           class="text-button"
           type="button"
-          disabled={busy}
+          disabled={busy || uncertain}
           onclick={() => {
             parent = editing ? (beforeEdit?.parent ?? null) : null;
             draft = editing ? (beforeEdit?.body ?? "") : "";
+            byline = editing ? (beforeEdit?.byline ?? byline) : byline;
             editing = null;
             beforeEdit = null;
             editor?.focus();
@@ -207,12 +364,38 @@
           Cancel
         </button>
       </div>{/if}
+    {#if !editing && (anonymousAvailable || byline === "anonymous")}
+      <fieldset class="reply-byline" disabled={busy || uncertain}>
+        <legend>Reply as</legend>
+        <label>
+          <input
+            type="radio"
+            name="reply-byline"
+            value="named"
+            bind:group={byline}
+          />
+          @{account.username}
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="reply-byline"
+            value="anonymous"
+            bind:group={byline}
+          /> @nobody
+        </label>
+      </fieldset>
+      {#if byline === "anonymous"}<p class="byline-note">
+          Other readers see @nobody. The service still links this reply to your
+          account.
+        </p>{/if}
+    {/if}
     <textarea
       aria-label="Your reply"
       placeholder="Add to the discussion…"
       bind:this={editor}
       bind:value={draft}
-      readonly={busy}
+      readonly={busy || uncertain}
       rows="3"
       maxlength="2000"
       required></textarea>
@@ -220,7 +403,7 @@
       class="button primary align-right reply-submit"
       aria-disabled={busy || loadingReplies}
     >
-      {editing ? "Save reply" : "Post reply"}
+      {editing ? "Save reply" : uncertain ? "Retry reply" : "Post reply"}
     </button>
   </form>
 {:else}
@@ -236,7 +419,7 @@
   <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
     <header>
       {#if item.authorKind === "anonymous"}<span class="post-author">
-          <Avatar name="nobody" /> @nobody
+          <span class="avatar neutral-author" aria-hidden="true">n</span> @nobody
         </span>
       {:else if item.author}<a class="post-author" href={`/@${item.author}`}>
           <Avatar name={item.author} /> @{item.author}
@@ -261,11 +444,16 @@
       <div class="button-row">
         <button
           class="text-button"
-          disabled={busy}
+          disabled={busy || uncertain}
           onclick={() => {
             if (!account) signin();
             else {
-              if (editing) draft = beforeEdit?.body ?? "";
+              if (!ownsDraft) return;
+              claimDraft();
+              if (editing) {
+                draft = beforeEdit?.body ?? "";
+                byline = beforeEdit?.byline ?? byline;
+              }
               parent = item;
               editing = null;
               beforeEdit = null;
@@ -278,9 +466,11 @@
         {#if item.canManage}
           <button
             class="text-button"
-            disabled={busy}
+            disabled={busy || uncertain}
             onclick={() => {
-              if (!editing) beforeEdit = { body: draft, parent };
+              if (!ownsDraft) return;
+              claimDraft();
+              if (!editing) beforeEdit = { body: draft, parent, byline };
               editing = item;
               parent = null;
               draft = item.body;
@@ -308,6 +498,43 @@
   </button>{/if}
 
 <style>
+  .byline-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .reply-byline {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 0;
+    border: 0;
+    margin: 0;
+  }
+  .reply-byline legend {
+    padding: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .reply-byline label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .reply-byline input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--primary);
+  }
+  .neutral-author {
+    background: var(--panel);
+    color: var(--muted);
+  }
+
   .reply-submit[aria-disabled="true"] {
     cursor: default;
     opacity: 0.63;
