@@ -15,7 +15,7 @@ if (db.prepare("SELECT id FROM identities LIMIT 1").get()) {
 } else {
   const now = Date.now();
   const people = [
-    ["papertrail", "Keeping notes on things that work."],
+    ["paper-trail", "Keeping notes on things that work."],
     ["quietorbit", "Usually thinking about the night sky."],
     ["slowburn", "Music for the walk home."],
     ["mosslogic", "Interested in how we build things."],

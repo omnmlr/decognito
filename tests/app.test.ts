@@ -8,9 +8,10 @@ import {
   verifyPassword,
 } from "../server/auth.ts";
 import { openDatabase, row } from "../server/db.ts";
+import * as social from "../server/social.ts";
 import type { Account, Person, Post, Reply } from "../src/model.ts";
 
-const origin = "https://decognito.test";
+const origin = "https://localhost";
 const secret = "Z7a!!yRQz5NmeL#U43?qqv";
 const replacement = "U43?qqvX&8pkR5DLz72mW$";
 let now: number;
@@ -162,6 +163,58 @@ describe("identity boundaries", () => {
     ).toEqual({ bio: "" });
   });
 
+  it("uses canonical numeric and hyphenated usernames across registration, login, discovery and profiles", async () => {
+    const owner = await register("7-Paper-2");
+    expect(owner.username).toBe("7-paper-2");
+    for (const name of [
+      "@7-Paper-2",
+      "paper_trail",
+      "Kay",
+      "a--b",
+      "-abc",
+      "abc-",
+    ]) {
+      expect(
+        (
+          await call("/auth/register", "POST", {
+            username: name,
+            password: secret,
+            policy: true,
+            permanentUsername: true,
+            savedPassword: true,
+          })
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await call("/auth/register", "POST", {
+          username: "admin-7",
+          password: secret,
+          policy: true,
+          permanentUsername: true,
+          savedPassword: true,
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await (await call("/people/7-PAPER-2")).json()).person.username,
+    ).toBe(owner.username);
+    expect(
+      (await (await call("/people?q=7-PAP")).json()).people.map(
+        (p: Person) => p.username,
+      ),
+    ).toContain(owner.username);
+    expect(
+      (
+        await call("/auth/login", "POST", {
+          username: "7-PAPER-2",
+          password: secret,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("commits only one account when normalized usernames are registered concurrently", async () => {
     const form = {
       password: secret,
@@ -170,7 +223,7 @@ describe("identity boundaries", () => {
       savedPassword: true,
     };
     const responses = await Promise.all(
-      ["MoonWare", "moonware"].map((username) =>
+      ["2-Aa", "2-aa"].map((username) =>
         call("/auth/register", "POST", { ...form, username }),
       ),
     );
@@ -330,6 +383,66 @@ describe("identity boundaries", () => {
 });
 
 describe("public discussions", () => {
+  it("keeps ownership and self-votes independent of byline formatting", async ({
+    onTestFinished,
+  }) => {
+    const owner = await register("papertrail");
+    const reader = await register("quietorbit");
+    const id = await publish(owner.cookie);
+    const path = `/posts/${id}`;
+
+    // Change only presentation in this test; the real identities and sessions stay intact.
+    const project = social.post;
+    const byline = vi.spyOn(social, "post").mockImplementation((...args) => {
+      const post = project(...args);
+      return post && { ...post, author: post.author.toUpperCase() };
+    });
+    onTestFinished(() => byline.mockRestore());
+
+    const edit = { ...postData, title: "Revised notes" };
+    expect((await call(path, "PUT", edit, owner.cookie)).status).toBe(200);
+    expect(
+      (await call(path + "/vote", "PUT", { value: 1 }, owner.cookie)).status,
+    ).toBe(422);
+    expect((await call(path, "PUT", edit, reader.cookie)).status).toBe(403);
+    expect((await call(path, "DELETE", undefined, reader.cookie)).status).toBe(
+      403,
+    );
+    expect(
+      (await call(path + "/vote", "PUT", { value: 1 }, reader.cookie)).status,
+    ).toBe(200);
+    const publicPayload = await (await call(path)).json();
+    expect(publicPayload).toMatchObject({
+      post: { id, author: "PAPERTRAIL", title: edit.title, score: 1, vote: 0 },
+    });
+    expect(JSON.stringify(publicPayload)).not.toContain(owner.id);
+
+    expect(
+      (
+        await call(
+          "/people/quietorbit/block",
+          "PUT",
+          { active: true },
+          owner.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    for (const response of [
+      await call(path, "PUT", edit, reader.cookie),
+      await call(path, "DELETE", undefined, reader.cookie),
+      await call(path + "/vote", "PUT", { value: 0 }, reader.cookie),
+    ]) {
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({
+        error: "That discussion is unavailable.",
+      });
+    }
+    expect((await call(path, "DELETE", undefined, owner.cookie)).status).toBe(
+      200,
+    );
+    expect((await call(path)).status).toBe(404);
+  });
+
   it("replays a committed publication once per author and draft", async () => {
     const owner = await register("papertrail");
     const other = await register("quietorbit");
@@ -412,6 +525,136 @@ describe("public discussions", () => {
       (await call(`/posts/${id}`, "DELETE", undefined, owner.cookie)).status,
     ).toBe(200);
     expect(row(db, "SELECT COUNT(*) AS n FROM reports")).toEqual({ n: 0 });
+  });
+
+  it("keeps independent reports out of public discussion and profile reads", async () => {
+    const author = await register("papertrail");
+    const first = await register("quietorbit");
+    const second = await register("moonware");
+    const id = await publish(author.cookie, { body: "An ordinary question." });
+    const thread = `/posts/${id}`;
+    expect(
+      (
+        await call(
+          `${thread}/replies`,
+          "POST",
+          { body: "An ordinary answer." },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(201);
+
+    async function readSurfaces(cookie: string) {
+      const values: unknown[] = [];
+      for (const path of [
+        thread,
+        "/posts?view=latest",
+        `${thread}/replies`,
+        `/people/${author.username}`,
+        `/people/${first.username}`,
+        `/people/${second.username}`,
+      ]) {
+        const response = await call(path, "GET", undefined, cookie);
+        expect(response.status, path).toBe(200);
+        values.push(await response.json());
+      }
+      return values;
+    }
+
+    const viewers = ["", author.cookie, first.cookie];
+    const before = await Promise.all(viewers.map(readSurfaces));
+    const reports = [
+      { account: first, reason: "Private context from the first reader." },
+      { account: second, reason: "Private context from the second reader." },
+    ];
+    for (const { account, reason } of reports) {
+      const response = await call(
+        `${thread}/reports`,
+        "POST",
+        { reason },
+        account.cookie,
+      );
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+    expect(
+      db
+        .prepare(
+          "SELECT reporter, reason FROM reports WHERE post = ? ORDER BY reason",
+        )
+        .all(id),
+    ).toEqual(
+      reports.map(({ account, reason }) => ({ reporter: account.id, reason })),
+    );
+
+    const after = await Promise.all(viewers.map(readSurfaces));
+    expect(after).toEqual(before);
+    const publicJson = JSON.stringify(after);
+    for (const { account, reason } of reports) {
+      expect(publicJson).not.toContain(account.id);
+      expect(publicJson).not.toContain(reason);
+    }
+  });
+
+  it("only records reports from signed-in viewers of the discussion", async () => {
+    const author = await register("papertrail");
+    const reader = await register("quietorbit");
+    const id = await publish(author.cookie, { body: "An ordinary question." });
+    const report = (cookie: string) =>
+      call(
+        `/posts/${id}/reports`,
+        "POST",
+        { reason: "A sample report." },
+        cookie,
+      );
+    expect((await report("")).status).toBe(401);
+    expect(
+      (
+        await call(
+          `/people/${reader.username}/block`,
+          "PUT",
+          { active: true },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await report(reader.cookie)).status).toBe(404);
+    expect(
+      row(db, "SELECT COUNT(*) AS n FROM reports WHERE post = ?", id),
+    ).toEqual({ n: 0 });
+  });
+
+  it("validates report text without rejecting regular Unicode", async () => {
+    const owner = await register("papertrail");
+    const reader = await register("quietorbit");
+    const shortId = await publish(owner.cookie);
+    const longId = await publish(owner.cookie, { title: "Second discussion" });
+    const send = (id: string, reason: string) =>
+      call(`/posts/${id}/reports`, "POST", { reason }, reader.cookie);
+
+    const long = "📝".repeat(500);
+    expect((await send(longId, " " + long + " ")).status).toBe(201);
+    expect((await send(longId, long)).status).toBe(200);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", longId)).toEqual({
+      reason: long,
+    });
+    for (const reason of [
+      "📝abcd" + "\0",
+      "📝📝📝📝",
+      "\ud800abcd",
+      long + "a",
+    ]) {
+      expect((await send(shortId, reason)).status).toBe(400);
+    }
+    expect(
+      row(db, "SELECT reason FROM reports WHERE post=?", shortId),
+    ).toBeUndefined();
+    expect((await send(shortId, " 📝abéc ")).status).toBe(201);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", shortId)).toEqual(
+      {
+        reason: "📝abéc",
+      },
+    );
   });
 
   it("keeps saves, interest preferences and individual votes private and restricts edits", async () => {
@@ -574,6 +817,101 @@ describe("public discussions", () => {
     ).toBe(404);
     expect((await call(`/posts/${id}`)).status).toBe(200);
     expect((await friend(author.username, reader.cookie)).status).toBe(404);
+  });
+
+  it("classifies questions as unanswered only when their visible reply count is zero", async () => {
+    const author = await register("moonware");
+    const viewer = await register("paperclip");
+    const replier = await register("quietorbit");
+    const id = await publish(author.cookie);
+
+    async function check(cookie: string, count: number, unanswered: boolean) {
+      const path = "/posts?view=latest";
+      const all = await call(path, "GET", undefined, cookie);
+      const filtered = await call(
+        path + "&status=unanswered",
+        "GET",
+        undefined,
+        cookie,
+      );
+      expect(all.status).toBe(200);
+      expect(filtered.status).toBe(200);
+      expect((await all.json()) as { posts: Post[] }).toMatchObject({
+        posts: [{ id, replies: count }],
+      });
+      expect((await filtered.json()) as { posts: Post[] }).toMatchObject({
+        posts: unanswered ? [{ id, replies: count }] : [],
+      });
+    }
+
+    async function addReply(cookie: string) {
+      const result = await call(
+        `/posts/${id}/replies`,
+        "POST",
+        { body: "An ordinary answer" },
+        cookie,
+      );
+      expect(result.status).toBe(201);
+      return ((await result.json()) as { id: string }).id;
+    }
+
+    const block = (
+      owner: typeof viewer,
+      target: typeof replier,
+      active: boolean,
+    ) =>
+      call(`/people/${target.username}/block`, "PUT", { active }, owner.cookie);
+
+    await check(viewer.cookie, 0, true);
+    const first = await addReply(replier.cookie);
+    await check(viewer.cookie, 1, false);
+
+    expect((await block(viewer, replier, true)).status).toBe(200);
+    await check(viewer.cookie, 0, true);
+    await check("", 1, false);
+
+    expect((await block(viewer, replier, false)).status).toBe(200);
+    expect((await block(replier, viewer, true)).status).toBe(200);
+    await check(viewer.cookie, 0, true);
+
+    const second = await addReply(author.cookie);
+    await check(viewer.cookie, 1, false);
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${second}`,
+          "DELETE",
+          undefined,
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check(viewer.cookie, 0, true);
+    await check("", 1, false);
+
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${first}`,
+          "DELETE",
+          undefined,
+          replier.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check("", 0, true);
+
+    expect(
+      (
+        await call(
+          `/posts/${id}`,
+          "PUT",
+          { ...postData, solved: true },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check(viewer.cookie, 0, false);
   });
 
   it("indexes replies, preserves children of removed replies and removes deleted posts from FTS", async () => {

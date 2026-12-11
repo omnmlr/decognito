@@ -25,13 +25,14 @@ type ReplyInteractions = {
   reactions: { emoji: ReplyEmoji; count: number; active: boolean }[];
 };
 
-// Parameters are post ID, reply ID, and verified viewer ID (or NULL for public reads).
-const visibleTarget = `
+// The selector is internal, never client-provided. ?1 is the parent and ?3 the verified viewer.
+const visibleTarget = (target: "one" | "page") => `
   FROM replies r
   JOIN posts p ON p.id = r.post
   JOIN identities post_author ON post_author.id = p.author
   JOIN identities reply_author ON reply_author.id = r.author
-  WHERE p.id = ?1 AND r.id = ?2 AND r.deleted_at IS NULL
+  WHERE p.id = ?1 AND ${target === "one" ? "r.id = ?2" : "r.id IN (SELECT value FROM json_each(?2))"}
+    AND r.deleted_at IS NULL
     AND post_author.deleted_at IS NULL AND reply_author.deleted_at IS NULL
     AND NOT EXISTS (
       SELECT 1 FROM blocks
@@ -45,8 +46,26 @@ export function readReplyInteractions(
   target: ReplyTarget,
   viewer: string | null,
 ): ReplyInteractions | undefined {
-  // Admission, public aggregates and the viewer's own flags use one read snapshot.
+  return readReplyInteractionPage(db, target.post, [target.reply], viewer).get(
+    target.reply,
+  );
+}
+
+// The caller supplies the actual response page (never its 51st lookahead row).
+// Recheck visibility and read public counts + viewer-only flags in one statement.
+// The map is internal: callers preserve the reply order and never project identities.
+export function readReplyInteractionPage(
+  db: DatabaseSync,
+  post: string,
+  replyIds: readonly string[],
+  viewer: string | null,
+): Map<string, ReplyInteractions> {
+  if (replyIds.length > 50)
+    throw new RangeError("A reply page contains at most 50 items.");
+  const result = new Map<string, ReplyInteractions>();
+  if (!replyIds.length) return result;
   const list = rows<{
+    id: string;
     score: number;
     vote: ReplyVote;
     emoji: ReplyEmoji | null;
@@ -54,34 +73,36 @@ export function readReplyInteractions(
     active: number | null;
   }>(
     db,
-    `WITH visible_reply AS (SELECT r.id ${visibleTarget}),
+    `WITH visible_replies AS (SELECT r.id ${visibleTarget("page")}),
       totals AS (
-        SELECT COALESCE(SUM(value), 0) AS score,
-          COALESCE(MAX(CASE WHEN identity_id = ?3 THEN value END), 0) AS vote
-        FROM reply_votes WHERE reply = (SELECT id FROM visible_reply)
+        SELECT a.id, SUM(v.value) AS score,
+          MAX(CASE WHEN v.identity_id = ?3 THEN v.value END) AS vote
+        FROM visible_replies a CROSS JOIN reply_votes v ON v.reply = a.id
+        GROUP BY a.id
       ),
       reactions AS (
-        SELECT emoji, COUNT(*) AS count, MAX(identity_id = ?3) AS active
-        FROM reply_reactions WHERE reply = (SELECT id FROM visible_reply)
-        GROUP BY emoji
+        SELECT a.id, e.emoji, COUNT(*) AS count, MAX(e.identity_id = ?3) AS active
+        FROM visible_replies a CROSS JOIN reply_reactions e ON e.reply = a.id
+        GROUP BY a.id, e.emoji
       )
-      SELECT score, vote, emoji, count, active FROM visible_reply
-      CROSS JOIN totals LEFT JOIN reactions ON true ORDER BY emoji`,
-    target.post,
-    target.reply,
+      SELECT a.id, COALESCE(t.score, 0) AS score, COALESCE(t.vote, 0) AS vote,
+        e.emoji, e.count, e.active FROM visible_replies a
+      LEFT JOIN totals t ON t.id = a.id LEFT JOIN reactions e ON e.id = a.id
+      ORDER BY a.id, e.emoji`,
+    post,
+    JSON.stringify(replyIds),
     viewer,
   );
-  const first = list[0];
-  if (!first) return undefined;
-  return {
-    score: first.score,
-    vote: first.vote,
-    reactions: list.flatMap(({ emoji, count, active }) =>
-      emoji !== null && count !== null
-        ? [{ emoji, count, active: Boolean(active) }]
-        : [],
-    ),
-  };
+  for (const { id, score, vote, emoji, count, active } of list) {
+    let summary = result.get(id);
+    if (!summary) {
+      summary = { score, vote, reactions: [] };
+      result.set(id, summary);
+    }
+    if (emoji !== null && count !== null)
+      summary.reactions.push({ emoji, count, active: Boolean(active) });
+  }
+  return result;
 }
 
 // Future route adapters pass a fresh session lookup, not an identity from the body.
@@ -105,7 +126,7 @@ function mutate(
       return { ok: false, reason: "sign-in" };
     const match = row<{ author: string }>(
       db,
-      `SELECT r.author ${visibleTarget}`,
+      `SELECT r.author ${visibleTarget("one")}`,
       target.post,
       target.reply,
       viewer,

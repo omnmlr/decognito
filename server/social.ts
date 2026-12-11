@@ -14,12 +14,16 @@ type RawPost = Omit<
   solved: number;
 };
 
+const visiblePostReplies = `
+  FROM replies r
+  WHERE r.post = p.id AND r.deleted_at IS NULL AND NOT EXISTS
+    (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))
+`;
 const postSelect = `
   SELECT p.id, u.username AS author, p.title, p.body, p.context, p.type,
     p.created_at AS createdAt, p.edited_at AS editedAt, p.closes_at AS closesAt, p.solved,
     COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0) AS score,
-    (SELECT COUNT(*) FROM replies r WHERE r.post = p.id AND r.deleted_at IS NULL AND NOT EXISTS
-      (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))) AS replies,
+    (SELECT COUNT(*) ${visiblePostReplies}) AS replies,
     COALESCE((SELECT value FROM votes WHERE identity_id = ?1 AND post = p.id), 0) AS vote,
     COALESCE(s.saved, 0) AS saved, COALESCE(s.muted, 0) AS muted
   FROM posts p JOIN identities u ON u.id = p.author
@@ -64,11 +68,23 @@ function expand(db: DatabaseSync, list: RawPost[], viewer: string) {
     viewer,
     ...ids,
   );
-  return list.map(({ solved, saved, muted, ...item }): Post => ({
-    ...item,
-    solved: Boolean(solved),
-    saved: Boolean(saved),
-    muted: Boolean(muted),
+  // Public DTOs explicitly name their fields; an internal query column is not a wire field.
+  return list.map((item): Post => ({
+    id: item.id,
+    author: item.author,
+    title: item.title,
+    body: item.body,
+    context: item.context,
+    type: item.type,
+    createdAt: item.createdAt,
+    editedAt: item.editedAt,
+    closesAt: item.closesAt,
+    score: item.score,
+    replies: item.replies,
+    vote: item.vote,
+    solved: Boolean(item.solved),
+    saved: Boolean(item.saved),
+    muted: Boolean(item.muted),
     channels: channels
       .filter((channel) => channel.post === item.id)
       .map((channel) => channel.channel),
@@ -134,7 +150,7 @@ export function feed(
     clauses.push(
       filters.status === "solved"
         ? "p.solved = 1"
-        : "p.type IN ('Question', 'Help') AND p.solved = 0 AND NOT EXISTS (SELECT 1 FROM replies WHERE post = p.id AND deleted_at IS NULL)",
+        : `p.type IN ('Question', 'Help') AND p.solved = 0 AND NOT EXISTS (SELECT 1 ${visiblePostReplies})`,
     );
   if (filters.q) {
     const terms = filters.q
@@ -227,21 +243,24 @@ type RawPerson = Omit<Person, "added" | "blocked" | "mutual" | "channels"> & {
 };
 
 function publicProfile(db: DatabaseSync, entry: RawPerson): Person {
-  const { id, added, addsViewer, blocked, joined, ...person } = entry;
-  const date = new Date(joined);
+  const date = new Date(entry.joined);
   const channelRows = rows<{ channel: string }>(
     db,
     `
     SELECT pc.channel FROM post_channels pc JOIN posts p ON p.id = pc.post
     WHERE p.author = ? GROUP BY pc.channel ORDER BY COUNT(*) DESC, pc.channel LIMIT 3`,
-    id,
+    entry.id,
   );
   return {
-    ...person,
+    username: entry.username,
+    bio: entry.bio,
+    friends: entry.friends,
+    posts: entry.posts,
+    upvotes: entry.upvotes,
     joined: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
-    added: Boolean(added),
-    mutual: Boolean(added && addsViewer),
-    blocked: Boolean(blocked),
+    added: Boolean(entry.added),
+    mutual: Boolean(entry.added && entry.addsViewer),
+    blocked: Boolean(entry.blocked),
     channels: channelRows.map((entry) => entry.channel),
   };
 }

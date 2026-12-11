@@ -21,8 +21,6 @@ const sessionLifetime = 30 * day;
 const authMemory = 65_536;
 const authPasses = 3;
 const sessionCap = 12;
-const reserved =
-  /^(?:admin(?:istrator)?|moderator|mod|decognito|support|staff|root|system|security|abuse|official|help|cog|anonymous|deleted)(?:[0-9_]*)$/;
 const commonPasswords = new Set(common.dictionary["passwords-common"]);
 const estimator = new ZxcvbnFactory({
   dictionary: { ...common.dictionary, ...english.dictionary },
@@ -34,7 +32,7 @@ export function passwordIssue(
   password: string,
   breached?: ReadonlySet<string>,
 ): string | undefined {
-  if (!/^[\x20-\x7e\P{C}]+$/u.test(password))
+  if (/[\p{Cc}\p{Cs}]/u.test(password))
     return "Remove control characters from your password.";
   const chars = Array.from(password);
   if (chars.length < 20) return "Use at least 20 characters.";
@@ -49,16 +47,6 @@ export function passwordIssue(
   }
   if (estimator.check(password, [username]).score < 4) {
     return "This password follows a common pattern. Try a unique, randomly generated password.";
-  }
-}
-
-export function usernameIssue(username: string): string | undefined {
-  if (
-    reserved.test(username) ||
-    !/[a-z]{2}/.test(username) ||
-    /__/.test(username)
-  ) {
-    return "Choose a name with at least two adjacent letters and no repeated underscores. Official names are reserved.";
   }
 }
 

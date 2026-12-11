@@ -45,6 +45,7 @@ paths:
         "200": { $ref: "#/components/responses/Done" }
   /auth/register:
     post:
+      description: Account creation is limited to the configured local preview origin.
       requestBody:
         required: true
         content:
@@ -60,6 +61,7 @@ paths:
                     savedPassword: { const: true }
       responses:
         "201": { description: "Permanent account created, with session cookie" }
+        "403": { description: Registration closed or Origin mismatch }
         "409": { description: Username unavailable or already signed in }
         "422": { description: Username or password policy was rejected }
   /auth/login:
@@ -142,7 +144,12 @@ paths:
       parameters:
         - in: query
           name: q
-          schema: { type: string, pattern: "^[a-z0-9_]{0,24}$" }
+          schema:
+            {
+              type: string,
+              maxLength: 24,
+              pattern: "^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-?)?$",
+            }
       responses:
         "200": { description: "Up to 12 public profiles, wrapped in people" }
   /people/{username}:
@@ -191,6 +198,7 @@ paths:
           schema: { $ref: "#/components/schemas/PostType" }
         - in: query
           name: status
+          description: Unanswered returns unsolved Question or Help posts with zero replies visible to this viewer, using the same rules as the response count.
           schema: { enum: [solved, unanswered] }
         - in: query
           name: sort
@@ -265,10 +273,13 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Done" }
         "403": { description: The session does not own the post }
+        "404": { description: Discussion is unavailable to the viewer }
     delete:
       security: [{ session: [] }]
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        "403": { description: The session does not own the post }
+        "404": { description: Discussion is unavailable to the viewer }
   /posts/{id}/vote:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
@@ -288,6 +299,8 @@ paths:
                   }
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        "404": { description: Discussion is unavailable to the viewer }
+        "422": { description: The author cannot vote on their own post }
   /posts/{id}/reaction:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
@@ -338,6 +351,7 @@ paths:
   /posts/{id}/reports:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      description: Privately flags a visible discussion for review. Recording a report does not change the public discussion or profile.
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -347,10 +361,17 @@ paths:
               type: object
               required: [reason]
               properties:
-                reason: { type: string, minLength: 5, maxLength: 500 }
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+                  description: Well-formed text after trimming, without null characters.
       responses:
         "200": { description: Same report already recorded }
         "201": { $ref: "#/components/responses/Done" }
+        "400": { description: Invalid report text }
+        "401": { description: Sign-in required }
+        "404": { description: Discussion unavailable to this viewer }
         "409":
           {
             description: A different report from this identity already exists for this post,
@@ -409,7 +430,12 @@ components:
       name: page
       schema: { type: integer, minimum: 1, maximum: 50, default: 1 }
   schemas:
-    Username: { type: string, pattern: "^[a-zA-Z][a-zA-Z0-9_]{2,23}$" }
+    Username:
+      type: string
+      minLength: 3
+      maxLength: 24
+      pattern: "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+      description: ASCII handle without the presentation @. Returned in lowercase. System and administrative names are reserved at registration.
     Password: { type: string, minLength: 1, maxLength: 256, format: password }
     Credentials:
       type: object
