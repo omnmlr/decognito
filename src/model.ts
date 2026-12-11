@@ -18,8 +18,6 @@ export const feedViews = [
   "saved",
 ] as const;
 
-export const usernamePattern = /^[a-z][a-z0-9_]{2,23}$/;
-
 export type PostType = (typeof postTypes)[number];
 export type View = (typeof feedViews)[number];
 export type Channel = {
