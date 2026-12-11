@@ -15,9 +15,13 @@ function cogStyle(page: Page) {
   });
 }
 
+async function forceColors(page: Page) {
+  await page.emulateMedia({ forcedColors: "active" });
+  return page.evaluate(() => matchMedia("(forced-colors: active)").matches);
+}
+
 test("the original compact Cog follows the app theme and adds no action", async ({
   page,
-  browserName,
 }) => {
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto("/");
@@ -60,9 +64,8 @@ test("the original compact Cog follows the app theme and adds no action", async 
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Go decognito" })).toBeFocused();
 
-  if (browserName !== "webkit") {
+  if (await forceColors(page)) {
     // The theme overrides must not re-enable a decorative asset in forced colors.
-    await page.emulateMedia({ forcedColors: "active" });
     await expect.poll(async () => (await cogStyle(page)).art).toBe("none");
     await chooseTheme("light");
     await expect.poll(async () => (await cogStyle(page)).display).toBe("none");
@@ -72,7 +75,6 @@ test("the original compact Cog follows the app theme and adds no action", async 
 
 test("the landing remains usable at narrow widths without Cog images", async ({
   page,
-  browserName,
 }) => {
   await page.route("**/brand/cog-*.svg", (route) => route.abort());
   await page.goto("/");
@@ -93,8 +95,7 @@ test("the landing remains usable at narrow widths without Cog images", async ({
     expect(bounds?.height).toBeGreaterThanOrEqual(51);
     expect(bounds && bounds.y + bounds.height).toBeLessThanOrEqual(844);
   }
-  if (browserName !== "webkit") {
-    await page.emulateMedia({ forcedColors: "active" });
+  if (await forceColors(page)) {
     await expect.poll(async () => (await cogStyle(page)).display).toBe("none");
     await expect.poll(async () => (await cogStyle(page)).art).toBe("none");
   }
