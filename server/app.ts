@@ -136,6 +136,12 @@ export function createApp(
     return result;
   }
 
+  // Check ownership in the same transaction as the write, after visibility.
+  // The public byline is for display, not authorization.
+  const postOwnedBy = db.prepare(
+    "SELECT 1 FROM posts WHERE id = ? AND author = ?",
+  );
+
   function activeCredential(identity: string) {
     return row<Credential>(
       db,
@@ -575,7 +581,7 @@ export function createApp(
     "/posts/:id",
     write(postEdit, (c, viewer, input) => {
       const match = visiblePost(c, viewer);
-      if (match.author !== viewer.username)
+      if (!postOwnedBy.get(match.id, viewer.id))
         fail(403, "You can only edit your own posts.");
       if (match.type === "Poll" && match.title !== input.title)
         fail(422, "Poll questions stay fixed after posting.");
@@ -599,7 +605,7 @@ export function createApp(
     transaction(db, () => {
       const viewer = requireViewer(c);
       const match = visiblePost(c, viewer);
-      if (match.author !== viewer.username)
+      if (!postOwnedBy.get(match.id, viewer.id))
         fail(403, "You can only delete your own posts.");
       db.prepare("DELETE FROM posts WHERE id = ? AND author = ?").run(
         match.id,
@@ -614,7 +620,7 @@ export function createApp(
       z.object({ value: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
       (c, viewer, { value }) => {
         const match = visiblePost(c, viewer);
-        if (match.author === viewer.username)
+        if (postOwnedBy.get(match.id, viewer.id))
           fail(422, "You can’t vote on your own post.");
         if (value)
           db.prepare(
