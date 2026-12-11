@@ -8,7 +8,7 @@ The Svelte and Vite client uses a versioned same-origin Hono API. The local serv
 
 The public slice includes a 24-channel taxonomy, public profiles, asymmetric friends, mutual friends, blocks, public posts with author context, threaded replies, voting and reactions, polls, link sharing, saves, mutes and reports. Optional onboarding currently offers a public bio, generated initial avatar and private channel interests. Profile discovery uses public contributions and the viewer’s own explicit subscriptions without exposing other identities' private interests. The browser theme is a local preference. The app starts in dark mode, with light and system choices.
 
-The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robots header, robots metadata and robots.txt discourage indexing. Public access remains possible and the platform cannot retract third-party copies. Preview identities and discussions are fictional, labeled in the application and seeded into a separate database by default.
+The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robots header, robots metadata and robots.txt discourage indexing. Public access remains possible and the platform cannot retract third-party copies. The development seed command creates fictional identities and discussions in a separate preview database. The normal application starts without sample content.
 
 ## Feed and discussion rules
 
@@ -43,9 +43,7 @@ Before launch, measure query rows, CPU, state growth, cache hit rate, admission 
 
 ## Measured local results
 
-Desktop Chromium rendered the feed at 1440 pixels and the mobile layout at 360 pixels without horizontal overflow. The first English preview feed transferred about 103 KB of encoded response bodies including 48.3 KB of self-hosted Latin Inter, compressed JS and CSS, SVG and JSON. No credential screens or cryptographic modules loaded on that route. A single throttled Chromium run at 4× CPU slowdown, 150 ms simulated latency and 1.6 Mbps downstream reached the first discussion heading in 2.14 seconds. Axe reported zero violations in the tested desktop dark and mobile light/dark feed states, with two rule results per state still requiring manual review. The measured standalone favicon is 596 B and the wordmark lockup is 1,730 B. The hand-traced Cog was visually compared with the supplied reference and checked at 16, 24, 32, 48 and 64 pixels.
-
-Latin variable WOFF2 assets sampled from Fontsource were Inter 48,256 B, Geist 29,400 B, Space Grotesk 22,288 B, Manrope 24,532 B and DM Sans 36,932 B. All were OFL-1.1. Inter stays within budget and offers familiar text rendering at the type sizes used. Other language subsets load only when required by the displayed characters.
+The [production frontend review](frontend-review/README.md) records current Chromium layout, accessibility, resource transfer and browser journey checks. The interface uses a self-hosted Recursive subset for expressive type and platform fonts for reading.
 
 The in-process query benchmark ran 600 reads on a synthetic 100-identity, 2,000-post SQLite database with 10,000 replies and 10,000 votes. With 12 request lanes, the run completed in 1.14 seconds at about 525 responses per second. P95 by route ranged from 28 to 38 ms. This run uses an in-memory database with neither network overhead nor concurrent writers. It is not a production capacity estimate.
 

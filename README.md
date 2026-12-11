@@ -17,7 +17,7 @@ New accounts can be created only when the configured HTTP(S) origin uses `localh
 
 To check a version-one or version-two database before upgrading, run `node scripts/check-usernames.ts /path/to/database.sqlite` privately. It opens the database read-only and lists incompatible active names. Migration stops before changing such a database. Retired reservations are preserved.
 
-To browse clearly labeled fictional sample discussions, use a separate preview database.
+For a development walkthrough with clearly labeled fictional sample discussions, use a separate preview database and open `/discussions`. Keep preview databases out of production.
 
 ```sh
 npm run seed
@@ -45,5 +45,6 @@ Set `PLAYWRIGHT_CHROMIUM_PATH` to use an installed Chromium binary. Browser test
 - [Privacy, community principles and terms draft](docs/policies.md)
 - [Versioned API contract](docs/openapi.yaml)
 - [Brand assets and usage](public/brand/README.md)
+- [Production frontend review and screenshots](docs/frontend-review/README.md)
 
 Source is licensed under [AGPL-3.0-only](LICENSE). The official Decognito name and Cog artwork are addressed separately in the branding policy.

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { LogOut } from "@lucide/svelte";
+  import { untrack } from "svelte";
   import { message, request } from "./api";
   import type { Account, Session } from "./model";
 
@@ -24,12 +25,18 @@
   let error = $state("");
   let notice = $state("");
   let busy = $state(false);
+  let bioOwner = "";
+  let savedBio = "";
 
   $effect(() => {
-    if (account) {
-      bio = account.bio;
-      void list();
-    }
+    if (!account) return;
+    const { id, bio: nextBio } = account;
+    untrack(() => {
+      if (bioOwner !== id || bio === savedBio) bio = nextBio;
+      bioOwner = id;
+      savedBio = nextBio;
+    });
+    void list();
   });
 
   async function list() {
@@ -42,15 +49,17 @@
   }
 
   async function perform(operation: () => Promise<void>, success = "") {
-    if (busy) return;
+    if (busy) return false;
     busy = true;
     error = "";
     notice = "";
     try {
       await operation();
       notice = success;
+      return true;
     } catch (cause) {
       error = message(cause);
+      return false;
     } finally {
       busy = false;
     }
@@ -59,6 +68,7 @@
   function save(values: { bio?: string; feedEnabled?: boolean }) {
     return perform(async () => {
       const result = await request<{ account: Account }>("/me", "PUT", values);
+      if (values.bio === bio) bio = result.account.bio;
       change(result.account);
     }, "Settings saved.");
   }
@@ -88,11 +98,19 @@
           type="checkbox"
           checked={account.feedEnabled}
           disabled={busy}
+          aria-describedby="feed-preference-description"
           onchange={(event) => {
-            void save({ feedEnabled: event.currentTarget.checked });
+            const checkbox = event.currentTarget;
+            void save({ feedEnabled: checkbox.checked }).then((saved) => {
+              if (!saved && account) checkbox.checked = account.feedEnabled;
+            });
           }}
         /> Show the public feed and discovery
       </label>
+      <p id="feed-preference-description" class="muted">
+        Turning this off changes what you see. Other people can still find your
+        public profile and posts.
+      </p>
     </section>
     <form
       class="panel stack"
