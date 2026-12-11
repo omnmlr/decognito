@@ -346,6 +346,7 @@ paths:
   /posts/{id}/reports:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      description: Privately flags a visible discussion for review. Recording a report does not change the public discussion or profile.
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -362,8 +363,10 @@ paths:
                   description: Well-formed text after trimming, without null characters.
       responses:
         "200": { description: Same report already recorded }
-        "400": { description: Invalid report text }
         "201": { $ref: "#/components/responses/Done" }
+        "400": { description: Invalid report text }
+        "401": { description: Sign-in required }
+        "404": { description: Discussion unavailable to this viewer }
         "409":
           {
             description: A different report from this identity already exists for this post,
