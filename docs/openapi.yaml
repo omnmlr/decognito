@@ -45,6 +45,7 @@ paths:
         "200": { $ref: "#/components/responses/Done" }
   /auth/register:
     post:
+      description: Account creation is limited to the configured local preview origin.
       requestBody:
         required: true
         content:
@@ -60,6 +61,7 @@ paths:
                     savedPassword: { const: true }
       responses:
         "201": { description: "Permanent account created, with session cookie" }
+        "403": { description: Registration closed or Origin mismatch }
         "409": { description: Username unavailable or already signed in }
         "422": { description: Username or password policy was rejected }
   /auth/login:
@@ -271,10 +273,13 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Done" }
         "403": { description: The session does not own the post }
+        "404": { description: Discussion is unavailable to the viewer }
     delete:
       security: [{ session: [] }]
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        "403": { description: The session does not own the post }
+        "404": { description: Discussion is unavailable to the viewer }
   /posts/{id}/vote:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
@@ -294,6 +299,8 @@ paths:
                   }
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        "404": { description: Discussion is unavailable to the viewer }
+        "422": { description: The author cannot vote on their own post }
   /posts/{id}/reaction:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
@@ -344,6 +351,7 @@ paths:
   /posts/{id}/reports:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:
+      description: Privately flags a visible discussion for review. Recording a report does not change the public discussion or profile.
       security: [{ session: [] }]
       requestBody:
         required: true
@@ -360,8 +368,10 @@ paths:
                   description: Well-formed text after trimming, without null characters.
       responses:
         "200": { description: Same report already recorded }
-        "400": { description: Invalid report text }
         "201": { $ref: "#/components/responses/Done" }
+        "400": { description: Invalid report text }
+        "401": { description: Sign-in required }
+        "404": { description: Discussion unavailable to this viewer }
         "409":
           {
             description: A different report from this identity already exists for this post,
