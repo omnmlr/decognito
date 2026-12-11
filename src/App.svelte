@@ -77,6 +77,7 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
+  let focusAuthHeading = $state(false);
 
   const channelSlug = $derived(path.startsWith("/c/") ? path.slice(3) : "");
   const profileName = $derived(path.startsWith("/@") ? path.slice(2) : "");
@@ -351,6 +352,7 @@
     }
     history.pushState({}, "", url);
     shouldFocus = !location.hash;
+    focusAuthHeading = path !== location.pathname && shouldFocus;
     updateLocation();
     if (!location.hash) window.scrollTo(0, 0);
     else
@@ -748,6 +750,7 @@
     {:then { default: Auth }}
       <Auth
         mode={authMode}
+        focusOnOpen={focusAuthHeading}
         {channels}
         registered={(created) => (account = created)}
         finish={authenticated}

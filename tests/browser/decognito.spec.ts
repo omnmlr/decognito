@@ -50,10 +50,15 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
     route.abort("internetdisconnected"),
   );
   await auth.getByRole("button", { name: "Go decognito" }).click();
-  await expect(auth.getByRole("alert")).toContainText("Check your connection");
+  await expect(auth.getByRole("alert")).toContainText(
+    "We couldn’t confirm whether your identity was created.",
+  );
+  await expect(
+    auth.getByRole("link", { name: "Try signing in" }),
+  ).toBeVisible();
   await expect(auth.getByLabel("Confirm your password")).toHaveValue(secret);
   await page.unroute("**/api/v1/auth/register");
-  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await auth.getByRole("button", { name: "Retry creating identity" }).click();
   await expect(auth.getByRole("heading", { name: "You’re in!" })).toBeVisible();
   await auth.getByRole("button", { name: "Set up your profile" }).click();
   await auth.getByRole("button", { name: "Technology" }).click();
@@ -128,6 +133,63 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(url);
   await expect(page.getByRole("button", { name: "Post reply" })).toBeVisible();
+});
+
+test("sign in after registration succeeds without a usable browser response", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const username = "response-loss-tester";
+  const password = "dawn apricot forest rue riverside";
+  let submissions = 0;
+  await page.route("**/api/v1/auth/register", async (route) => {
+    submissions++;
+    // Commit with a separate cookie jar, then return an unreadable success to the browser.
+    const accepted = await request.post("/api/v1/auth/register", {
+      headers: { Origin: baseURL! },
+      data: route.request().postDataJSON(),
+    });
+    expect(accepted.status()).toBe(201);
+    await route.fulfill({ status: 201, contentType: "text/plain", body: "" });
+  });
+
+  await page.goto("/join");
+  await page.getByRole("checkbox", { name: /18 or older/ }).check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page
+    .getByRole("textbox", { name: "Username", exact: true })
+    .fill(username);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Create a password").fill(password);
+  await page.getByRole("checkbox", { name: /saved my password/ }).check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Confirm your password").fill(password);
+  await page.getByRole("checkbox", { name: /username is permanent/ }).check();
+  await page.getByRole("button", { name: "Go decognito" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "We couldn’t confirm whether your identity was created.",
+  );
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeFocused();
+  await page.getByLabel("Confirm your password").press("Enter");
+  await alert.focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Try signing in" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(
+    page.getByRole("heading", { name: "Welcome back." }),
+  ).toBeFocused();
+  await page.getByLabel("Username", { exact: true }).fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: `You’re in, @${username}.` }),
+  ).toBeVisible();
+  expect(submissions).toBe(1);
 });
 
 test("feed preference removes public navigation and theme persists", async ({
