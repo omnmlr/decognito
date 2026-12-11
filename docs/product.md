@@ -8,8 +8,6 @@ The Svelte and Vite client uses a versioned same-origin Hono API. The local serv
 
 The public slice includes a 24-channel taxonomy, public profiles, asymmetric friends, mutual friends, blocks, public posts with author context, threaded replies, voting and reactions, polls, link sharing, saves, mutes and reports. Optional onboarding currently offers a public bio, generated initial avatar and private channel interests. Profile discovery uses public contributions and the viewer’s own explicit subscriptions without exposing other identities' private interests. The browser theme is a local preference. The app starts in dark mode, with light and system choices.
 
-Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Profile upvotes currently count positive votes received on posts; each discussion shows its signed net score.
-
 The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robots header, robots metadata and robots.txt discourage indexing. Public access remains possible and the platform cannot retract third-party copies. Preview identities and discussions are fictional, labeled in the application and seeded into a separate database by default.
 
 ## Feed and discussion rules
@@ -20,6 +18,10 @@ The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robot
 - Users can tag one to three curated channels. A poll has two to six options and keeps its question and options fixed at publication. One vote per identity can be changed until a poll closes. Results are visible without voting. The service does not verify one person per identity.
 - Blocking removes both friend links and blocks signed-in profile and discussion interactions between the two accounts. A block cannot stop signed-out reading of public content. Muting a discussion removes it from feed results without altering its public link. A report is recorded privately and never changes content visibility automatically.
 - A username is 3 to 24 ASCII letters, digits and single hyphens. It starts and ends with a letter or digit. Input accepts either case and the service stores lowercase. The `@` appears in links and labels only. System names and authority labels such as `admin`, `support` and `moderator` are reserved, including numbered or hyphenated imitations covered by the shared policy. Registration and retirement reserve a name permanently. Profile links use `/@name`. Search accepts a partial handle. Hyphenated usernames require no change to the route structure.
+
+### Public response fields
+
+Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Profile upvotes currently count positive votes received on posts; each discussion shows its signed net score.
 
 ## Hosting and capacity
 
