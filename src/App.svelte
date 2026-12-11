@@ -51,6 +51,8 @@
   let filtersOpen = $state(false);
   let account = $state<Account | null>(null);
   let signedOutKnown = $state(false);
+  let sessionError = $state("");
+  let sessionRevision = 0;
   let channels = $state<Channel[]>([]);
   let matches = $state<Person[]>([]);
   let profile = $state<Person | null>(null);
@@ -144,6 +146,13 @@
     } catch {
       /* Storage may be disabled. */
     }
+    void request<{ previewData: boolean }>("/status")
+      .then((status) => {
+        demo = status.previewData;
+      })
+      .catch(() => {
+        // Preview metadata is optional; it must not decide session state.
+      });
     void initialize();
     return () => clearTimeout(toastTimer);
   });
@@ -153,18 +162,16 @@
   });
 
   async function initialize() {
+    const revision = ++sessionRevision;
+    sessionError = "";
     try {
-      const [viewer, status] = await Promise.all([
-        request<{ account: Account | null }>("/me"),
-        request<{ previewData: boolean }>("/status"),
-      ]);
+      const viewer = await request<{ account: Account | null }>("/me");
+      if (revision !== sessionRevision) return;
       account = viewer.account;
       signedOutKnown = viewer.account === null;
-      demo = status.previewData;
-    } catch (cause) {
-      error = message(cause);
-    } finally {
       ready = true;
+    } catch (cause) {
+      if (revision === sessionRevision) sessionError = message(cause);
     }
   }
 
@@ -477,8 +484,16 @@
     open(account ? next : "signin", post);
   }
 
-  function authenticated(next: Account) {
+  function acceptAccount(next: Account) {
+    sessionRevision++;
+    sessionError = "";
     account = next;
+    signedOutKnown = false;
+    ready = true;
+  }
+
+  function authenticated(next: Account) {
+    acceptAccount(next);
     const destination =
       authMode === "signin" && next.feedEnabled ? authReturn : "/";
     authReturn = "/";
@@ -488,6 +503,9 @@
   }
 
   function signedOut() {
+    sessionRevision++;
+    sessionError = "";
+    ready = true;
     account = null;
     signedOutKnown = true;
     refresh++;
@@ -786,7 +804,15 @@
   {/if}
 {/snippet}
 
-{#if authMode}
+{#if sessionError}
+  <main id="main" class="auth-page">
+    <div class="panel stack">
+      <h1>Couldn’t confirm your session.</h1>
+      <p class="error" role="alert">{sessionError}</p>
+      <button class="button primary" onclick={initialize}>Try again</button>
+    </div>
+  </main>
+{:else if authMode}
   {#key authMode}
     {#await import("./Auth.svelte")}
       <main id="main" class="auth-page">
@@ -797,7 +823,7 @@
         mode={authMode}
         focusOnOpen={focusAuthHeading}
         {channels}
-        registered={(created) => (account = created)}
+        registered={acceptAccount}
         finish={authenticated}
       />
     {:catch}
