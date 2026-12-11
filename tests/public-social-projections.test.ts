@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.ts";
 import { sessions } from "../server/auth.ts";
@@ -78,6 +79,47 @@ async function get(path: string, signedIn: boolean) {
 describe.each([false, true])(
   "public projections (signed in: %s)",
   (signedIn) => {
+    it("only exposes public reply fields for live children and deleted parents", async () => {
+      const parent = randomUUID();
+      const child = randomUUID();
+      const reply = db.prepare(
+        "INSERT INTO replies(id, post, parent, author, body, created_at, edited_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      );
+      reply.run(parent, id, null, "author-id", "", now - 4, now - 3, now - 1);
+      reply.run(
+        child,
+        id,
+        parent,
+        "reader-id",
+        "Still here.",
+        now - 2,
+        null,
+        null,
+      );
+
+      expect(await get(`/posts/${id}/replies`, signedIn)).toEqual({
+        replies: [
+          {
+            id: parent,
+            parent: null,
+            author: null,
+            body: "",
+            createdAt: now - 4,
+            editedAt: now - 3,
+          },
+          {
+            id: child,
+            parent,
+            author: "paperbird",
+            body: "Still here.",
+            createdAt: now - 2,
+            editedAt: null,
+          },
+        ],
+        next: false,
+      });
+    });
+
     it("uses the same explicit post fields in detail and feed responses", async () => {
       const expected = {
         id,
