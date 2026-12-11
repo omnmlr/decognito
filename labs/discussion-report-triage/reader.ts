@@ -11,13 +11,13 @@ type Page = {
 };
 type Unavailable = { state: "denied" | "refresh" };
 
-export function createSyntheticDiscussionTriage() {
+function createIntake(trackSyntheticEvidence: boolean) {
   const db = openDatabase(":memory:");
   const readGrant = Symbol("synthetic discussion intake");
   let enabled = true;
   let stamp: string | undefined;
   let after: bigint | undefined;
-  const current = new Set<string>();
+  const current = new Map<string, bigint | undefined>();
 
   // SQLite sees the target only to group this bounded window. No target ID,
   // reporter, writer, reason, body or timestamp is projected into Node.
@@ -77,7 +77,7 @@ export function createSyntheticDiscussionTriage() {
       const end = group.last_slot as bigint;
       if (after === undefined || end > after) after = end;
       const reference = randomUUID();
-      current.add(reference);
+      current.set(reference, trackSyntheticEvidence ? end : undefined);
       cases.push({
         reference,
         reportsInPage: group.multiple === 1n ? "multiple" : "one",
@@ -109,7 +109,18 @@ export function createSyntheticDiscussionTriage() {
     enabled = false;
     invalidate();
   }
+  // Never exported as part of the intake or reviewer interface. The row ordinal
+  // only survives this one current page in the separate synthetic exercise.
+  function resolve(reference: unknown) {
+    if (
+      recheck(readGrant, reference).state !== "on-current-page" ||
+      typeof reference !== "string"
+    )
+      return undefined;
+    return current.get(reference);
+  }
   return {
+    resolve,
     owner: {
       db,
       readGrant,
@@ -123,6 +134,123 @@ export function createSyntheticDiscussionTriage() {
       first: (scope: unknown) => page(scope, true),
       next: (scope: unknown) => page(scope, false),
       recheck,
+    }),
+  };
+}
+
+export function createSyntheticDiscussionTriage() {
+  const { owner, reader } = createIntake(false);
+  return { owner, reader };
+}
+
+// Closed examples only. These are deliberately hand-authored *synthetic*
+// discussions, not a classifier, redactor, or rule for actual reports.
+const exercises = [
+  {
+    body: "Synthetic exercise A. I'll send the item after I receive a voucher. End of exercise.",
+    excerpt: "I'll send the item after I receive a voucher.",
+  },
+  {
+    body: "Synthetic exercise B. Please repost the same link each hour. End of exercise.",
+    excerpt: "Please repost the same link each hour.",
+  },
+] as const;
+const grantLifetimeMs = 60_000; // An exercise bound, not a staff-access policy.
+type Permit = {
+  reference: string;
+  grant: symbol;
+  openedAt: number;
+  action: symbol | undefined;
+};
+const unavailable = () => ({ state: "unavailable" }) as const;
+
+/**
+ * A new synthetic fixture, never a bridge into an existing/live database.
+ * Issuer and reviewer are separate object capabilities; neither authenticates
+ * a staff member, attests human presence, or authorizes enforcement.
+ */
+export function createSyntheticCaseEvidence() {
+  const intake = createIntake(true);
+  let active: Permit | undefined;
+  function revoke() {
+    active = undefined;
+  }
+  function authorized(reference: unknown, grant: unknown) {
+    if (!active || active.reference !== reference || active.grant !== grant)
+      return undefined;
+    const elapsed = performance.now() - active.openedAt;
+    if (!(elapsed >= 0 && elapsed < grantLifetimeMs)) {
+      revoke();
+      return undefined;
+    }
+    const slot = intake.resolve(reference);
+    if (slot === undefined) revoke();
+    return slot;
+  }
+  return {
+    owner: {
+      ...intake.owner,
+      revoke() {
+        revoke();
+        intake.owner.revoke();
+      },
+      close() {
+        revoke();
+        intake.owner.close();
+      },
+    },
+    reader: intake.reader,
+    issuer: Object.freeze({
+      issue(reference: unknown) {
+        // Deliberately at most one unconsumed case grant per exercise.
+        revoke();
+        if (
+          typeof reference !== "string" ||
+          intake.resolve(reference) === undefined
+        )
+          return unavailable();
+        const grant = Symbol();
+        active = {
+          reference,
+          grant,
+          openedAt: performance.now(),
+          action: undefined,
+        };
+        return { state: "issued", grant } as const;
+      },
+      revoke,
+    }),
+    reviewer: Object.freeze({
+      request(reference: unknown, grant: unknown) {
+        if (authorized(reference, grant) === undefined || !active)
+          return unavailable();
+        const action = Symbol();
+        active.action = action;
+        return { state: "confirmation-required", action } as const;
+      },
+      confirm(reference: unknown, grant: unknown, action: unknown) {
+        if (!active || typeof action !== "symbol" || active.action !== action)
+          return unavailable();
+        const slot = authorized(reference, grant);
+        if (slot === undefined) return unavailable();
+        // From here through projection there is no await, user callback, or
+        // second connection in this fresh private fixture. Consume on unknown
+        // content too. A grant or intake reference alone never gets this far.
+        revoke();
+        const exhibit = intake.owner.db
+          .prepare(
+            "SELECT CASE p.body WHEN ? THEN 1 WHEN ? THEN 2 END AS exhibit FROM main.reports r JOIN main.posts p ON p.id=r.post WHERE r.rowid=?",
+          )
+          .get(exercises[0].body, exercises[1].body, slot)?.exhibit;
+        if (exhibit !== 1 && exhibit !== 2) return unavailable();
+        return {
+          state: "opened",
+          exhibit: {
+            source: "synthetic discussion excerpt",
+            excerpt: exercises[exhibit - 1]!.excerpt,
+          },
+        } as const;
+      },
     }),
   };
 }
