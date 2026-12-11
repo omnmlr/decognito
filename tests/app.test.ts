@@ -466,6 +466,39 @@ describe("public discussions", () => {
     expect(row(db, "SELECT COUNT(*) AS n FROM reports")).toEqual({ n: 0 });
   });
 
+  it("validates report text without rejecting regular Unicode", async () => {
+    const owner = await register("papertrail");
+    const reader = await register("quietorbit");
+    const shortId = await publish(owner.cookie);
+    const longId = await publish(owner.cookie, { title: "Second discussion" });
+    const send = (id: string, reason: string) =>
+      call(`/posts/${id}/reports`, "POST", { reason }, reader.cookie);
+
+    const long = "📝".repeat(500);
+    expect((await send(longId, " " + long + " ")).status).toBe(201);
+    expect((await send(longId, long)).status).toBe(200);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", longId)).toEqual({
+      reason: long,
+    });
+    for (const reason of [
+      "📝abcd" + "\0",
+      "📝📝📝📝",
+      "\ud800abcd",
+      long + "a",
+    ]) {
+      expect((await send(shortId, reason)).status).toBe(400);
+    }
+    expect(
+      row(db, "SELECT reason FROM reports WHERE post=?", shortId),
+    ).toBeUndefined();
+    expect((await send(shortId, " 📝abéc ")).status).toBe(201);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", shortId)).toEqual(
+      {
+        reason: "📝abéc",
+      },
+    );
+  });
+
   it("keeps saves, interest preferences and individual votes private and restricts edits", async () => {
     const creator = await register("moonware");
     const reader = await register("paperclip");
@@ -626,6 +659,101 @@ describe("public discussions", () => {
     ).toBe(404);
     expect((await call(`/posts/${id}`)).status).toBe(200);
     expect((await friend(author.username, reader.cookie)).status).toBe(404);
+  });
+
+  it("classifies questions as unanswered only when their visible reply count is zero", async () => {
+    const author = await register("moonware");
+    const viewer = await register("paperclip");
+    const replier = await register("quietorbit");
+    const id = await publish(author.cookie);
+
+    async function check(cookie: string, count: number, unanswered: boolean) {
+      const path = "/posts?view=latest";
+      const all = await call(path, "GET", undefined, cookie);
+      const filtered = await call(
+        path + "&status=unanswered",
+        "GET",
+        undefined,
+        cookie,
+      );
+      expect(all.status).toBe(200);
+      expect(filtered.status).toBe(200);
+      expect((await all.json()) as { posts: Post[] }).toMatchObject({
+        posts: [{ id, replies: count }],
+      });
+      expect((await filtered.json()) as { posts: Post[] }).toMatchObject({
+        posts: unanswered ? [{ id, replies: count }] : [],
+      });
+    }
+
+    async function addReply(cookie: string) {
+      const result = await call(
+        `/posts/${id}/replies`,
+        "POST",
+        { body: "An ordinary answer" },
+        cookie,
+      );
+      expect(result.status).toBe(201);
+      return ((await result.json()) as { id: string }).id;
+    }
+
+    const block = (
+      owner: typeof viewer,
+      target: typeof replier,
+      active: boolean,
+    ) =>
+      call(`/people/${target.username}/block`, "PUT", { active }, owner.cookie);
+
+    await check(viewer.cookie, 0, true);
+    const first = await addReply(replier.cookie);
+    await check(viewer.cookie, 1, false);
+
+    expect((await block(viewer, replier, true)).status).toBe(200);
+    await check(viewer.cookie, 0, true);
+    await check("", 1, false);
+
+    expect((await block(viewer, replier, false)).status).toBe(200);
+    expect((await block(replier, viewer, true)).status).toBe(200);
+    await check(viewer.cookie, 0, true);
+
+    const second = await addReply(author.cookie);
+    await check(viewer.cookie, 1, false);
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${second}`,
+          "DELETE",
+          undefined,
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check(viewer.cookie, 0, true);
+    await check("", 1, false);
+
+    expect(
+      (
+        await call(
+          `/posts/${id}/replies/${first}`,
+          "DELETE",
+          undefined,
+          replier.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check("", 0, true);
+
+    expect(
+      (
+        await call(
+          `/posts/${id}`,
+          "PUT",
+          { ...postData, solved: true },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    await check(viewer.cookie, 0, false);
   });
 
   it("indexes replies, preserves children of removed replies and removes deleted posts from FTS", async () => {

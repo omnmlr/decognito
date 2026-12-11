@@ -196,6 +196,7 @@ paths:
           schema: { $ref: "#/components/schemas/PostType" }
         - in: query
           name: status
+          description: Unanswered returns unsolved Question or Help posts with zero replies visible to this viewer, using the same rules as the response count.
           schema: { enum: [solved, unanswered] }
         - in: query
           name: sort
@@ -352,9 +353,14 @@ paths:
               type: object
               required: [reason]
               properties:
-                reason: { type: string, minLength: 5, maxLength: 500 }
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+                  description: Well-formed text after trimming, without null characters.
       responses:
         "200": { description: Same report already recorded }
+        "400": { description: Invalid report text }
         "201": { $ref: "#/components/responses/Done" }
         "409":
           {

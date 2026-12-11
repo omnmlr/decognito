@@ -14,12 +14,16 @@ type RawPost = Omit<
   solved: number;
 };
 
+const visiblePostReplies = `
+  FROM replies r
+  WHERE r.post = p.id AND r.deleted_at IS NULL AND NOT EXISTS
+    (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))
+`;
 const postSelect = `
   SELECT p.id, u.username AS author, p.title, p.body, p.context, p.type,
     p.created_at AS createdAt, p.edited_at AS editedAt, p.closes_at AS closesAt, p.solved,
     COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0) AS score,
-    (SELECT COUNT(*) FROM replies r WHERE r.post = p.id AND r.deleted_at IS NULL AND NOT EXISTS
-      (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))) AS replies,
+    (SELECT COUNT(*) ${visiblePostReplies}) AS replies,
     COALESCE((SELECT value FROM votes WHERE identity_id = ?1 AND post = p.id), 0) AS vote,
     COALESCE(s.saved, 0) AS saved, COALESCE(s.muted, 0) AS muted
   FROM posts p JOIN identities u ON u.id = p.author
@@ -134,7 +138,7 @@ export function feed(
     clauses.push(
       filters.status === "solved"
         ? "p.solved = 1"
-        : "p.type IN ('Question', 'Help') AND p.solved = 0 AND NOT EXISTS (SELECT 1 FROM replies WHERE post = p.id AND deleted_at IS NULL)",
+        : `p.type IN ('Question', 'Help') AND p.solved = 0 AND NOT EXISTS (SELECT 1 ${visiblePostReplies})`,
     );
   if (filters.q) {
     const terms = filters.q
