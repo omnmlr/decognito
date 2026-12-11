@@ -32,6 +32,7 @@ import {
 import { row, rows, transaction } from "./db.ts";
 import { interestSet, readInterests, replaceInterests } from "./interests.ts";
 import { publicationReceipt } from "./publication-receipts.ts";
+import { privateOpportunityWindows } from "./opportunity-windows.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import { profileScoreHidden, setProfileScoreHidden } from "./profile-score.ts";
 import {
@@ -39,6 +40,8 @@ import {
   insertPost,
   feed,
   opportunityFeed,
+  freezeOpportunityOrder,
+  visibleOpportunitySlice,
   people,
   person,
   post,
@@ -51,6 +54,12 @@ const day = 24 * 60 * minute;
 const credentials = z.object({ current: password, next: password });
 const bool = z.object({ active: z.boolean() });
 const opportunityQuery = z.strictObject({ page: feedQuery.shape.page });
+const cursorRequest = z.strictObject({
+  cursor: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
+});
 const profilePrivacy = z.strictObject({ hideScore: z.boolean() });
 const postPrefs = z.object({
   saved: z.boolean().optional(),
@@ -113,6 +122,7 @@ export function createApp(
   options: {
     anonymousPublishing?: boolean;
     opportunityFeedPreview?: boolean;
+    stableOpportunityPreview?: boolean;
   } = {},
 ) {
   const app = new Hono<{
@@ -604,6 +614,63 @@ export function createApp(
         "read",
       );
     });
+
+    const windows =
+      options.stableOpportunityPreview === true
+        ? privateOpportunityWindows(db)
+        : undefined;
+    if (windows)
+      app.post("/preview/interests/opportunity/continue", async (c) => {
+        requireViewer(c);
+        if (new URL(c.req.url).search)
+          fail(400, "Send a continuation in the JSON body.");
+        const { cursor } = await body(c, cursorRequest);
+        return transaction(
+          db,
+          () => {
+            const viewer = requireViewer(c);
+            if (!viewer.feedEnabled) fail(403, "Your feed is off.");
+            const current = now();
+            const stale = () =>
+              fail(409, "This preview has ended. Start a new one.");
+            if (cursor) {
+              const handle = windows.lookup(viewer, cursor);
+              if (!handle) return stale();
+              const { posts, next } = visibleOpportunitySlice(
+                db,
+                viewer.id,
+                handle.window.ids,
+                handle.from,
+                current,
+              );
+              // A busy synchronous query can cross the lifetime boundary before the response is built.
+              requireViewer(c);
+              if (!windows.live(handle.window)) return stale();
+              return c.json({
+                posts,
+                cursor: windows.after(handle.window, next),
+              });
+            }
+            // A new start invalidates this session’s prior window, including when the new page is empty.
+            windows.reset(viewer.session);
+            const ids = freezeOpportunityOrder(db, viewer.id, current);
+            if (ids.some((id) => id.length > 64)) return stale();
+            const { posts, next } = visibleOpportunitySlice(
+              db,
+              viewer.id,
+              ids,
+              0,
+              current,
+            );
+            requireViewer(c);
+            if (next === undefined) return c.json({ posts, cursor: null });
+            const window = windows.open(viewer, ids);
+            if (!window) return limited(c, 60);
+            return c.json({ posts, cursor: windows.after(window, next) });
+          },
+          "read",
+        );
+      });
   }
 
   function publishPost(anonymous: boolean) {
