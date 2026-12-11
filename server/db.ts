@@ -23,9 +23,9 @@ export function openDatabase(path: string) {
     );
     transaction(db, () => {
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
-      if (version !== 0 && version !== 1 && version !== 2 && version !== 3)
+      if (typeof version !== "number" || version < 0 || version > 4)
         throw new Error("Unsupported database schema");
-      if (version === 1 || version === 2) {
+      if (version > 0 && version < 4) {
         let incompatible = 0;
         for (const _name of incompatibleActiveUsernames(db)) incompatible++;
         if (incompatible)
@@ -56,11 +56,14 @@ export function openDatabase(path: string) {
             "utf8",
           ),
         );
+      }
+      if (version < 4) {
+        // Append shared reservations without releasing any older database-only terms.
         const reserve = db.prepare(
-          "INSERT INTO reserved_username_terms(term) VALUES (?)",
+          "INSERT INTO reserved_username_terms(term) VALUES (?) ON CONFLICT(term) DO NOTHING",
         );
         for (const term of reservedNames) reserve.run(term);
-        db.exec("PRAGMA user_version = 3;");
+        db.exec("PRAGMA user_version = 4;");
       }
     });
     db.prepare("DELETE FROM post_requests WHERE expires_at <= ?").run(

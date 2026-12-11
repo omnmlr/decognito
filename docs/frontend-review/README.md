@@ -22,7 +22,7 @@ This integrates the approved [final design revision](https://github.com/omnmlr/d
 | Matchmaking and private messaging | Chats presents a neutral release gate. Consent, device verification, authenticated encryption, persistence, delivery, abuse handling, notification privacy and restore still require engineering validation. The approved designs remain available in the prototype.                                  |
 | Launch                            | Review eligibility, terms and privacy, secure deployment and the production password blocklist through the existing release process. The built-in development data loader is outside the launch path.                                                                                                 |
 
-The shared registration validator reserves `nobody` immediately. On schema versions 1 and 2, run the branch’s read-only `scripts/check-usernames.ts` against the target database before migration. Schema version 3 databases created before this reservation need a reviewed database backfill and ownership check before enabling the shared handle.
+At frontend integration, the shared validator reserved `nobody` but older version 3 databases still needed a backfill and an ownership check. See the [current database upgrade instructions](../../README.md#run-locally) for the version 4 reservation; anonymous posting remains disabled.
 
 ## Combined integration verification
 
