@@ -56,7 +56,13 @@
   let signedOutKnown = $state(false);
   let sessionError = $state("");
   let sessionRevision = 0;
-  let channels = $state<Channel[]>([]);
+  let catalog = $state<{ viewer: string | null; rows: Channel[] }>({
+    viewer: null,
+    rows: [],
+  });
+  const channels = $derived(
+    catalog.viewer === (account?.id ?? null) ? catalog.rows : [],
+  );
   let matches = $state<Person[]>([]);
   let profile = $state<Person | null>(null);
   type ViewedPost = Post & { permissionViewer: string | null };
@@ -109,6 +115,7 @@
   const authMode = $derived(
     path === "/join" ? "join" : path === "/sign-in" ? "signin" : null,
   );
+  const credentialSignIn = $derived(authMode === "signin");
   const homeFeed = $derived((home && Boolean(account)) || publicFeed);
   const discover = $derived(path === "/discover");
   const saved = $derived(path === "/saved");
@@ -189,8 +196,10 @@
   }
 
   $effect(() => {
-    if (!ready || landing || (!feedOn && !authMode)) return;
-    void account?.id;
+    // Only registration uses channels in the account form. Home reads the
+    // authenticated viewer's subscriptions after sign-in succeeds.
+    if (!ready || landing || credentialSignIn || (!feedOn && !authMode)) return;
+    const viewer = account?.id ?? null;
     void refresh;
     const controller = new AbortController();
     void request<{ channels: Channel[] }>(
@@ -200,7 +209,8 @@
       controller.signal,
     )
       .then((result) => {
-        if (!controller.signal.aborted) channels = result.channels;
+        if (!controller.signal.aborted && (account?.id ?? null) === viewer)
+          catalog = { viewer, rows: result.channels };
       })
       .catch((cause) => {
         if (!controller.signal.aborted) error = message(cause);
@@ -628,11 +638,12 @@
       await request(`/channels/${slug}`, "PUT", values);
       if (account?.id !== owner) return;
       if (subscription) {
-        channels = channels.map((item) =>
-          item.slug === slug
-            ? { ...item, subscribed: Boolean(values.subscribed) }
-            : item,
-        );
+        if (catalog.viewer === owner)
+          catalog.rows = catalog.rows.map((item) =>
+            item.slug === slug
+              ? { ...item, subscribed: Boolean(values.subscribed) }
+              : item,
+          );
         announce(
           values.subscribed ? "Channel subscribed." : "Channel unsubscribed.",
         );
@@ -930,7 +941,7 @@
       <Auth
         mode={authMode}
         focusOnOpen={focusAuthHeading}
-        {channels}
+        channels={catalog.viewer === null ? catalog.rows : channels}
         registered={acceptAccount}
         finish={authenticated}
       />
