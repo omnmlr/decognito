@@ -262,5 +262,34 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
     active: true,
   });
   expect(savedPost.replies).toBe(2);
+
+  await test.step("mutual friendship is a status, not a removal button", async () => {
+    const liked = await writer.request.put(
+      "/api/v1/people/journey-reader/friend",
+      { headers, data: { active: true } },
+    );
+    expect(liked.ok()).toBe(true);
+    await page.goto("/@journey-author");
+    const add = page.getByRole("button", { name: "Add friend", exact: true });
+    await add.click();
+    const mutual = page.getByText("Mutual friends", { exact: true });
+    await expect(mutual).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Mutual friends" }),
+    ).toHaveCount(0);
+    const remove = page.getByRole("button", {
+      name: "Remove friend",
+      exact: true,
+    });
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await expect(add).toBeVisible();
+    await expect(mutual).toHaveCount(0);
+    const { person } = await (
+      await writer.request.get("/api/v1/people/journey-reader")
+    ).json();
+    expect(person.added).toBe(true);
+    expect(person.mutual).toBe(false);
+  });
   await writer.close();
 });

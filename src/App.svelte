@@ -999,11 +999,14 @@
                 <span><strong>{profile.friends}</strong> friends</span><span>
                   <strong>{profile.posts}</strong> posts
                 </span><span><strong>{profile.upvotes}</strong> upvotes</span>
+                {#if profile.mutual}<span>Mutual friends</span>{/if}
               </div>
               {#if account?.username !== profile.username}
                 <div class="button-row profile-actions">
                   {#if !profile.blocked}<button
-                      class="button primary"
+                      class="button"
+                      class:primary={!profile.added}
+                      class:subtle={profile.added}
                       onclick={() =>
                         personAction(
                           profile!.username,
@@ -1011,11 +1014,7 @@
                           !profile!.added,
                         )}
                     >
-                      {profile.mutual
-                        ? "Mutual friends"
-                        : profile.added
-                          ? "Remove friend"
-                          : "Add friend"}
+                      {profile.added ? "Remove friend" : "Add friend"}
                     </button>{/if}
                   <button
                     class="button subtle"
