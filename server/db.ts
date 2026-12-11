@@ -23,7 +23,7 @@ export function openDatabase(path: string) {
     );
     transaction(db, () => {
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
-      if (typeof version !== "number" || version < 0 || version > 4)
+      if (typeof version !== "number" || version < 0 || version > 5)
         throw new Error("Unsupported database schema");
       if (version > 0 && version < 4) {
         let incompatible = 0;
@@ -65,8 +65,20 @@ export function openDatabase(path: string) {
         for (const term of reservedNames) reserve.run(term);
         db.exec("PRAGMA user_version = 4;");
       }
+      if (version < 5) {
+        db.exec(
+          readFileSync(
+            new URL("./migrations/005.sql", import.meta.url),
+            "utf8",
+          ),
+        );
+        db.exec("PRAGMA user_version = 5;");
+      }
     });
     db.prepare("DELETE FROM post_requests WHERE expires_at <= ?").run(
+      Date.now(),
+    );
+    db.prepare("DELETE FROM reply_requests WHERE expires_at <= ?").run(
       Date.now(),
     );
     return db;
