@@ -8,6 +8,7 @@ import {
   verifyPassword,
 } from "../server/auth.ts";
 import { openDatabase, row } from "../server/db.ts";
+import * as social from "../server/social.ts";
 import type { Account, Person, Post, Reply } from "../src/model.ts";
 
 const origin = "https://localhost";
@@ -382,6 +383,66 @@ describe("identity boundaries", () => {
 });
 
 describe("public discussions", () => {
+  it("keeps ownership and self-votes independent of byline formatting", async ({
+    onTestFinished,
+  }) => {
+    const owner = await register("papertrail");
+    const reader = await register("quietorbit");
+    const id = await publish(owner.cookie);
+    const path = `/posts/${id}`;
+
+    // Change only presentation in this test; the real identities and sessions stay intact.
+    const project = social.post;
+    const byline = vi.spyOn(social, "post").mockImplementation((...args) => {
+      const post = project(...args);
+      return post && { ...post, author: post.author.toUpperCase() };
+    });
+    onTestFinished(() => byline.mockRestore());
+
+    const edit = { ...postData, title: "Revised notes" };
+    expect((await call(path, "PUT", edit, owner.cookie)).status).toBe(200);
+    expect(
+      (await call(path + "/vote", "PUT", { value: 1 }, owner.cookie)).status,
+    ).toBe(422);
+    expect((await call(path, "PUT", edit, reader.cookie)).status).toBe(403);
+    expect((await call(path, "DELETE", undefined, reader.cookie)).status).toBe(
+      403,
+    );
+    expect(
+      (await call(path + "/vote", "PUT", { value: 1 }, reader.cookie)).status,
+    ).toBe(200);
+    const publicPayload = await (await call(path)).json();
+    expect(publicPayload).toMatchObject({
+      post: { id, author: "PAPERTRAIL", title: edit.title, score: 1, vote: 0 },
+    });
+    expect(JSON.stringify(publicPayload)).not.toContain(owner.id);
+
+    expect(
+      (
+        await call(
+          "/people/quietorbit/block",
+          "PUT",
+          { active: true },
+          owner.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    for (const response of [
+      await call(path, "PUT", edit, reader.cookie),
+      await call(path, "DELETE", undefined, reader.cookie),
+      await call(path + "/vote", "PUT", { value: 0 }, reader.cookie),
+    ]) {
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({
+        error: "That discussion is unavailable.",
+      });
+    }
+    expect((await call(path, "DELETE", undefined, owner.cookie)).status).toBe(
+      200,
+    );
+    expect((await call(path)).status).toBe(404);
+  });
+
   it("replays a committed publication once per author and draft", async () => {
     const owner = await register("papertrail");
     const other = await register("quietorbit");

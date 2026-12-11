@@ -273,10 +273,13 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Done" }
         "403": { description: The session does not own the post }
+        "404": { description: Discussion is unavailable to the viewer }
     delete:
       security: [{ session: [] }]
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        "403": { description: The session does not own the post }
+        "404": { description: Discussion is unavailable to the viewer }
   /posts/{id}/vote:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
@@ -296,6 +299,8 @@ paths:
                   }
       responses:
         "200": { $ref: "#/components/responses/Done" }
+        "404": { description: Discussion is unavailable to the viewer }
+        "422": { description: The author cannot vote on their own post }
   /posts/{id}/reaction:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
