@@ -705,15 +705,19 @@ export function createApp(
     "/posts/:id/preferences",
     write(postPrefs, (c, viewer, { saved, muted }) => {
       const match = visiblePost(c, viewer);
-      db.prepare(
-        `INSERT INTO post_settings VALUES (?1, ?2, COALESCE(?3,0), COALESCE(?4,0))
-      ON CONFLICT(identity_id, post) DO UPDATE SET saved = COALESCE(?3, saved), muted = COALESCE(?4, muted)`,
-      ).run(
-        viewer.id,
-        match.id,
-        saved === undefined ? null : Number(saved),
-        muted === undefined ? null : Number(muted),
-      );
+      const nextSaved = saved ?? match.saved;
+      const nextMuted = muted ?? match.muted;
+      // No private user-discussion association is needed when neither choice is active.
+      if (!nextSaved && !nextMuted) {
+        db.prepare(
+          "DELETE FROM post_settings WHERE identity_id = ? AND post = ?",
+        ).run(viewer.id, match.id);
+      } else if (nextSaved !== match.saved || nextMuted !== match.muted) {
+        db.prepare(
+          `INSERT INTO post_settings(identity_id, post, saved, muted) VALUES (?, ?, ?, ?)
+           ON CONFLICT(identity_id, post) DO UPDATE SET saved = excluded.saved, muted = excluded.muted`,
+        ).run(viewer.id, match.id, Number(nextSaved), Number(nextMuted));
+      }
       return c.json({ ok: true });
     }),
   );
