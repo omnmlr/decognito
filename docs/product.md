@@ -8,6 +8,8 @@ The Svelte and Vite client uses a versioned same-origin Hono API. The local serv
 
 The public slice includes a 24-channel taxonomy, public profiles, asymmetric friends, mutual friends, blocks, public posts with author context, threaded replies, voting and reactions, polls, link sharing, saves, mutes and reports. Optional onboarding currently offers a public bio, generated initial avatar and private channel interests. Profile discovery uses public contributions and the viewer’s own explicit subscriptions without exposing other identities' private interests. The browser theme is a local preference. The app starts in dark mode, with light and system choices.
 
+Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Profile upvotes currently count positive votes received on posts; each discussion shows its signed net score.
+
 The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robots header, robots metadata and robots.txt discourage indexing. Public access remains possible and the platform cannot retract third-party copies. Preview identities and discussions are fictional, labeled in the application and seeded into a separate database by default.
 
 ## Feed and discussion rules
