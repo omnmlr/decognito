@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { createApp, type NetworkBindings } from "./app.ts";
 import { openDatabase } from "./db.ts";
+import { attachReleaseDrain } from "./release-drain.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 
 const portSetting = (process.env.PORT ?? "3000").trim();
@@ -139,7 +140,14 @@ server.listen(port, host, () => {
     });
     // No HTTP handler is installed until all synchronous initialization succeeds.
     const app = makeHttpApp(api);
-    server.on("request", getRequestListener(app.fetch, { hostname: host }));
+    const storage = db;
+    const drain = attachReleaseDrain(
+      server,
+      getRequestListener(app.fetch, { hostname: host }),
+      () => storage.close(),
+    );
+    process.on("SIGTERM", drain);
+    process.on("SIGINT", drain);
     console.info(`Decognito listening on ${address.address}:${address.port}`);
   } catch (error) {
     server.close();

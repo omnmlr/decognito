@@ -30,6 +30,8 @@ Use `npm run build && npm start` to run the built application on loopback. Use `
 
 Before creating or migrating the database, the launcher checks the configured port and origin, the optional offline password blocklist, and (outside development) that `dist/index.html` is readable and nonempty. `PORT=0` requests an ephemeral port. It binds the requested TCP address once before opening SQLite, and attaches the HTTP handler only after database initialization succeeds. A refused prerequisite or occupied address leaves the database untouched. A failed database initialization closes the listener without announcing readiness; opening SQLite can still create files or initialize WAL bookkeeping. This is not a release artifact integrity check or a guarantee that storage will remain healthy after startup.
 
+Once the packaged server is ready, `SIGTERM` or `SIGINT` stops new TCP connections and stops admitting new HTTP requests. It waits for both connection closure and in-flight handlers before closing SQLite once. Logs distinguish a clean stop from a timeout and do not identify requests. A ten-second timer starts when the signal handler runs. If work is still pending when that timer fires, the process exits nonzero without closing SQLite in live application code. The OS releases descriptors; reopening SQLite is normal crash recovery, not a graceful stop or a backup. Repeated signals do not extend or shorten the grace period. Configure any future supervisor with a longer stop allowance. Synchronous work can delay signal/timer dispatch; `SIGKILL`, power loss and external proxy draining are outside this guarantee. This covers the current single-process HTTP server, not future detached background jobs or messaging.
+
 ## Verify
 
 ```sh
