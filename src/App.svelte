@@ -76,6 +76,7 @@
   let actionError = $state("");
   let actionBusy = $state(false);
   let pendingPosts = $state(new Set<string>());
+  let pendingSocial = $state(new Set<string>());
   let paging = $state(false);
   let feedSignal: AbortSignal | undefined;
   let theme = $state("dark");
@@ -570,16 +571,42 @@
     }
   }
 
+  function socialPending(kind: "channel" | "friend", target: string) {
+    return pendingSocial.has(`${kind}:${account?.id}:${target}`);
+  }
+
   async function channelAction(slug: string, values: Record<string, boolean>) {
     if (!account) {
       open("signin");
       return;
     }
+    const owner = account.id;
+    const key = `channel:${owner}:${slug}`;
+    const subscription = values.subscribed !== undefined;
+    if (subscription && pendingSocial.has(key)) return;
+    if (subscription) pendingSocial = new Set(pendingSocial).add(key);
     try {
       await request(`/channels/${slug}`, "PUT", values);
+      if (account?.id !== owner) return;
+      if (subscription) {
+        channels = channels.map((item) =>
+          item.slug === slug
+            ? { ...item, subscribed: Boolean(values.subscribed) }
+            : item,
+        );
+        announce(
+          values.subscribed ? "Channel subscribed." : "Channel unsubscribed.",
+        );
+      }
       refresh++;
     } catch (cause) {
-      announce(message(cause));
+      if (account?.id === owner) announce(message(cause));
+    } finally {
+      if (subscription) {
+        const next = new Set(pendingSocial);
+        next.delete(key);
+        pendingSocial = next;
+      }
     }
   }
 
@@ -592,8 +619,19 @@
       open("signin");
       return;
     }
+    const owner = account.id;
+    const key = `friend:${owner}:${name}`;
+    if (action === "friend" && pendingSocial.has(key)) return;
+    if (action === "friend") pendingSocial = new Set(pendingSocial).add(key);
     try {
       await request(`/people/${name}/${action}`, "PUT", { active });
+      if (account?.id !== owner) return;
+      if (action === "friend" && profile?.username === name)
+        profile = {
+          ...profile,
+          added: active,
+          mutual: active && profile.mutual,
+        };
       refresh++;
       announce(
         action === "friend"
@@ -605,7 +643,13 @@
             : "Identity unblocked.",
       );
     } catch (cause) {
-      announce(message(cause));
+      if (account?.id === owner) announce(message(cause));
+    } finally {
+      if (action === "friend") {
+        const next = new Set(pendingSocial);
+        next.delete(key);
+        pendingSocial = next;
+      }
     }
   }
 
@@ -1015,6 +1059,8 @@
               <button
                 class="button subtle"
                 aria-pressed={channel.subscribed}
+                aria-disabled={socialPending("channel", channel.slug)}
+                aria-busy={socialPending("channel", channel.slug)}
                 onclick={() =>
                   channelAction(channel.slug, {
                     subscribed: !channel.subscribed,
@@ -1022,6 +1068,9 @@
               >
                 {channel.subscribed ? "Subscribed" : "Subscribe"}
               </button>
+              {#if socialPending("channel", channel.slug)}
+                <span class="muted" role="status">Updating subscription…</span>
+              {/if}
               <button
                 class="button subtle"
                 aria-pressed={channel.pinned}
@@ -1084,6 +1133,8 @@
                       class="button"
                       class:primary={!profile.added}
                       class:subtle={profile.added}
+                      aria-disabled={socialPending("friend", profile.username)}
+                      aria-busy={socialPending("friend", profile.username)}
                       onclick={() =>
                         personAction(
                           profile!.username,
@@ -1093,6 +1144,11 @@
                     >
                       {profile.added ? "Remove friend" : "Add friend"}
                     </button>{/if}
+                  {#if socialPending("friend", profile.username)}
+                    <span class="muted" role="status">
+                      Updating friendship…
+                    </span>
+                  {/if}
                   <button
                     class="button subtle"
                     onclick={() =>
