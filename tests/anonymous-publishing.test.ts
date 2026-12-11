@@ -127,6 +127,45 @@ describe("private actor, public byline", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM posts").get()?.n).toBe(0);
   });
 
+  it("retires only the deleting reporter's records without changing either public byline", async () => {
+    const author = await register("silverfern");
+    const retiring = await register("goldfinch");
+    const remaining = await register("quietorbit");
+    const named = await call("/posts", "POST", content, author.cookie);
+    expect(named.status).toBe(201);
+    const ids = [
+      (await named.json()).id as string,
+      await create("/anonymous/posts", content, author.cookie),
+    ];
+    const publicThreads = () =>
+      Promise.all(ids.map((id) => get("/posts/" + id)));
+    const before = await publicThreads();
+    const reporters = db.prepare(
+      "SELECT reporter FROM reports WHERE post = ? ORDER BY reporter",
+    );
+    for (const id of ids) {
+      for (const account of [retiring, remaining]) {
+        const response = await call(
+          "/posts/" + id + "/reports",
+          "POST",
+          { reason: "Synthetic moderation fixture." },
+          account.cookie,
+        );
+        expect(response.status).toBe(201);
+      }
+      expect(reporters.all(id).map((r) => r.reporter)).toEqual(
+        [retiring.id, remaining.id].sort(),
+      );
+    }
+
+    expect(
+      (await call("/me", "DELETE", { password }, retiring.cookie)).status,
+    ).toBe(200);
+    for (const id of ids)
+      expect(reporters.all(id)).toEqual([{ reporter: remaining.id }]);
+    expect(await publicThreads()).toEqual(before);
+  });
+
   it("separates two real registered actors sharing a byline from guests and from a deleted reply", async () => {
     const a = await register("silverfern");
     const b = await register("goldfinch");
