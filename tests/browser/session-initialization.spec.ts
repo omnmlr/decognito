@@ -37,7 +37,7 @@ for (const mode of ["fails", "is delayed"] as const) {
         .click();
       await expect(page).toHaveURL(/\/discover$/);
       await expect(
-        page.getByRole("heading", { name: "Discover", exact: true }),
+        page.getByRole("heading", { name: "Search", exact: true }),
       ).toBeVisible();
     } finally {
       release.resolve();
@@ -137,6 +137,51 @@ test("a delayed initial guest result cannot replace a later explicit sign-in", a
       page.locator('summary[aria-label="Profile and settings"]'),
     ).toBeVisible();
     await expect(page.locator(".cog-lockup")).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("an initial session error preserves an active sign-in form", async ({
+  page,
+}) => {
+  const release = Promise.withResolvers<void>();
+  let meCalls = 0;
+  await page.route("**/api/v1/me", async (route) => {
+    if (++meCalls === 1) {
+      await release.promise;
+      await route.fulfill({
+        status: 503,
+        json: { error: "Session temporarily unavailable" },
+      });
+    } else {
+      await route.fulfill({ json: { account: viewer } });
+    }
+  });
+  await page.route("**/api/v1/auth/login", (route) =>
+    route.fulfill({ json: { ok: true } }),
+  );
+  try {
+    await page.goto("/sign-in");
+    const username = page.getByRole("textbox", {
+      name: "Username",
+      exact: true,
+    });
+    const password = page.getByLabel("Password", { exact: true });
+    await username.fill(viewer.username);
+    await password.fill("test-only-long-passphrase");
+    const failure = page.waitForResponse((response) =>
+      response.url().endsWith("/api/v1/me"),
+    );
+    release.resolve();
+    await failure;
+    await expect(username).toHaveValue(viewer.username);
+    await expect(password).toHaveValue("test-only-long-passphrase");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(
+      page.locator('summary[aria-label="Profile and settings"]'),
+    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
   } finally {
     release.resolve();
   }

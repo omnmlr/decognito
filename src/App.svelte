@@ -804,7 +804,7 @@
   {/if}
 {/snippet}
 
-{#if sessionError}
+{#if sessionError && !authMode}
   <main id="main" class="auth-page">
     <div class="panel stack">
       <h1>Couldn’t confirm your session.</h1>
