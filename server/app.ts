@@ -474,18 +474,38 @@ export function createApp(
     "/channels/:slug",
     write(channelInput, (c, viewer, input) => {
       const channel = parse(slug, c.req.param("slug"));
-      if (!row(db, "SELECT 1 FROM channels WHERE slug = ?", channel))
-        fail(404, "That channel is unavailable.");
-      const subscribed =
-        input.subscribed === undefined ? null : Number(input.subscribed);
-      const pinned = input.pinned === undefined ? null : Number(input.pinned);
-      const muted = input.muted === undefined ? null : Number(input.muted);
-      db.prepare(
-        `INSERT INTO channel_settings(identity_id, channel, subscribed, pinned, muted)
-      VALUES (?1, ?2, COALESCE(?3,0), COALESCE(?4,0), COALESCE(?5,0))
-      ON CONFLICT(identity_id, channel) DO UPDATE SET
-      subscribed = COALESCE(?3, subscribed), pinned = COALESCE(?4, pinned), muted = COALESCE(?5, muted)`,
-      ).run(viewer.id, channel, subscribed, pinned, muted);
+      const current = row<{
+        subscribed: number;
+        pinned: number;
+        muted: number;
+      }>(
+        db,
+        `SELECT COALESCE(s.subscribed,0) AS subscribed, COALESCE(s.pinned,0) AS pinned,
+                COALESCE(s.muted,0) AS muted
+         FROM channels c LEFT JOIN channel_settings s ON s.channel = c.slug AND s.identity_id = ?
+         WHERE c.slug = ?`,
+        viewer.id,
+        channel,
+      );
+      if (!current) fail(404, "That channel is unavailable.");
+      const subscribed = Number(input.subscribed ?? current.subscribed);
+      const pinned = Number(input.pinned ?? current.pinned);
+      const muted = Number(input.muted ?? current.muted);
+      if (!(subscribed || pinned || muted)) {
+        db.prepare(
+          "DELETE FROM channel_settings WHERE identity_id = ? AND channel = ?",
+        ).run(viewer.id, channel);
+      } else if (
+        subscribed !== current.subscribed ||
+        pinned !== current.pinned ||
+        muted !== current.muted
+      ) {
+        db.prepare(
+          `INSERT INTO channel_settings(identity_id, channel, subscribed, pinned, muted) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(identity_id,channel) DO UPDATE SET
+             subscribed = excluded.subscribed, pinned = excluded.pinned, muted = excluded.muted`,
+        ).run(viewer.id, channel, subscribed, pinned, muted);
+      }
       return c.json({ ok: true });
     }),
   );
