@@ -21,6 +21,7 @@
   import Landing from "./Landing.svelte";
   import Avatar from "./Avatar.svelte";
   import Modal from "./Modal.svelte";
+  import LazyPanel from "./LazyPanel.svelte";
   import PostCard from "./PostCard.svelte";
   import { message, request } from "./api";
   import { usernamePattern, usernamePrefixPattern } from "./usernames";
@@ -980,15 +981,17 @@
           <div class="page-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Settings</h1></div>
           </div>
-          {#await import("./Settings.svelte") then { default: Settings }}
-            <Settings
-              {account}
-              change={(updated) => (account = updated)}
-              {signedOut}
-              {theme}
-              {setTheme}
-            />
-          {/await}
+          <LazyPanel load={() => import("./Settings.svelte")} label="settings">
+            {#snippet children({ default: Settings })}
+              <Settings
+                {account}
+                change={(updated) => (account = updated)}
+                {signedOut}
+                {theme}
+                {setTheme}
+              />
+            {/snippet}
+          </LazyPanel>
         {:else if saved && feedOn}
           <div class="page-heading">
             <div>
@@ -1375,18 +1378,24 @@
 
 {#if modal === "compose" || modal === "edit"}
   <Modal title={modal === "edit" ? "Edit post" : "New post"} {close}>
-    {#await import("./Composer.svelte") then { default: Composer }}
-      <Composer
-        {channels}
-        preset={channelSlug}
-        {...selectedPost ? { existing: selectedPost } : {}}
-        finish={(id) => {
-          close();
-          refresh++;
-          navigate(`/p/${id}`);
-        }}
-      />
-    {/await}
+    <LazyPanel
+      load={() => import("./Composer.svelte")}
+      label="post editor"
+      dialog
+    >
+      {#snippet children({ default: Composer })}
+        <Composer
+          {channels}
+          preset={channelSlug}
+          {...selectedPost ? { existing: selectedPost } : {}}
+          finish={(id) => {
+            close();
+            refresh++;
+            navigate(`/p/${id}`);
+          }}
+        />
+      {/snippet}
+    </LazyPanel>
   </Modal>
 {:else if modal === "delete" || modal === "report"}
   <Modal
