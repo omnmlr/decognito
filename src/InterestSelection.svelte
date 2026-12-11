@@ -156,7 +156,7 @@
 </script>
 
 <details
-  class="panel"
+  class="panel interest-selection"
   ontoggle={(event) => {
     if (event.currentTarget.open && phase === "idle") void load();
   }}
@@ -212,34 +212,3 @@
     </button>
   </div>
 </details>
-
-<style>
-  summary {
-    min-height: 44px;
-    align-content: center;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
-    column-gap: 12px;
-  }
-  label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    font-weight: 450;
-    overflow-wrap: anywhere;
-  }
-  input[type="checkbox"] {
-    margin: 0;
-  }
-  p[role="status"]:empty {
-    margin: 0;
-    display: none;
-  }
-  button[aria-disabled="true"] {
-    opacity: 0.65;
-    cursor: not-allowed;
-  }
-</style>
