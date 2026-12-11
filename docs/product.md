@@ -23,6 +23,8 @@ The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robot
 
 Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Profile upvotes currently count positive votes received on posts; each discussion shows its signed net score.
 
+The reply list also uses an explicit field list: `id`, `parent`, `author`, `body`, `createdAt` and `editedAt`. A deleted reply keeps its place in the discussion with a null author and an empty body.
+
 ## Hosting and capacity
 
 Development uses SQLite on one process and a loopback server. This branch has no Cloudflare deployment configuration. Before any deployment, choose a launcher and a trusted TLS reverse proxy, validate the network address boundary and review production anti-abuse and storage retention. On Cloudflare, keep static assets and public distribution there if useful. Node Argon2id is absent in Workers and the measured WASM work exceeds Free-plan CPU. Evaluate a memory-sized Node service or a reviewed PAKE deployment before committing to a hosting split. Test any D1 migration and deletion behavior on D1, including FTS5's individual options, instead of assuming full SQLite equivalence.
