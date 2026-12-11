@@ -61,20 +61,23 @@ const development = process.env.DECOGNITO_DEV === "1";
 const shell = development ? "" : readFileSync("dist/index.html", "utf8");
 
 app.use("*", async (c, next) => {
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("X-Robots-Tag", "noindex, nofollow");
-  c.header("Referrer-Policy", "no-referrer");
-  c.header("X-Frame-Options", "DENY");
-  c.header(
+  // Apply these to the final response. The mounted API can return a separate
+  // Response that does not inherit headers prepared before dispatch.
+  await next();
+  const headers = c.res.headers;
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set(
     "Permissions-Policy",
     "camera=(), microphone=(), geolocation=(), payment=()",
   );
-  c.header(
+  headers.set(
     "Content-Security-Policy",
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   );
-  if (!local) c.header("Strict-Transport-Security", "max-age=31536000");
-  await next();
+  if (!local) headers.set("Strict-Transport-Security", "max-age=31536000");
 });
 
 app.all("/api/*", (c) => {
