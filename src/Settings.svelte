@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InterestSelection from "./InterestSelection.svelte";
   import { LogOut } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import { message, request } from "./api";
@@ -10,12 +11,14 @@
     signedOut,
     theme,
     setTheme,
+    interestsChanged,
   }: {
     account: Account | null;
     change: (account: Account) => void;
     signedOut: () => void;
     theme: string;
     setTheme: (theme: string) => void;
+    interestsChanged: () => void;
   } = $props();
   let bio = $state("");
   let newPassword = $state("");
@@ -155,6 +158,9 @@
         public profile and posts.
       </p>
     </section>
+    {#key account.id}
+      <InterestSelection changed={interestsChanged} />
+    {/key}
     <form
       class="panel stack"
       onsubmit={(event) => {

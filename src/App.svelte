@@ -1055,6 +1055,7 @@
                 {signedOut}
                 {theme}
                 {setTheme}
+                interestsChanged={() => refresh++}
               />
             {/snippet}
           </LazyPanel>
