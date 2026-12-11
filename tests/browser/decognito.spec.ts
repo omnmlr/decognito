@@ -264,3 +264,69 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
   expect(savedPost.replies).toBe(2);
   await writer.close();
 });
+
+test("keyboard discussion links focus the matching heading", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const headers = { Origin: baseURL! };
+  const account = await request.post("/api/v1/auth/register", {
+    headers,
+    data: {
+      username: "discussion-focus-author",
+      password: "beacon almost fern winter harbor",
+      policy: true,
+      permanentUsername: true,
+      savedPassword: true,
+    },
+  });
+  expect(account.status()).toBe(201);
+  const title = "Finding the discussion by keyboard";
+  const post = await request.post("/api/v1/posts", {
+    headers,
+    data: {
+      title,
+      body: "A synthetic discussion for the keyboard navigation check.",
+      channels: ["technology"],
+      type: "Discussion",
+    },
+  });
+  expect(post.status()).toBe(201);
+  const { id } = await post.json();
+
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/discussions?view=latest");
+    const card = page.getByRole("article").filter({ hasText: title });
+    await card.getByRole("link", { name: title }).press("Enter");
+    await expect(
+      page.getByRole("heading", { level: 1, name: title }),
+    ).toBeFocused();
+    await page
+      .getByRole("link", { name: "Back to discussions" })
+      .press("Enter");
+    await expect(page).toHaveURL(/\/discussions$/);
+
+    await card.getByRole("link", { name: "0 replies" }).press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/p/${id}#replies$`));
+    await expect(
+      page.getByRole("heading", { name: "Replies", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("button", { name: "Sign in to reply" }),
+    ).toBeFocused();
+    await page.getByRole("link", { name: "0 replies" }).press("Enter");
+    await expect(
+      page.getByRole("heading", { name: "Replies", exact: true }),
+    ).toBeFocused();
+  }
+
+  // A shared fragment continues to work on a fresh document load.
+  await page.goto("/discussions");
+  await page.goto(`/p/${id}#replies`);
+  await expect(
+    page.getByRole("heading", { name: "Replies", exact: true }),
+  ).toBeInViewport();
+});

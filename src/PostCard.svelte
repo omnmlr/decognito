@@ -102,7 +102,7 @@
         <CircleCheck size={14} /> Solved
       </span>{/if}
   </div>
-  {#if full}<h1>{post.title}</h1>{:else}<h2>
+  {#if full}<h1 id="discussion-title" tabindex="-1">{post.title}</h1>{:else}<h2>
       <a href={`/p/${post.id}`}>{post.title}</a>
     </h2>{/if}
   <p class="post-body">
