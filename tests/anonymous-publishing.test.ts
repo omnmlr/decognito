@@ -428,7 +428,7 @@ describe("private actor, public byline", () => {
     ).toMatchObject([{ id: named }]);
     expect((await profile()).person).toMatchObject({
       posts: 1,
-      upvotes: 0,
+      upvotes: 1,
       channels: ["technology"],
     });
     expect(
@@ -558,7 +558,7 @@ it("upgrades a v4 file without renaming, re-attributing, or invalidating a legac
       try {
         expect(
           upgraded.prepare("PRAGMA user_version").get()?.user_version,
-        ).toBe(6);
+        ).toBe(7);
         for (const tbl of ["posts", "replies"]) {
           expect(
             upgraded.prepare("SELECT author,anonymous FROM " + tbl).get(),

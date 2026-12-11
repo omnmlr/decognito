@@ -9,6 +9,7 @@ import type {
   AttributedReply,
 } from "../src/model.ts";
 import { row, rows, transaction } from "./db.ts";
+import { profileDisplayScore } from "./profile-score.ts";
 
 type RawPost = Omit<
   AttributedPost,
@@ -241,7 +242,7 @@ export function channels(db: DatabaseSync, viewer: string): Channel[] {
 const publicPerson = `SELECT u.id, u.username, u.bio, u.created_at AS joined,
   (SELECT COUNT(*) FROM friends WHERE target = u.id) AS friends,
   (SELECT COUNT(*) FROM posts WHERE author = u.id AND anonymous = 0) AS posts,
-  (SELECT COUNT(*) FROM votes v JOIN posts p ON p.id = v.post WHERE p.author = u.id AND p.anonymous = 0 AND v.value = 1) AS upvotes,
+  ${profileDisplayScore} AS upvotes,
   EXISTS(SELECT 1 FROM friends WHERE owner = ?1 AND target = u.id) AS added,
   EXISTS(SELECT 1 FROM friends WHERE target = ?1 AND owner = u.id) AS addsViewer,
   EXISTS(SELECT 1 FROM blocks WHERE owner = ?1 AND target = u.id) AS blocked

@@ -35,7 +35,7 @@ export type Person = {
   joined: number;
   posts: number;
   friends: number;
-  upvotes: number;
+  upvotes: number | null;
   added: boolean;
   blocked: boolean;
   mutual: boolean;
