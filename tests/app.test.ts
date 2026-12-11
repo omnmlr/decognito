@@ -414,6 +414,39 @@ describe("public discussions", () => {
     expect(row(db, "SELECT COUNT(*) AS n FROM reports")).toEqual({ n: 0 });
   });
 
+  it("validates report text without rejecting regular Unicode", async () => {
+    const owner = await register("papertrail");
+    const reader = await register("quietorbit");
+    const shortId = await publish(owner.cookie);
+    const longId = await publish(owner.cookie, { title: "Second discussion" });
+    const send = (id: string, reason: string) =>
+      call(`/posts/${id}/reports`, "POST", { reason }, reader.cookie);
+
+    const long = "📝".repeat(500);
+    expect((await send(longId, " " + long + " ")).status).toBe(201);
+    expect((await send(longId, long)).status).toBe(200);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", longId)).toEqual({
+      reason: long,
+    });
+    for (const reason of [
+      "📝abcd" + "\0",
+      "📝📝📝📝",
+      "\ud800abcd",
+      long + "a",
+    ]) {
+      expect((await send(shortId, reason)).status).toBe(400);
+    }
+    expect(
+      row(db, "SELECT reason FROM reports WHERE post=?", shortId),
+    ).toBeUndefined();
+    expect((await send(shortId, " 📝abéc ")).status).toBe(201);
+    expect(row(db, "SELECT reason FROM reports WHERE post=?", shortId)).toEqual(
+      {
+        reason: "📝abéc",
+      },
+    );
+  });
+
   it("keeps saves, interest preferences and individual votes private and restricts edits", async () => {
     const creator = await register("moonware");
     const reader = await register("paperclip");

@@ -688,7 +688,17 @@ export function createApp(
   app.post(
     "/posts/:id/reports",
     write(
-      z.object({ reason: z.string().trim().min(5).max(500) }),
+      z.object({
+        reason: z
+          .string()
+          .trim()
+          .refine(
+            (value) => value.isWellFormed() && !value.includes("\0"),
+            "Use valid text without null characters.",
+          )
+          .min(5)
+          .max(500),
+      }),
       (c, viewer, { reason }) => {
         const match = visiblePost(c, viewer);
         const prior = row<{ reason: string }>(
