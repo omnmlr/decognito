@@ -65,6 +65,9 @@
   }
   let posts = $state<ViewedPost[]>([]);
   let thread = $state<ViewedPost | null>(null);
+  const loadThreadModule = () => import("./Thread.svelte");
+  let selectedThreadModule = $state.raw<ReturnType<typeof loadThreadModule>>();
+  let prepareRendererFor = "";
   let error = $state("");
   let toast = $state("");
   let toastTimer: ReturnType<typeof setTimeout>;
@@ -260,12 +263,23 @@
     more = false;
     try {
       if (state.path.startsWith("/p/")) {
-        const result = await request<{ post: Post }>(
+        const detail = request<{ post: Post }>(
           `/posts/${encodeURIComponent(state.path.slice(3))}`,
           "GET",
           undefined,
           signal,
         );
+        // Only a deliberate selection from the visible list can start this
+        // overlap. The detail request has priority; reply data still waits for it.
+        if (prepareRendererFor === state.path) {
+          prepareRendererFor = "";
+          const module = loadThreadModule();
+          selectedThreadModule = module;
+          // If the post is denied or the reader leaves, no await block mounts.
+          // Observe the rejection now, but keep the original visible error.
+          void module.catch(() => {});
+        }
+        const result = await detail;
         if (!signal.aborted) thread = viewedPost(result.post, state.viewer);
       } else if (state.feedOn) {
         if (state.path.startsWith("/@")) {
@@ -346,7 +360,7 @@
     }
   }
 
-  function updateLocation() {
+  function updateLocation(fromCard = false) {
     let nextPath = location.pathname;
     if (nextPath.startsWith("/@") && usernamePattern.test(nextPath.slice(2))) {
       nextPath = nextPath.toLowerCase();
@@ -358,6 +372,18 @@
         );
     }
     if (path !== nextPath) {
+      const connection = (
+        navigator as Navigator & { connection?: { saveData?: boolean } }
+      ).connection;
+      selectedThreadModule = undefined;
+      prepareRendererFor =
+        fromCard &&
+        account &&
+        !connection?.saveData &&
+        nextPath.startsWith("/p/") &&
+        posts.some((post) => post.id === nextPath.slice(3))
+          ? nextPath
+          : "";
       posts = [];
       thread = null;
       profile = null;
@@ -391,7 +417,7 @@
     return true;
   }
 
-  function navigate(url: string) {
+  function navigate(url: string, fromCard = false) {
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
@@ -408,7 +434,7 @@
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
     focusAuthHeading = path !== location.pathname && shouldFocus;
-    updateLocation();
+    updateLocation(fromCard);
     if (!location.hash) window.scrollTo(0, 0);
     if (discussionNavigation || location.hash)
       void tick().then(() => {
@@ -445,7 +471,10 @@
     )
       return;
     event.preventDefault();
-    navigate(link.pathname + link.search + link.hash);
+    navigate(
+      link.pathname + link.search + link.hash,
+      Boolean(link.closest("article.post-card")),
+    );
   }
 
   function setTheme(next: string) {
@@ -1228,7 +1257,7 @@
                 <MessageCircle size={19} /> Replies
               </h2>
               {#key thread.id}
-                {#await import("./Thread.svelte")}
+                {#await selectedThreadModule ?? loadThreadModule()}
                   <p class="loading" role="status">Loading replies…</p>
                 {:then { default: Thread }}
                   <Thread
