@@ -135,7 +135,7 @@
       Check profile score setting
     </button>
   {:else}
-    <label class="check">
+    <label class="check score-toggle">
       <input
         bind:this={control}
         type="checkbox"
@@ -149,3 +149,10 @@
   {/if}
   <p role="status" class={report ? "muted" : "sr-only"}>{report}</p>
 </section>
+
+<style>
+  .score-toggle {
+    min-block-size: 44px;
+    align-content: center;
+  }
+</style>
