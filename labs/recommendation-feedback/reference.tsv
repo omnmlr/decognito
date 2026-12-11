@@ -1,0 +1,19 @@
+Synthetic first useful reply, v1. Six worlds per scenario; policy effects are paired by seed. Fractions, not percentages.
+arm	firstUseful	firstReply	everShown	displays	restrictedWait	inspectedPerVisit	scoredPerVisit	slotChanged
+baseline	0.04196	0.11465	0.63784	2.10752	11.64211	551.25000	530.38958	0.00000
+slot	0.05141	0.13363	0.65613	2.30697	11.63410	551.25000	530.38958	0.96181
+wide	0.04205	0.11503	0.63790	2.11112	11.64167	671.24896	575.68021	0.00000
+both	0.05154	0.13433	0.65814	2.30968	11.63483	671.24896	575.72778	0.96163
+
+Contrast vs baseline. Primary: firstUseful within 12h. The two coverages are measured on the same unmodified BASELINE exposure trace.
+posts/h	visits/h	skill	cohortAcrossSeeds	baseUseful	deltaSlot	deltaWide	deltaBoth	bothMin	bothMax	seedsPositive	deltaFirstReply	deltaReach	deltaWaitH	sameStateRecentCoverage	sameStateExtendedCoverage
+12	2	independent	495	0.01591	0.00607	0.00000	0.00607	0.00000	0.01316	3	0.02691	0.02736	-0.00708	1.00000	1.00000
+12	2	aligned	495	0.04581	0.01653	0.00000	0.01653	0.00000	0.05263	3	0.02691	0.02736	-0.01702	1.00000	1.00000
+12	6	independent	495	0.05937	0.02237	0.00000	0.02237	0.01136	0.03614	6	0.04422	0.01379	-0.04341	1.00000	1.00000
+12	6	aligned	495	0.15112	0.02761	0.00000	0.02761	0.01220	0.06818	6	0.04422	0.01379	-0.00261	1.00000	1.00000
+96	2	independent	3969	0.00377	0.00051	0.00000	0.00025	0.00000	0.00152	1	0.00230	0.01740	-0.00154	0.43715	0.68485
+96	2	aligned	3969	0.01232	0.00001	0.00000	0.00078	-0.00294	0.00306	4	0.00230	0.01740	-0.00015	0.43715	0.68485
+96	6	independent	3969	0.01486	0.00077	-0.00000	0.00077	-0.00152	0.00466	2	0.00529	0.02267	0.00879	0.45511	0.70482
+96	6	aligned	3969	0.03252	0.00177	0.00076	0.00229	0.00000	0.00621	5	0.00529	0.02267	0.00482	0.45511	0.70482
+
+The useful label is fictional and never visible to ranking. No deployment, interaction recording, or evidence of human satisfaction.

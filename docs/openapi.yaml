@@ -384,6 +384,7 @@ paths:
   /posts/{id}/preferences:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     put:
+      description: Update the signed-in viewer's saved or muted choices for a visible discussion. Omitted flags retain their values. When neither choice is active, this write leaves no preference row for that viewer and discussion. It does not erase other activity or previous backups.
       security: [{ session: [] }]
       requestBody:
         required: true
