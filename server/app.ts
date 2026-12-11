@@ -19,13 +19,13 @@ import {
   username,
   uuid,
 } from "../src/contracts.ts";
+import { usernameIssue, usernamePrefixPattern } from "../src/usernames.ts";
 import { emojis } from "../src/model.ts";
 import {
   admission,
   hashPassword,
   passwordIssue,
   sessions,
-  usernameIssue,
   verifyPassword,
   type Viewer,
 } from "./auth.ts";
@@ -259,8 +259,8 @@ export function createApp(
     const token = transaction(db, () => {
       const inserted = db
         .prepare(
-          `INSERT INTO identities(id, username, password, created_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(username) DO NOTHING`,
+          `INSERT INTO identities(id, username, password, created_at)
+        SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM identities WHERE username = ?2)`,
         )
         .run(id, input.username, digest, now());
       if (!inserted.changes)
@@ -446,10 +446,7 @@ export function createApp(
 
   app.get("/people", (c) => {
     const q = parse(
-      z
-        .string()
-        .toLowerCase()
-        .regex(/^[a-z0-9_]{0,24}$/),
+      z.string().regex(usernamePrefixPattern).toLowerCase(),
       c.req.query("q") ?? "",
     );
     return c.json({ people: people(db, session.read(c)?.id ?? "", q) });

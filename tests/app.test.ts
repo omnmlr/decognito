@@ -162,6 +162,58 @@ describe("identity boundaries", () => {
     ).toEqual({ bio: "" });
   });
 
+  it("uses canonical numeric and hyphenated usernames across registration, login, discovery and profiles", async () => {
+    const owner = await register("7-Paper-2");
+    expect(owner.username).toBe("7-paper-2");
+    for (const name of [
+      "@7-Paper-2",
+      "paper_trail",
+      "Kay",
+      "a--b",
+      "-abc",
+      "abc-",
+    ]) {
+      expect(
+        (
+          await call("/auth/register", "POST", {
+            username: name,
+            password: secret,
+            policy: true,
+            permanentUsername: true,
+            savedPassword: true,
+          })
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await call("/auth/register", "POST", {
+          username: "admin-7",
+          password: secret,
+          policy: true,
+          permanentUsername: true,
+          savedPassword: true,
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await (await call("/people/7-PAPER-2")).json()).person.username,
+    ).toBe(owner.username);
+    expect(
+      (await (await call("/people?q=7-PAP")).json()).people.map(
+        (p: Person) => p.username,
+      ),
+    ).toContain(owner.username);
+    expect(
+      (
+        await call("/auth/login", "POST", {
+          username: "7-PAPER-2",
+          password: secret,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("commits only one account when normalized usernames are registered concurrently", async () => {
     const form = {
       password: secret,
@@ -170,7 +222,7 @@ describe("identity boundaries", () => {
       savedPassword: true,
     };
     const responses = await Promise.all(
-      ["MoonWare", "moonware"].map((username) =>
+      ["2-Aa", "2-aa"].map((username) =>
         call("/auth/register", "POST", { ...form, username }),
       ),
     );
