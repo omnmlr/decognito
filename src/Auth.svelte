@@ -93,8 +93,12 @@
       : { level: 2, label: "Could be stronger" };
   });
 
+  let active = true;
   onMount(() => {
     if (focusOnOpen) stageHeading?.focus();
+    return () => {
+      active = false;
+    };
   });
 
   async function move(next: number) {
@@ -107,15 +111,17 @@
   }
 
   async function fail(text: string) {
+    if (!active) return;
     error = text;
     await tick();
-    errorElement?.focus();
+    if (active) errorElement?.focus();
   }
 
-  function completed(account: Account) {
+  function completed(account: Account, outcome: "signed-in" | "created") {
+    if (!active) return; // A late response does not own the visitor's new route.
     password = "";
     confirmation = "";
-    if (mode === "signin") {
+    if (outcome === "signed-in") {
       finish(account);
       return;
     }
@@ -160,7 +166,7 @@
         const result = await request<{ account: Account | null }>("/me");
         if (!result.account)
           return await fail("This browser couldn’t keep the sign-in cookie.");
-        completed(result.account);
+        completed(result.account, "signed-in");
       } else {
         const result = await request<{ account: Account }>(
           "/auth/register",
@@ -176,9 +182,10 @@
         if (result.account?.username !== username) {
           throw new Error("Registration response could not be confirmed");
         }
-        completed(result.account);
+        completed(result.account, "created");
       }
     } catch (cause) {
+      if (!active) return;
       // A registration or sign-in response can be lost after the cookie is set.
       // Recover only our own session. The server owns name reservation and uniqueness.
       const interrupted =
@@ -191,7 +198,9 @@
         try {
           const { account } = await request<{ account: Account | null }>("/me");
           if (account?.username === username.toLowerCase()) {
-            completed(account);
+            // A matching session proves sign-in, not that this attempt created
+            // the account. Do not offer blank first-run settings to a returning user.
+            completed(account, "signed-in");
             return;
           }
         } catch {
