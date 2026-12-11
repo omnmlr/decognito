@@ -1,0 +1,84 @@
+{
+  "date": "2026-12-11",
+  "appBaseline": "b8c49a6bd2c6c8beefebae8cdbd14bc71d395147",
+  "priorMatrixSasCandidate": "12fdcd598115c7e91698be3f8510e43e37eabdce",
+  "platform": {
+    "chromium": "158.0.8127.0",
+    "synapse": "1.167.0",
+    "sdk": "45.2.0",
+    "wasm": "18.9.2"
+  },
+  "normalAppSessionCases": 5,
+  "accepted": {
+    "sdkCeremony": "verified",
+    "automatedComparison": true,
+    "sasVerifiedOnBoth": true,
+    "sasRejection": null,
+    "directions": ["A to B", "B to A"],
+    "storedRelayRowsEncrypted": 2,
+    "unverifiedBrowserKeyWithheld": 2,
+    "binding": {
+      "twoNormalDecognitoPasswordLogins": true,
+      "setup": "two Node-side Decognito cookie contexts; two distinct enrolled Matrix users in separate Chromium profiles",
+      "wrongMatrixAccountDenied": true,
+      "wrongMatrixDeviceDenied": true,
+      "switchedAppAccountDenied": true,
+      "gateChecksBeforeAcceptedEncryptedSends": 2,
+      "appCookiesObservedAtMatrix": 0,
+      "authorizationHeadersObservedAtApp": 0,
+      "appRemoteSessionRevoked": true,
+      "appLogoutDenied": true,
+      "otherActiveSessionUnaffected": true,
+      "matrixSessionStillValidAfterAppRevocation": true,
+      "separateMatrixLogoutOldTokenStatus": [401, 401],
+      "oldMatrixTokenErrors": ["M_UNKNOWN_TOKEN", "M_UNKNOWN_TOKEN"],
+      "deniedCallbacksInvoked": 0
+    },
+    "browserGuard": {
+      "nonlocal": 0,
+      "receipts": 0,
+      "online": 0,
+      "plaintextInRelayRequests": 0
+    },
+    "publicMatrixRegistrationStatus": 403
+  },
+  "declined": {
+    "sdkCeremony": "cancelled",
+    "automatedComparison": true,
+    "sasVerifiedOnBoth": false,
+    "sasRejection": "m.mismatched_sas",
+    "directions": [],
+    "storedRelayRowsEncrypted": 0,
+    "unverifiedBrowserKeyWithheld": 0,
+    "binding": {
+      "twoNormalDecognitoPasswordLogins": true,
+      "setup": "two Node-side Decognito cookie contexts; two distinct enrolled Matrix users in separate Chromium profiles",
+      "wrongMatrixAccountDenied": true,
+      "wrongMatrixDeviceDenied": true,
+      "switchedAppAccountDenied": true,
+      "gateChecksBeforeAcceptedEncryptedSends": 0,
+      "appCookiesObservedAtMatrix": 0,
+      "authorizationHeadersObservedAtApp": 0,
+      "appRemoteSessionRevoked": true,
+      "appLogoutDenied": true,
+      "otherActiveSessionUnaffected": true,
+      "matrixSessionStillValidAfterAppRevocation": true,
+      "separateMatrixLogoutOldTokenStatus": [401, 401],
+      "oldMatrixTokenErrors": ["M_UNKNOWN_TOKEN", "M_UNKNOWN_TOKEN"],
+      "deniedCallbacksInvoked": 0
+    },
+    "browserGuard": {
+      "nonlocal": 0,
+      "receipts": 0,
+      "online": 0,
+      "plaintextInRelayRequests": 0
+    },
+    "publicMatrixRegistrationStatus": 403
+  },
+  "notProven": [
+    "Production identity binding or cross-service atomic revocation",
+    "Human or physical-device verification",
+    "Device-durable Decognito Delivered acknowledgement",
+    "Selective history restore, deletion anti-resurrection or post-quantum security"
+  ]
+}

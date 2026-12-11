@@ -1,0 +1,38 @@
+{
+  "chromium": "158.0.8127.0",
+  "synapse": "1.167.0",
+  "sdk": "45.2.0",
+  "wasm": "18.9.2",
+  "crypto": "Rust SDK 0.19.1 (d9d901f), Vodozemac 0.11.2",
+  "independentIdentities": 2,
+  "isolatedBrowserContexts": 3,
+  "distinctFingerprints": 3,
+  "indexedDbStoreCounts": [2, 2, 2],
+  "publicRegistrationHttpStatus": 403,
+  "unverifiedIntendedSendBlocked": true,
+  "verifiedBy": null,
+  "sas": {
+    "method": "m.sas.v1",
+    "displayComparison": "3 decimal values and 7 emoji on separate browser contexts",
+    "comparisonPerformedBy": "test controller, not a human",
+    "result": "cancelled",
+    "rejectionCodeOnBothDevices": "m.mismatched_sas",
+    "trustAbsentAfterRejection": true,
+    "successfulCeremonyDoneOnBoth": false,
+    "clearVerificationControlTypesObserved": [
+      "m.key.verification.accept",
+      "m.key.verification.cancel",
+      "m.key.verification.key",
+      "m.key.verification.ready",
+      "m.key.verification.request",
+      "m.key.verification.start"
+    ]
+  },
+  "results": [],
+  "guard": {
+    "nonlocal": 0,
+    "receipts": 0,
+    "online": 0,
+    "plaintextInRelayRequests": 0
+  }
+}
