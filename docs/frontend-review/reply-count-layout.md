@@ -1,0 +1,7 @@
+# Stable reply-count controls
+
+Below 800px, the reply-count link has a fixed 48px inline budget and retains the existing minimum 44px height. Its three-character tabular slot shows exact counts through 99 and `99+` thereafter. The existing accessible link name always announces the exact count, and desktop continues to display the exact count. Both visual spans are hidden from accessibility APIs to avoid duplicate announcements.
+
+The issue was structural: a successful reply updated the parent discussion count, which could grow its footer by 48px and push the still-focused reply submit button behind mobile navigation. A merely two-digit reservation moved the defect to `99 → 100`. The count-independent mobile link width avoids every digit boundary without adding after-save scrolling, asynchronous parent plumbing or a persistent layout observer. At 280px the footer can wrap in response to available width, never to the reply count.
+
+`tests/browser/post-count-layout.spec.ts` uses the real Svelte discussion and form with synthetic API data. It checks native lower-edge touch submission, pending and settled focus visibility, footer height, two successive replies and transitions at 9, 99, 999 and eleven-to-twelve digits at 280px, 320px and 390px. Twelve-digit counts retain exact accessible names and desktop text with no horizontal overflow. Browser emulation is not physical-device certification.

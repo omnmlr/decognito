@@ -2,8 +2,9 @@
   import { tick, untrack } from "svelte";
   import { Reply as ReplyIcon } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
+  import ReplyActions from "./ReplyActions.svelte";
   import { message, request, timeAgo } from "./api";
-  import type { Account, Reply } from "./model";
+  import type { Account, ReplyPageItem as Reply } from "./model";
 
   let {
     id,
@@ -53,18 +54,25 @@
 
   $effect(() => {
     const current = id;
+    const viewer = account?.id;
+    replies = [];
+    ready = false;
+    void viewer;
     void untrack(() => load(current, 1));
   });
 
+  let loadVersion = 0;
   async function load(post: string, target: number) {
-    if (loadingReplies) return;
+    const version = ++loadVersion;
+    const viewer = account?.id;
     loadingReplies = true;
     error = "";
     try {
       const result = await request<{ replies: Reply[]; next: boolean }>(
         `/posts/${post}/replies?page=${target}`,
       );
-      if (id !== post) return;
+      if (id !== post || account?.id !== viewer || version !== loadVersion)
+        return;
       const existing = new Set(
         target === 1 ? [] : replies.map((reply) => reply.id),
       );
@@ -83,11 +91,49 @@
           .getElementById(location.hash.slice(1))
           ?.scrollIntoView({ block: "nearest" });
     } catch (cause) {
-      error = message(cause);
+      if (version === loadVersion) error = message(cause);
     } finally {
-      ready = true;
-      loadingReplies = false;
+      if (version === loadVersion) {
+        ready = true;
+        loadingReplies = false;
+      }
     }
+  }
+
+  async function refreshInteractions(replyId: string) {
+    const post = id;
+    const viewer = account?.id;
+    const version = loadVersion;
+    const results = await Promise.all(
+      Array.from({ length: page }, (_, index) =>
+        request<{ replies: Reply[]; next: boolean }>(
+          `/posts/${post}/replies?page=${index + 1}`,
+        ),
+      ),
+    );
+    if (post !== id || viewer !== account?.id || version !== loadVersion)
+      throw new Error("The discussion changed while refreshing.");
+    const updated = results
+      .flatMap((result) => result.replies)
+      .find((item) => item.id === replyId);
+    const row = document.getElementById(`reply-${replyId}`);
+    const focused = row?.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    if (!updated) {
+      replies = replies.filter((item) => item.id !== replyId);
+    } else {
+      replies = replies.map((item) => (item.id === replyId ? updated : item));
+    }
+    await tick();
+    if (
+      focused instanceof HTMLElement &&
+      !focused.isConnected &&
+      document.activeElement === document.body
+    )
+      if (updated?.interactions)
+        row?.querySelector<HTMLElement>(".emoji-action summary")?.focus();
+      else document.getElementById("replies")?.focus();
   }
 
   async function submit(event: SubmitEvent) {
@@ -189,17 +235,29 @@
 {#each ordered as { item, depth } (item.id)}
   <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
     <header>
-      {#if item.author}<a class="post-author" href={`/@${item.author}`}>
+      {#if item.authorKind === "anonymous"}<span class="post-author">
+          <Avatar name="nobody" /> @nobody
+        </span>
+      {:else if item.author}<a class="post-author" href={`/@${item.author}`}>
           <Avatar name={item.author} /> @{item.author}
         </a>
+      {:else}<small>Deleted reply</small>{/if}
+      {#if item.author}
         <time datetime={new Date(item.createdAt).toISOString()}>
           {timeAgo(item.createdAt)}
         </time>
         {#if item.editedAt}<small>Edited</small>{/if}
-      {:else}<small>Deleted reply</small>{/if}
+      {/if}
     </header>
     {#if item.author}
       <p>{item.body}</p>
+      <ReplyActions
+        post={id}
+        {item}
+        {account}
+        {signin}
+        refresh={refreshInteractions}
+      />
       <div class="button-row">
         <button
           class="text-button"
@@ -217,7 +275,7 @@
         >
           <ReplyIcon size={14} /> Reply
         </button>
-        {#if item.author === account?.username}
+        {#if item.canManage}
           <button
             class="text-button"
             disabled={busy}

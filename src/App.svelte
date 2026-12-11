@@ -22,6 +22,8 @@
   import Avatar from "./Avatar.svelte";
   import Modal from "./Modal.svelte";
   import LazyPanel from "./LazyPanel.svelte";
+  import DiscoveryFeedback from "./DiscoveryFeedback.svelte";
+  import { mobileNavigation } from "./mobile-navigation";
   import PostCard from "./PostCard.svelte";
   import { message, request } from "./api";
   import { usernamePattern, usernamePrefixPattern } from "./usernames";
@@ -1055,6 +1057,7 @@
                 {signedOut}
                 {theme}
                 {setTheme}
+                interestsChanged={() => refresh++}
               />
             {/snippet}
           </LazyPanel>
@@ -1339,7 +1342,7 @@
           </div>
         {/if}
 
-        {#if error}
+        {#if error && !(discover && feedOn)}
           <div
             class="empty panel"
             role="alert"
@@ -1404,8 +1407,17 @@
             </div>
           {/if}
         {:else if discover && feedOn}
-          {#if loading}<p class="loading" role="status">Loading results…</p>
-          {:else}
+          {#key query}
+            <DiscoveryFeedback
+              {loading}
+              {error}
+              retry={() => {
+                refresh++;
+              }}
+              focusTarget={mainHeading}
+            />
+          {/key}
+          {#if !loading && !error}
             {#if matches.length}<section class="panel discovery-section">
                 <h2>People</h2>
                 {#each matches as person (person.username)}{@render personRow(
@@ -1449,7 +1461,7 @@
       {/if}
     </div>
     <footer class="product-footer">{@render policyLinks()}</footer>
-    <nav class="bottom-navigation" aria-label="Primary">
+    <nav class="bottom-navigation" aria-label="Primary" use:mobileNavigation>
       {@render navigation()}
     </nav>
   </div>

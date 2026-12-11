@@ -218,11 +218,15 @@
       </button>
     </div>
     <a
-      class="action"
+      class="action post-reply-count"
       href={`/p/${post.id}#replies`}
       aria-label={`${post.replies} ${post.replies === 1 ? "reply" : "replies"}`}
     >
-      <MessageCircle size={17} /><span>{post.replies}</span>
+      <MessageCircle size={17} />
+      <span class="reply-count-exact" aria-hidden="true">{post.replies}</span>
+      <span class="reply-count-compact" aria-hidden="true">
+        {post.replies > 99 ? "99+" : post.replies}
+      </span>
     </a>
     <button
       class="action"
@@ -292,3 +296,30 @@
     </details>
   </footer>
 </article>
+
+<style>
+  .post-reply-count > span {
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .reply-count-compact {
+    display: none;
+  }
+  @media (max-width: 799px) {
+    .reply-count-exact {
+      display: none;
+    }
+    .reply-count-compact {
+      display: inline-block;
+      inline-size: 3ch;
+    }
+    .post-actions .post-reply-count {
+      /* Count-independent width prevents a new digit moving the form below it. */
+      flex: 0 0 48px;
+      inline-size: 48px;
+      gap: 2px;
+      padding-inline: 2px;
+      min-inline-size: 48px;
+    }
+  }
+</style>
