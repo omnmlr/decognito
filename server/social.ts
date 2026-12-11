@@ -346,5 +346,12 @@ export function replies(
     viewer,
     id,
     (page - 1) * 50,
-  );
+  ).map((reply): Reply => ({
+    id: reply.id,
+    parent: reply.parent,
+    author: reply.author,
+    body: reply.body,
+    createdAt: reply.createdAt,
+    editedAt: reply.editedAt,
+  }));
 }
