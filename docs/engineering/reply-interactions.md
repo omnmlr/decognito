@@ -1,24 +1,30 @@
-# Reply interactions: backend proposal
+# Reply votes and emoji reactions
 
-Reviewable prototype only. Neither the HTTP router nor the production migration runner references this module or schema. Tests apply the named SQL to an isolated copy of the current SQLite schema. Reserve a numeric migration only when the other schema work is reconciled; no schema version is advanced by this proposal.
+The v1 API supports reply interactions independently of frontend controls. Registration and messaging gates do not change. Schema v6 follows v5’s private-actor / public-byline separation. Upgrading existing named or anonymous content does not create a vote or reaction. The migration and version move in one transaction. If a table name conflicts, the upgrade fails rather than deleting or replacing an existing table.
 
-## Proposed API
+## Wire contract
 
-- `PUT /api/v1/posts/:id/replies/:reply/vote` with `{"value": -1 | 0 | 1}`. Set a private vote to −1 or +1. Zero removes it. As on posts, the author cannot vote for their own reply.
-- `PUT /api/v1/posts/:id/replies/:reply/reaction` with `{"emoji":"👍","active":true}`. Set or remove one of 👍, ❤️, 😂, 🤔, 🎉 and 👀. Authors may react to their own replies, as on posts.
-- Both writes are idempotent, return `{"ok":true}` on success and require a current session. Use the existing exact-origin, JSON body/size, UUID and session middleware; malformed values map to 400, missing/expired session to 401, unavailable targets to 404 and a self-vote to 422. The route should check sign-in before parsing and pass a session reader to recheck it inside the domain write transaction. Do not call the domain mutations inside the existing transaction-opening `write()` helper.
-- Proposed summary on each live, visible reply: `{score, vote, reactions: [{emoji, count, active}]}`. As on posts, the score and counts aggregate all current interactions on that reply. Only the requesting viewer's vote and active flags appear, defaulting to `0` and `false` when signed out. No interaction identities or timestamps appear. Public aggregates are not anonymity guarantees: sparse or changing totals can permit inference. Aggregates do not change with a block between two third parties.
-- An unavailable, wrong-discussion, deleted or blocked reply has no summary and cannot be interacted with. Any viewer block in either direction with either author makes the target unavailable to that signed-in viewer. Signed-out users may read public content as before. Tombstone replies retain no interactions; hard deletion cascades, and account retirement removes that account's interactions.
+| Route                                           | JSON body                      | Effect                                                                                             |
+| ----------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `PUT /api/v1/posts/:id/replies/:reply/vote`     | `{"value":1}` (or `-1`, `0`)   | Set the viewer’s vote. `0` removes it. A reply’s actual author cannot vote on it.                  |
+| `PUT /api/v1/posts/:id/replies/:reply/reaction` | `{"emoji":"👍","active":true}` | Set or remove one of 👍, ❤️, 😂, 🤔, 🎉 and 👀. As on posts, authors may react to their own reply. |
 
-## Page reads and lifecycle coverage
+Both writes require a current session, an exact matching Origin, a JSON body and UUID discussion/reply IDs. Repeating the same write has no additional effect. A successful write returns `{"ok":true}`. Invalid IDs or values: 400. Missing, retired or expired session: 401. Wrong origin: 403. Unavailable, wrong-parent, blocked or deleted target: 404. Unsupported content type: 415. Self-vote: 422. Ordinary API request-size and rate limits also apply. The server does not take an acting identity from the request body. It checks the cookie again after body parsing, inside the SQLite mutation transaction.
 
-The isolated `readReplyInteractionPage(db, post, replyIds, viewer)` accepts zero to 50 IDs from the actual response page. Do not pass the 51st lookahead row. One SQL statement checks the requested post, active authors, live replies and both block directions, then reads the current interactions. The result is an internal map keyed by reply ID, not an object to serialize. Keep the chronological reply order and do not attach an empty summary to a tombstone. Only the signed-in viewer’s own vote and reaction flags are personal. The database actor keys and individual interaction records are never public fields.
+`GET /api/v1/posts/:id/replies?page=N` keeps the existing chronological page, including any blank placeholders. Each **live, visible** reply has an additive `interactions` object:
 
-Synthetic tests use the proposed tables only on an in-memory fixture. Current HTTP routes create and delete replies, block an author, retire voters and authors, and delete a discussion; tests check that the private interactions follow those transitions. This is not verification of a shipped vote/reaction endpoint or a numbered migration.
+```json
+{
+  "score": 1,
+  "vote": 0,
+  "reactions": [{ "emoji": "👀", "count": 1, "active": false }]
+}
+```
 
-## Before runtime integration
+`score` is the signed net of current reply votes; `vote` is only the requesting viewer’s choice, or `0`. `active` is only that viewer’s state for that emoji. Signed-out readers see public counts, `vote:0` and `active:false`. With no votes or reactions, the object is `{"score":0,"vote":0,"reactions":[]}`. A deleted placeholder has **no `interactions` field**. No actor IDs, reactor/voter lists, private per-person aggregates or interaction timestamps appear in the API. Reply votes, reactions and self-reactions do not add to the named profile vote statistic. Public aggregate changes in sparse threads can nevertheless permit inference.
 
-1. Rebase onto the reviewed reservation upgrade and agree migration order with the anonymous-participation change. Do not claim v4 or choose the next version just from the current draft. Reservation is not an author identity. Check compatibility with both fresh and upgraded databases, repeated opens, rollback and retention.
-2. Reconcile the actual anonymous storage contract. Authorization, block checks and self-voting must use the private stored author key, not the display byline. Re-evaluate the join if actor retention or the meaning of a tombstone changes. Keep reply-interaction aggregates out of public profile attribution.
-3. Confirm the API contract with the frontend owner. Integrate replies and their annotations in a consistent read snapshot; return the explicit public fields only. Have the normal router enforce origin, payload and session checks and pass a fresh session reader to the domain write rather than nesting a second transaction.
-4. Add route-level and browser regressions against the integrated result, including signed-out and expired sessions, wrong discussion, unavailable targets, repeated changes and tombstones. Check the active migration and deletion/restore behavior with the final schema. No endpoint, profile statistic, voting notification or rate-limit change is activated by this proposal.
+## Visibility, removal and consistency
+
+All visibility and self-vote checks use stored author keys, including for `@nobody`. Blocking either the discussion’s actual author or the reply’s actual author in either direction makes the respective target unavailable to the signed-in viewer. A third party’s block does not rewrite public totals. Public guest access remains unchanged. Tombstoning a reply removes its interactions; deleting the discussion cascades. Retiring an account removes that account’s choices, not unrelated choices. These are logical current-database properties, not a promise about independent copies or historic backups.
+
+The parent, current session, actual page of replies (at most 50, not the 51st lookahead) and visible summaries are read in a single SQLite read snapshot. Only live summaries are attached, preserving reply order. Write authorization and updates run in a separate short write transaction. A client must refetch viewer-dependent values after a session change; do not infer ownership from the public byline or reuse another viewer’s optimistic state. Preserve a deleted placeholder without offering any vote or reaction control. This backend change does not itself provide new controls or notifications.

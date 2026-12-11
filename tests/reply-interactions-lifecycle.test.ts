@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.ts";
 import { hashPassword, sessions } from "../server/auth.ts";
@@ -12,14 +11,9 @@ import {
 import { createPost } from "../server/social.ts";
 import type { Reply } from "../src/model.ts";
 
-// Only the fixture receives the proposed interaction schema; enrollment and all
-// public endpoints stay unmodified. Session cookies exercise the existing router.
+// Synthetic identities use real cookie sessions and the normal numbered schema.
 const origin = "https://localhost";
 const now = Date.UTC(2026, 10, 9, 12);
-const proposal = readFileSync(
-  new URL("../docs/engineering/reply-interactions.sql", import.meta.url),
-  "utf8",
-);
 const secret = randomUUID();
 let digest: string;
 let db: ReturnType<typeof openDatabase>;
@@ -35,7 +29,6 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   db = openDatabase(":memory:");
-  transaction(db, () => db.exec(proposal));
   app = createApp(db, origin, () => now);
   const ids = db.prepare(
     "INSERT INTO identities (id, username, password, created_at) VALUES (?, ?, ?, ?)",

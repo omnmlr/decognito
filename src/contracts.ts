@@ -19,7 +19,7 @@ export const uuid = z.uuid();
 export const slug = z.string().regex(/^[a-z][a-z-]{1,29}$/);
 export const text = (max: number) => z.string().trim().min(1).max(max);
 export const postInput = z
-  .object({
+  .strictObject({
     requestId: uuid.optional(),
     title: text(120),
     body: text(2000),
@@ -48,12 +48,16 @@ export const postInput = z
       : !post.options && !post.closesAt,
   );
 export const postEdit = z.object({
+  // Accept older clients' full post inputs, but never accept a byline edit.
+  anonymous: z.never().optional(),
+  authorKind: z.never().optional(),
   title: text(120),
   body: text(2000),
   context: z.string().trim().max(1000),
   solved: z.boolean().optional(),
 });
-export const replyInput = z.object({
+export const replyInput = z.strictObject({
+  requestId: uuid.optional(),
   body: text(2000),
   parent: uuid.optional(),
 });

@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openDatabase, row, transaction } from "../server/db.ts";
+import { openDatabase, row } from "../server/db.ts";
 import {
   readReplyInteractions,
   setReplyReaction,
@@ -8,10 +7,6 @@ import {
 } from "../server/reply-interactions.ts";
 import { emojis } from "../src/model.ts";
 
-const proposal = readFileSync(
-  new URL("../docs/engineering/reply-interactions.sql", import.meta.url),
-  "utf8",
-);
 const target = { post: "thread", reply: "answer" };
 const roles = ["host", "helper", "reader", "reader2"];
 let db: ReturnType<typeof openDatabase>;
@@ -42,7 +37,6 @@ function inventory() {
 
 beforeEach(() => {
   db = openDatabase(":memory:");
-  transaction(db, () => db.exec(proposal));
   for (const id of roles) {
     db.prepare(
       "INSERT INTO identities (id, username, created_at) VALUES (?, ?, 1)",
@@ -61,19 +55,20 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
-describe("isolated reply-interaction proposal", () => {
-  it("is not applied by the production database opener", () => {
-    const base = openDatabase(":memory:");
-    try {
-      expect(row(base, "PRAGMA user_version")).toEqual(
-        row(db, "PRAGMA user_version"),
-      );
-      expect(
-        row(base, "SELECT name FROM sqlite_schema WHERE name = 'reply_votes'"),
-      ).toBeUndefined();
-    } finally {
-      base.close();
-    }
+describe("reply interaction domain", () => {
+  it("installs both indexed interaction tables in the active schema", () => {
+    expect(
+      row<{ n: number }>(
+        db,
+        "SELECT count(*) AS n FROM sqlite_schema WHERE type='index' AND name IN ('reply_votes_by_reply','reply_reactions_by_reply')",
+      )?.n,
+    ).toBe(2);
+    expect(
+      row<{ n: number }>(
+        db,
+        "SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('reply_votes','reply_reactions')",
+      )?.n,
+    ).toBe(2);
   });
 
   it("sets, replaces and removes one private vote for each viewer", () => {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -30,16 +30,11 @@ import {
   type Viewer,
 } from "./auth.ts";
 import { row, rows, transaction } from "./db.ts";
+import { publicationReceipt } from "./publication-receipts.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
-import {
-  channels,
-  insertPost,
-  feed,
-  people,
-  person,
-  post,
-  replies,
-} from "./social.ts";
+import { channels, insertPost, feed, people, person, post } from "./social.ts";
+import { visibleReplyPage } from "./reply-interaction-page.ts";
+import { replyInteractionWrite } from "./reply-interaction-write.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -103,6 +98,7 @@ export function createApp(
   origin: string,
   now = Date.now,
   breached?: ReadonlySet<string>,
+  options: { anonymousPublishing?: boolean } = {},
 ) {
   const app = new Hono<{
     Bindings: NetworkBindings;
@@ -111,6 +107,11 @@ export function createApp(
   const session = sessions(db, origin.startsWith("https:"), now);
   const limits = admission(now);
   const localEnrollment = isLocalPreviewOrigin(new URL(origin));
+
+  // Explicit opt-in on a configured loopback origin only. Old servers never
+  // recognize the anonymous write paths, so new clients cannot publish named by accident.
+  const anonymousPublishing =
+    localEnrollment && options.anonymousPublishing === true;
 
   function requireViewer(c: Context) {
     const viewer = session.read(c);
@@ -236,6 +237,7 @@ export function createApp(
 
   app.get("/status", (c) =>
     c.json({
+      anonymousPublishing,
       previewData: Boolean(
         row(db, "SELECT 1 FROM metadata WHERE key = 'demo'"),
       ),
@@ -418,6 +420,7 @@ export function createApp(
         );
       }
       db.prepare("DELETE FROM post_requests WHERE author = ?").run(viewer.id);
+      db.prepare("DELETE FROM reply_requests WHERE author = ?").run(viewer.id);
       db.prepare("DELETE FROM reports WHERE reporter = ?").run(viewer.id);
       db.prepare("DELETE FROM posts WHERE author = ?").run(viewer.id);
       db.prepare(
@@ -523,32 +526,22 @@ export function createApp(
     return c.json(feed(db, viewer?.id ?? "", filters, now()));
   });
 
-  app.post(
-    "/posts",
-    write(postInput, (c, viewer, input) => {
+  function publishPost(anonymous: boolean) {
+    return write(postInput, (c, viewer, input) => {
+      if (anonymous && !input.requestId)
+        fail(400, "A request ID is required for anonymous publishing.");
       const current = now();
-      db.prepare("DELETE FROM post_requests WHERE expires_at <= ?").run(
+      // Preserve hashes of existing named receipts issued before v5. An
+      // anonymous receipt cannot compare equal to the legacy object encoding.
+      const receipt = publicationReceipt(
+        db,
+        "post",
+        viewer.id,
+        input.requestId,
+        anonymous ? ["anonymous", input] : input,
         current,
       );
-      const fingerprint = input.requestId
-        ? createHash("sha256").update(JSON.stringify(input)).digest("hex")
-        : null;
-      if (input.requestId) {
-        const prior = row<{ post: string | null; fingerprint: string | null }>(
-          db,
-          "SELECT post, fingerprint FROM post_requests WHERE author = ? AND request_id = ?",
-          viewer.id,
-          input.requestId,
-        );
-        if (prior) {
-          if (!prior.post || prior.fingerprint !== fingerprint)
-            fail(
-              409,
-              "This draft was already published. Start a new draft for another discussion.",
-            );
-          return c.json({ id: prior.post }, 200);
-        }
-      }
+      if (receipt?.id) return c.json({ id: receipt.id }, 200);
       const available = new Set(
         channels(db, viewer.id).map((channel) => channel.slug),
       );
@@ -563,14 +556,13 @@ export function createApp(
       }
       const wait = limits.budget("posts", viewer.id, 8, 10 * minute);
       if (wait) return limited(c, wait);
-      const id = insertPost(db, viewer.id, input, current);
-      if (input.requestId)
-        db.prepare(
-          "INSERT INTO post_requests(author, request_id, post, fingerprint, expires_at) VALUES (?, ?, ?, ?, ?)",
-        ).run(viewer.id, input.requestId, id, fingerprint, current + day);
+      const id = insertPost(db, viewer.id, input, current, anonymous);
+      receipt?.record(id);
       return c.json({ id }, 201);
-    }),
-  );
+    });
+  }
+  app.post("/posts", publishPost(false));
+  if (anonymousPublishing) app.post("/anonymous/posts", publishPost(true));
 
   app.get("/posts/:id", (c) => {
     const match = post(
@@ -735,22 +727,30 @@ export function createApp(
     ),
   );
   app.get("/posts/:id/replies", (c) => {
-    const viewer = session.read(c)?.id ?? "";
     const id = parse(uuid, c.req.param("id"));
-    if (!post(db, viewer, id)) fail(404, "That discussion is unavailable.");
     const page = parse(
       z.coerce.number().int().min(1).max(50),
       c.req.query("page") ?? "1",
     );
-    const list = replies(db, viewer, id, page);
-    return c.json({
-      replies: list.slice(0, 50),
-      next: list.length > 50 && page < 50,
-    });
+    const result = visibleReplyPage(db, id, page, () => session.read(c)?.id);
+    if (!result) fail(404, "That discussion is unavailable.");
+    return c.json(result);
   });
-  app.post(
-    "/posts/:id/replies",
-    write(replyInput, (c, viewer, input) => {
+  for (const kind of ["vote", "reaction"] as const) {
+    app.put(
+      `/posts/:id/replies/:reply/${kind}`,
+      replyInteractionWrite(
+        db,
+        kind,
+        (c) => session.read(c)?.id,
+        (c) => body(c, z.unknown()),
+      ),
+    );
+  }
+  function publishReply(anonymous: boolean) {
+    return write(replyInput, (c, viewer, input) => {
+      if (anonymous && !input.requestId)
+        fail(400, "A request ID is required for anonymous publishing.");
       const match = visiblePost(c, viewer);
       if (
         input.parent &&
@@ -765,16 +765,39 @@ export function createApp(
       ) {
         fail(422, "That reply is unavailable.");
       }
+      const current = now();
+      const receipt = publicationReceipt(
+        db,
+        "reply",
+        viewer.id,
+        input.requestId,
+        [match.id, anonymous ? "anonymous" : "named", input],
+        current,
+      );
+      if (receipt?.id) return c.json({ id: receipt.id }, 200);
       const id = randomUUID();
       db.prepare(
-        "INSERT INTO replies(id, post, parent, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      ).run(id, match.id, input.parent ?? null, viewer.id, input.body, now());
+        "INSERT INTO replies(id, post, parent, author, body, created_at, anonymous) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        id,
+        match.id,
+        input.parent ?? null,
+        viewer.id,
+        input.body,
+        current,
+        Number(anonymous),
+      );
+      receipt?.record(id);
       return c.json({ id }, 201);
-    }),
-  );
+    });
+  }
+  app.post("/posts/:id/replies", publishReply(false));
+  if (anonymousPublishing)
+    app.post("/anonymous/posts/:id/replies", publishReply(true));
+
   app.put(
     "/posts/:id/replies/:reply",
-    write(z.object({ body: text(2000) }), (c, viewer, input) => {
+    write(z.strictObject({ body: text(2000) }), (c, viewer, input) => {
       const match = visiblePost(c, viewer);
       const id = parse(uuid, c.req.param("reply"));
       const changed = db

@@ -1,4 +1,4 @@
--- Proposal only: not part of the active migration chain. Tests apply this explicitly.
+-- A live reply has public counts and private per-viewer choices.
 CREATE TABLE reply_votes (
   identity_id TEXT NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
   reply TEXT NOT NULL REFERENCES replies(id) ON DELETE CASCADE,

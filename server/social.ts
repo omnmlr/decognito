@@ -2,13 +2,19 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { z } from "zod";
 import type { PostInput, feedQuery } from "../src/contracts.ts";
-import type { Channel, Person, Post, Reply } from "../src/model.ts";
+import type {
+  Channel,
+  Person,
+  AttributedPost,
+  AttributedReply,
+} from "../src/model.ts";
 import { row, rows, transaction } from "./db.ts";
 
 type RawPost = Omit<
-  Post,
-  "channels" | "reactions" | "poll" | "saved" | "muted" | "solved"
+  AttributedPost,
+  "channels" | "reactions" | "poll" | "saved" | "muted" | "solved" | "canManage"
 > & {
+  canManage: number;
   saved: number;
   muted: number;
   solved: number;
@@ -20,7 +26,9 @@ const visiblePostReplies = `
     (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))
 `;
 const postSelect = `
-  SELECT p.id, u.username AS author, p.title, p.body, p.context, p.type,
+  SELECT p.id, CASE WHEN p.anonymous = 1 THEN 'nobody' ELSE u.username END AS author,
+    CASE WHEN p.anonymous = 1 THEN 'anonymous' ELSE 'named' END AS authorKind,
+    (?1 <> '' AND p.author = ?1) AS canManage, p.title, p.body, p.context, p.type,
     p.created_at AS createdAt, p.edited_at AS editedAt, p.closes_at AS closesAt, p.solved,
     COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0) AS score,
     (SELECT COUNT(*) ${visiblePostReplies}) AS replies,
@@ -69,9 +77,11 @@ function expand(db: DatabaseSync, list: RawPost[], viewer: string) {
     ...ids,
   );
   // Public DTOs explicitly name their fields; an internal query column is not a wire field.
-  return list.map((item): Post => ({
+  return list.map((item): AttributedPost => ({
     id: item.id,
     author: item.author,
+    authorKind: item.authorKind,
+    canManage: Boolean(item.canManage),
     title: item.title,
     body: item.body,
     context: item.context,
@@ -129,7 +139,9 @@ export function feed(
   };
   const clauses = [visible];
   if (filters.author)
-    clauses.push(`u.username = ${placeholder(filters.author)}`);
+    clauses.push(
+      `p.anonymous = 0 AND u.username = ${placeholder(filters.author)}`,
+    );
   if (filters.channel) {
     clauses.push(
       `EXISTS (SELECT 1 FROM post_channels WHERE post = p.id AND channel = ${placeholder(filters.channel)})`,
@@ -143,7 +155,7 @@ export function feed(
   if (filters.view === "saved") clauses.push("s.saved = 1");
   if (filters.view === "friends")
     clauses.push(
-      "EXISTS (SELECT 1 FROM friends WHERE owner = ?1 AND target = u.id)",
+      "p.anonymous = 0 AND EXISTS (SELECT 1 FROM friends WHERE owner = ?1 AND target = u.id)",
     );
   if (filters.type) clauses.push(`p.type = ${placeholder(filters.type)}`);
   if (filters.status)
@@ -228,8 +240,8 @@ export function channels(db: DatabaseSync, viewer: string): Channel[] {
 
 const publicPerson = `SELECT u.id, u.username, u.bio, u.created_at AS joined,
   (SELECT COUNT(*) FROM friends WHERE target = u.id) AS friends,
-  (SELECT COUNT(*) FROM posts WHERE author = u.id) AS posts,
-  (SELECT COUNT(*) FROM votes v JOIN posts p ON p.id = v.post WHERE p.author = u.id AND v.value = 1) AS upvotes,
+  (SELECT COUNT(*) FROM posts WHERE author = u.id AND anonymous = 0) AS posts,
+  (SELECT COUNT(*) FROM votes v JOIN posts p ON p.id = v.post WHERE p.author = u.id AND p.anonymous = 0 AND v.value = 1) AS upvotes,
   EXISTS(SELECT 1 FROM friends WHERE owner = ?1 AND target = u.id) AS added,
   EXISTS(SELECT 1 FROM friends WHERE target = ?1 AND owner = u.id) AS addsViewer,
   EXISTS(SELECT 1 FROM blocks WHERE owner = ?1 AND target = u.id) AS blocked
@@ -248,7 +260,7 @@ function publicProfile(db: DatabaseSync, entry: RawPerson): Person {
     db,
     `
     SELECT pc.channel FROM post_channels pc JOIN posts p ON p.id = pc.post
-    WHERE p.author = ? GROUP BY pc.channel ORDER BY COUNT(*) DESC, pc.channel LIMIT 3`,
+    WHERE p.author = ? AND p.anonymous = 0 GROUP BY pc.channel ORDER BY COUNT(*) DESC, pc.channel LIMIT 3`,
     entry.id,
   );
   return {
@@ -282,7 +294,7 @@ export function people(db: DatabaseSync, viewer: string, q: string) {
     `${publicPerson} WHERE ${visible} AND u.id <> ?1 AND instr(u.username, ?2) = 1
     ORDER BY (u.username = ?2) DESC,
     EXISTS(SELECT 1 FROM posts p JOIN post_channels pc ON pc.post = p.id JOIN channel_settings s
-      ON s.channel = pc.channel WHERE p.author = u.id AND s.identity_id = ?1 AND s.subscribed = 1) DESC,
+      ON s.channel = pc.channel WHERE p.author = u.id AND p.anonymous = 0 AND s.identity_id = ?1 AND s.subscribed = 1) DESC,
     u.created_at DESC, u.id DESC LIMIT 12`,
     viewer,
     q,
@@ -304,11 +316,12 @@ export function insertPost(
   author: string,
   input: PostInput,
   now: number,
+  anonymous = false,
 ) {
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO posts(id, author, title, body, context, type, created_at, closes_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO posts(id, author, title, body, context, type, created_at, closes_at, anonymous)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     author,
@@ -318,6 +331,7 @@ export function insertPost(
     input.type,
     now,
     input.closesAt ? Date.parse(input.closesAt) : null,
+    Number(anonymous),
   );
   const tag = db.prepare(
     "INSERT INTO post_channels(post, channel, priority) VALUES (?, ?, ?)",
@@ -338,13 +352,24 @@ export function replies(
   id: string,
   page: number,
 ) {
-  return rows<Reply>(
+  return rows<Omit<AttributedReply, "canManage"> & { canManage: number }>(
     db,
-    `SELECT r.id, r.parent, CASE WHEN r.deleted_at IS NULL THEN u.username ELSE NULL END AS author, r.body,
+    `SELECT r.id, r.parent, CASE WHEN r.deleted_at IS NOT NULL THEN NULL WHEN r.anonymous = 1 THEN 'nobody' ELSE u.username END AS author,
+      CASE WHEN r.deleted_at IS NOT NULL THEN 'deleted' WHEN r.anonymous = 1 THEN 'anonymous' ELSE 'named' END AS authorKind,
+      (r.deleted_at IS NULL AND ?1 <> '' AND r.author = ?1) AS canManage, r.body,
     r.created_at AS createdAt, r.edited_at AS editedAt FROM replies r JOIN identities u ON u.id = r.author
     WHERE r.post = ?2 AND (r.deleted_at IS NOT NULL OR (${visible})) ORDER BY r.created_at, r.id LIMIT 51 OFFSET ?3`,
     viewer,
     id,
     (page - 1) * 50,
-  );
+  ).map((reply): AttributedReply => ({
+    id: reply.id,
+    parent: reply.parent,
+    author: reply.author,
+    authorKind: reply.authorKind,
+    canManage: Boolean(reply.canManage),
+    body: reply.body,
+    createdAt: reply.createdAt,
+    editedAt: reply.editedAt,
+  }));
 }

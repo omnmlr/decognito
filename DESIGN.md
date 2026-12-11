@@ -105,3 +105,9 @@ Desktop Chats can use up to 1760 px with a 248–350 px list and natural bubbles
 ## Reply editing
 
 Editing an existing public reply temporarily puts aside any unsent ordinary reply, including its reply target. Canceling or successfully saving the edit restores that composition and does not post it. Keep it only in the mounted reply editor, never browser storage, a server draft endpoint or logs. Navigation, reload and leaving the signed-in discussion discard it. While a reply is being submitted, keep the editor focusable but read-only and prevent mode changes or duplicate submission; keep keyboard focus on the submit control instead of disabling it.
+
+## Lazy Settings and post editor recovery
+
+Show named loading and error states while Settings or the public post editor loads. A deliberate retry starts a fresh import without changing the route or remounting a successfully loaded form. Preserve unsent values in the current page, including content under a failed editor dialog. Keep Retry focused while waiting; move it to the loaded controls only if the reader has not moved focus elsewhere. Closing a dialog or navigating away cancels its UI updates.
+
+Repeated module failures may be cached by the browser. Do not promise that another import can clear an evaluation failure. Offer a clearly warned, explicitly confirmed page reload only after retry fails, never automatically. Declining reload leaves the page and its unsent values alone. No draft persistence or new network endpoints are added.

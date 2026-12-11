@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { emojis } from "../src/model.ts";
+import { emojis, type ReplyInteractions } from "../src/model.ts";
 import { row, rows, transaction } from "./db.ts";
 
 const voteInput = z.object({
@@ -18,12 +18,6 @@ type WriteResult =
       ok: false;
       reason: "invalid-input" | "sign-in" | "unavailable" | "self-vote";
     };
-
-type ReplyInteractions = {
-  score: number;
-  vote: ReplyVote;
-  reactions: { emoji: ReplyEmoji; count: number; active: boolean }[];
-};
 
 // The selector is internal, never client-provided. ?1 is the parent and ?3 the verified viewer.
 const visibleTarget = (target: "one" | "page") => `
@@ -105,7 +99,7 @@ export function readReplyInteractionPage(
   return result;
 }
 
-// Future route adapters pass a fresh session lookup, not an identity from the body.
+// Route adapters pass a fresh cookie-session lookup, not an identity from the body.
 // These operations own the write transaction and must not be nested in app.write().
 function mutate(
   db: DatabaseSync,

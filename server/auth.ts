@@ -103,6 +103,9 @@ type CredentialState = {
   busy: boolean;
 };
 type Budget = { count: number; until: number };
+type BudgetRule = [scope: string, id: string, limit: number, window: number];
+const bucketCap = 12_000;
+const hashSlots = 2;
 
 export function admission(now: () => number) {
   const nonce = randomBytes(32);
@@ -113,8 +116,7 @@ export function admission(now: () => number) {
   const key = (value: string) =>
     createHmac("sha256", nonce).update(value).digest("base64url");
 
-  function sweep() {
-    const current = now();
+  function sweep(current: number) {
     if (current < sweepAt) return;
     sweepAt = current + minute;
     for (const [id, entry] of failures) {
@@ -124,24 +126,39 @@ export function admission(now: () => number) {
       if (current >= entry.until) budgets.delete(id);
   }
 
-  function budget(scope: string, id: string, limit: number, window: number) {
-    sweep();
-    const current = now();
-    const name = key(`${scope}:${id}`);
-    let entry = budgets.get(name);
-    if (!entry || current >= entry.until) {
-      if (!entry && budgets.size >= 12_000) return 60;
-      entry = { count: 0, until: current + window };
+  // Internal rules have distinct scopes. Stage the debits: a narrower refusal
+  // must not use another person's share of the broader network allowance.
+  function takeBudgets(current: number, rules: BudgetRule[]): number {
+    const pending: [string, Budget][] = [];
+    let newKeys = 0;
+    for (const [scope, id, limit, window] of rules) {
+      const name = key(`${scope}:${id}`);
+      const old = budgets.get(name);
+      const entry =
+        old && current < old.until
+          ? old
+          : { count: 0, until: current + window };
+      if (entry.count >= limit)
+        return Math.max(1, Math.ceil((entry.until - current) / 1000));
+      if (!old) newKeys++;
+      if (budgets.size + newKeys > bucketCap) return 60;
+      pending.push([name, entry]);
+    }
+    for (const [name, entry] of pending) {
+      entry.count++;
       budgets.set(name, entry);
     }
-    if (entry.count >= limit)
-      return Math.max(1, Math.ceil((entry.until - current) / 1000));
-    entry.count++;
     return 0;
   }
 
+  function budget(...rule: BudgetRule) {
+    const current = now();
+    sweep(current);
+    return takeBudgets(current, [rule]);
+  }
+
   async function work<T>(operation: () => Promise<T>): Promise<T | null> {
-    if (active >= 2) return null;
+    if (active >= hashSlots) return null;
     active++;
     try {
       return await operation();
@@ -156,8 +173,8 @@ export function admission(now: () => number) {
     username: string,
     operation: () => Promise<boolean>,
   ) {
-    sweep();
     const current = now();
+    sweep(current);
     const id = key(`login:${network}:${device}:${username}`);
     let entry = failures.get(id);
     if (entry && (entry.until > current || entry.busy)) {
@@ -166,13 +183,16 @@ export function admission(now: () => number) {
         ok: false,
       };
     }
-    const wait =
-      budget("login-network", network, 40, 10 * minute) ||
-      budget("login-user-network", `${network}:${username}`, 15, 10 * minute);
+    // No work queue. A capacity refusal starts no password check and should
+    // not spend login-work allowance. The per-request HTTP budget is separate.
+    if (active >= hashSlots) return { wait: 2, ok: false };
+    if (!entry && failures.size >= bucketCap) return { wait: 60, ok: false };
+    const wait = takeBudgets(current, [
+      ["login-network", network, 40, 10 * minute],
+      ["login-user-network", `${network}:${username}`, 15, 10 * minute],
+    ]);
     if (wait) return { wait, ok: false };
-    if (active >= 2) return { wait: 2, ok: false };
     if (!entry) {
-      if (failures.size >= 12_000) return { wait: 60, ok: false };
       entry = { count: 0, until: 0, seen: current, busy: false };
       failures.set(id, entry);
     }
