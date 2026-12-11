@@ -26,20 +26,44 @@ const visiblePostReplies = `
   WHERE r.post = p.id AND r.deleted_at IS NULL AND NOT EXISTS
     (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))
 `;
+const postSource = `
+  FROM posts p JOIN identities u ON u.id = p.author
+  LEFT JOIN post_settings s ON s.identity_id = ?1 AND s.post = p.id`;
+const netVotes =
+  "COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0)";
 const postSelect = `
   SELECT p.id, CASE WHEN p.anonymous = 1 THEN 'nobody' ELSE u.username END AS author,
     CASE WHEN p.anonymous = 1 THEN 'anonymous' ELSE 'named' END AS authorKind,
     (?1 <> '' AND p.author = ?1) AS canManage, p.title, p.body, p.context, p.type,
     p.created_at AS createdAt, p.edited_at AS editedAt, p.closes_at AS closesAt, p.solved,
-    COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0) AS score,
+    ${netVotes} AS score,
     (SELECT COUNT(*) ${visiblePostReplies}) AS replies,
     COALESCE((SELECT value FROM votes WHERE identity_id = ?1 AND post = p.id), 0) AS vote,
     COALESCE(s.saved, 0) AS saved, COALESCE(s.muted, 0) AS muted
-  FROM posts p JOIN identities u ON u.id = p.author
-  LEFT JOIN post_settings s ON s.identity_id = ?1 AND s.post = p.id
+  ${postSource}
 `;
 const visible = `u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM blocks
   WHERE (owner = ?1 AND target = u.id) OR (target = ?1 AND owner = u.id))`;
+
+const unmutedChannel = `NOT EXISTS (SELECT 1 FROM post_channels pc JOIN channel_settings cs ON cs.channel = pc.channel
+      WHERE cs.identity_id = ?1 AND cs.muted = 1 AND pc.post = p.id)`;
+const unmutedPost = "COALESCE(s.muted, 0) = 0";
+const subscribedChannel = `EXISTS (SELECT 1 FROM post_channels pc JOIN channel_settings cs
+      ON cs.channel = pc.channel WHERE cs.identity_id = ?1 AND cs.subscribed = 1 AND pc.post = p.id)`;
+const recentOrder = "p.created_at DESC, p.id DESC";
+function recentPool(cutoff: string) {
+  return `p.id IN (SELECT id FROM posts WHERE created_at >= ${cutoff}
+      ORDER BY created_at DESC, id DESC LIMIT 600)`;
+}
+function rankOrder(
+  recency: string,
+  subscription: string | false,
+  net: string = netVotes,
+) {
+  return `(${subscription ? `8 * ${subscription} +` : ""}
+        min(6, max(-6, ${net})) +
+        max(0, 12.0 - (${recency} - p.created_at) / 21600000.0)) DESC, ${recentOrder}`;
+}
 
 function expand(db: DatabaseSync, list: RawPost[], viewer: string) {
   if (!list.length) return [];
@@ -148,11 +172,9 @@ export function feed(
       `EXISTS (SELECT 1 FROM post_channels WHERE post = p.id AND channel = ${placeholder(filters.channel)})`,
     );
   } else if (filters.view !== "saved" && !filters.author) {
-    clauses.push(`NOT EXISTS (SELECT 1 FROM post_channels pc JOIN channel_settings cs ON cs.channel = pc.channel
-      WHERE cs.identity_id = ?1 AND cs.muted = 1 AND pc.post = p.id)`);
+    clauses.push(unmutedChannel);
   }
-  if (!filters.author && filters.view !== "saved")
-    clauses.push("COALESCE(s.muted, 0) = 0");
+  if (!filters.author && filters.view !== "saved") clauses.push(unmutedPost);
   if (filters.view === "saved") clauses.push("s.saved = 1");
   if (filters.view === "friends")
     clauses.push(
@@ -180,7 +202,7 @@ export function feed(
         WHERE replies_search MATCH ${query} AND NOT EXISTS (SELECT 1 FROM blocks
           WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author)) LIMIT 500))`);
   }
-  let order = "p.created_at DESC, p.id DESC";
+  let order = recentOrder;
   if (
     (filters.view === "interests" || filters.view === "world") &&
     !filters.q &&
@@ -188,19 +210,13 @@ export function feed(
     !filters.channel
   ) {
     const cutoff = placeholder(now - 30 * 86_400_000);
-    clauses.push(`p.id IN (SELECT id FROM posts WHERE created_at >= ${cutoff}
-      ORDER BY created_at DESC, id DESC LIMIT 600)`);
-    const recency = placeholder(now);
-    const interests =
-      filters.view === "interests"
-        ? `8 * EXISTS (SELECT 1 FROM post_channels pc JOIN channel_settings cs
-      ON cs.channel = pc.channel WHERE cs.identity_id = ?1 AND cs.subscribed = 1 AND pc.post = p.id) +`
-        : "";
-    order = `(${interests}
-        min(6, max(-6, COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0))) +
-        max(0, 12.0 - (${recency} - p.created_at) / 21600000.0)) DESC, ${order}`;
+    clauses.push(recentPool(cutoff));
+    order = rankOrder(
+      placeholder(now),
+      filters.view === "interests" && subscribedChannel,
+    );
   }
-  if (filters.sort === "recent") order = "p.created_at DESC, p.id DESC";
+  if (filters.sort === "recent") order = recentOrder;
   if (filters.sort === "popular")
     order = "score DESC, p.created_at DESC, p.id DESC";
   const offset = placeholder((filters.page - 1) * 15);
@@ -212,6 +228,50 @@ export function feed(
   return {
     posts: expand(db, list.slice(0, 15), viewer),
     next: list.length > 15 && filters.page < 50,
+  };
+}
+
+// This query is only exposed by the authenticated, loopback-only preview.
+// Restrict and rank the same global retrieval pool as the ordinary Interests feed.
+// Reserve one position across the whole list, not one position on every page.
+const opportunityPage = `
+  WITH candidates AS MATERIALIZED (
+    SELECT p.id, p.created_at, p.type, p.solved, ${netVotes} AS net, ${subscribedChannel} AS subscribed
+    ${postSource}
+    WHERE ${recentPool("?2")} AND ${visible} AND ${unmutedChannel} AND ${unmutedPost}
+  ), ranked AS MATERIALIZED (
+    SELECT p.*, ROW_NUMBER() OVER (ORDER BY ${rankOrder("?3", "p.subscribed", "p.net")}) AS pos FROM candidates p
+  ), chosen AS (
+    SELECT p.id FROM ranked p WHERE p.pos >= 8 AND p.subscribed = 1
+      AND p.type IN ('Question','Help') AND p.solved = 0
+      AND p.created_at BETWEEN (?3 - 43200000) AND (?3 - 7200000)
+      AND NOT EXISTS (SELECT 1 ${visiblePostReplies})
+    ORDER BY p.created_at ASC, p.id ASC LIMIT 1
+  ), page AS MATERIALIZED (
+    SELECT id, pos, CASE WHEN pos < 8 THEN 0 WHEN id = (SELECT id FROM chosen) THEN 1 ELSE 2 END AS segment
+    FROM ranked ORDER BY segment, pos LIMIT 16 OFFSET ?4
+  )
+  ${postSelect} JOIN page ON page.id = p.id ORDER BY page.segment, page.pos
+`;
+
+/** Caller holds a read snapshot that also establishes the authenticated account's Feed setting. */
+export function opportunityFeed(
+  db: DatabaseSync,
+  viewer: string,
+  page: number,
+  now: number,
+) {
+  const list = rows<RawPost>(
+    db,
+    opportunityPage,
+    viewer,
+    now - 30 * 86_400_000,
+    now,
+    (page - 1) * 15,
+  );
+  return {
+    posts: expand(db, list.slice(0, 15), viewer),
+    next: list.length > 15 && page < 50,
   };
 }
 
