@@ -1,6 +1,6 @@
 <script lang="ts">
   import { LogOut } from "@lucide/svelte";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { message, request } from "./api";
   import type { Account, Session } from "./model";
 
@@ -21,7 +21,19 @@
   let newPassword = $state("");
   let current = $state("");
   let losing = $state("");
-  let sessions = $state<Session[]>([]);
+  type SessionList =
+    | { owner: string; phase: "loading"; retrying: boolean }
+    | { owner: string; phase: "error" }
+    | { owner: string; phase: "ready"; sessions: Session[] };
+
+  const sessionOwner = $derived(account?.id);
+  let sessionList = $state<SessionList | null>(null);
+  const activeSessions = $derived(
+    sessionList?.owner === sessionOwner ? sessionList : null,
+  );
+  let sessionsRequest: AbortController | undefined;
+  let sessionsHeading = $state<HTMLElement>();
+  let sessionsRetry = $state<HTMLButtonElement>();
   let error = $state("");
   let notice = $state("");
   let busy = $state(false);
@@ -36,16 +48,47 @@
       bioOwner = id;
       savedBio = nextBio;
     });
-    void list();
   });
 
-  async function list() {
+  $effect(() => {
+    const owner = sessionOwner;
+    if (!owner) return;
+    untrack(() => void list(owner));
+    return () => sessionsRequest?.abort();
+  });
+
+  async function list(owner: string, retryTrigger?: HTMLButtonElement) {
+    if (account?.id !== owner) return;
+    sessionsRequest?.abort();
+    const controller = new AbortController();
+    sessionsRequest = controller;
+    const { signal } = controller;
+    sessionList = { owner, phase: "loading", retrying: Boolean(retryTrigger) };
     try {
-      sessions = (await request<{ sessions: Session[] }>("/me/sessions"))
-        .sessions;
-    } catch (cause) {
-      error = message(cause);
+      const { sessions } = await request<{ sessions: Session[] }>(
+        "/me/sessions",
+        "GET",
+        undefined,
+        signal,
+      );
+      if (signal.aborted || account?.id !== owner) return;
+      const ownedFocus =
+        retryTrigger && document.activeElement === retryTrigger;
+      sessionList = { owner, phase: "ready", sessions };
+      if (ownedFocus) {
+        await tick();
+        if (!signal.aborted && document.activeElement === document.body)
+          sessionsHeading?.focus({ preventScroll: true });
+      }
+    } catch {
+      if (!signal.aborted && account?.id === owner)
+        sessionList = { owner, phase: "error" };
     }
+  }
+
+  function retrySessions() {
+    if (activeSessions?.phase !== "error" || !sessionOwner || busy) return;
+    void list(sessionOwner, sessionsRetry);
   }
 
   async function perform(operation: () => Promise<void>, success = "") {
@@ -128,28 +171,51 @@
         Save bio
       </button>
     </form>
-    <section class="panel stack">
-      <h2>Active sessions</h2>
-      {#each sessions as item (item.id)}
-        <div class="session-row">
-          <span>
-            {item.current ? "This session" : "Another session"}
-            <small>{new Date(item.createdAt).toLocaleString()}</small>
-          </span>
-          <button
-            class="button subtle"
-            disabled={busy}
-            onclick={() =>
-              perform(async () => {
-                await request(`/me/sessions/${item.id}`, "DELETE");
-                if (item.current) signedOut();
-                else await list();
-              }, "Session revoked.")}
-          >
-            Revoke
-          </button>
-        </div>
-      {:else}<p class="muted">No active sessions to show.</p>{/each}
+    <section class="panel stack" aria-labelledby="active-sessions-heading">
+      <h2
+        id="active-sessions-heading"
+        tabindex="-1"
+        bind:this={sessionsHeading}
+      >
+        Active sessions
+      </h2>
+      {#if !activeSessions || activeSessions.phase === "loading"}
+        <p class="muted" role="status">Loading active sessions…</p>
+      {:else if activeSessions.phase === "error"}
+        <p class="error" role="alert">Couldn’t load your active sessions.</p>
+      {:else}
+        {#each activeSessions.sessions as item (item.id)}
+          <div class="session-row">
+            <span>
+              {item.current ? "This session" : "Another session"}
+              <small>{new Date(item.createdAt).toLocaleString()}</small>
+            </span>
+            <button
+              class="button subtle"
+              disabled={busy}
+              onclick={() =>
+                perform(async () => {
+                  await request(`/me/sessions/${item.id}`, "DELETE");
+                  if (item.current) signedOut();
+                  else if (sessionOwner) await list(sessionOwner);
+                }, "Session revoked.")}
+            >
+              Revoke
+            </button>
+          </div>
+        {:else}<p class="muted">No active sessions to show.</p>{/each}
+      {/if}
+      {#if activeSessions?.phase === "error" || (activeSessions?.phase === "loading" && activeSessions.retrying)}
+        <button
+          class="button subtle align-left"
+          type="button"
+          bind:this={sessionsRetry}
+          aria-disabled={busy || activeSessions.phase === "loading"}
+          onclick={retrySessions}
+        >
+          Try again
+        </button>
+      {/if}
     </section>
     <details class="panel">
       <summary>Change password</summary>
@@ -164,7 +230,7 @@
             });
             current = "";
             newPassword = "";
-            await list();
+            if (sessionOwner) await list(sessionOwner);
           }, "Password changed. Other sessions were signed out.");
         }}
       >
