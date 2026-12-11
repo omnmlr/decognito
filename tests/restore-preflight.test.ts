@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { backup, DatabaseSync } from "node:sqlite";
+import { mkdtempDisposableSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { reservedNames } from "../src/usernames.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.ts";
-import { verifyPassword } from "../server/auth.ts";
+import { sessions, verifyPassword } from "../server/auth.ts";
 import { openDatabase } from "../server/db.ts";
 import {
   openRecoveryRehearsal,
@@ -199,6 +201,123 @@ describe("offline recovery preflight", () => {
   const approvedAppVersions: readonly number[] = [4, 5, 6, 7];
   const approved = approvedAppVersions.find(
     (v) => v === applicationSchemaVersion,
+  );
+  it.skipIf(approved !== 7)(
+    "stages the committed posts and saved choice from an online v7 WAL backup, not a pending edit",
+    async () => {
+      using dir = mkdtempDisposableSync(
+        join(tmpdir(), "decognito-wal-rehearsal-"),
+      );
+      const path = join(dir.path, "live.db");
+      using writer = openDatabase(path);
+      using reader = new DatabaseSync(path, { readOnly: true });
+      const origin = "https://localhost";
+      const app = createApp(writer, origin, () => time);
+      writer.exec(
+        "PRAGMA wal_autocheckpoint = 0; INSERT INTO identities (id,username,created_at) VALUES ('elm','stone-elm',1)",
+      );
+      const cookie =
+        "__Host-decognito=" + sessions(writer, true, () => time).create("elm");
+      const write = (path: string, method: string, data?: unknown) =>
+        app.request(origin + "/api/v1/posts" + path, {
+          method,
+          headers: {
+            Origin: origin,
+            Cookie: cookie,
+            "Content-Type": "application/json",
+          },
+          body: data === undefined ? null : JSON.stringify(data),
+        });
+      async function publishAndSave(title: string) {
+        const published = await write("", "POST", {
+          title,
+          body: "Synthetic backup fixture.",
+          context: "",
+          type: "Discussion",
+          channels: ["life"],
+        });
+        expect(published.status).toBe(201);
+        const { id } = (await published.json()) as { id: string };
+        expect(
+          (await write(`/${id}/preferences`, "PUT", { saved: true })).status,
+        ).toBe(200);
+        return id;
+      }
+      async function capture(name: string) {
+        const target = join(dir.path, name);
+        await backup(reader, target);
+        // Convert the *offline backup*, never the live source, to the input format.
+        {
+          using copy = new DatabaseSync(target);
+          expect(
+            copy.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode,
+          ).toBe("delete");
+        }
+        return readFileSync(target);
+      }
+      const removed = await publishAndSave("Previous discussion");
+      expect(writer.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()).toEqual({
+        busy: 0,
+        log: 0,
+        checkpointed: 0,
+      });
+      const baseFileHash = digest(readFileSync(path));
+      const previous = await capture("previous.db");
+      expect((await write("/" + removed, "DELETE")).status).toBe(200);
+      const kept = await publishAndSave("Current discussion");
+
+      // A raw main-file copy would still be the old logical point.
+      expect(statSync(path + "-wal").size).toBeGreaterThan(32);
+      expect(digest(readFileSync(path))).toBe(baseFileHash);
+      writer.exec("BEGIN IMMEDIATE");
+      expect(
+        writer
+          .prepare("UPDATE posts SET title = 'Uncommitted edit' WHERE id = ?")
+          .run(kept).changes,
+      ).toBe(1);
+      expect(
+        writer.prepare("SELECT title FROM posts WHERE id = ?").get(kept)?.title,
+      ).toBe("Uncommitted edit");
+      const current = await capture("current.db");
+      writer.exec("ROLLBACK");
+
+      const oldPoint = witness(previous);
+      const currentPoint = witness(current, 2);
+      const inspect = (image: Uint8Array, point: CurrentRecoveryPoint) =>
+        openRecoveryRehearsal(
+          image,
+          7,
+          () => point,
+          () => time,
+        );
+      const preferences = (db: DatabaseSync) =>
+        db
+          .prepare("SELECT identity_id,post,saved,muted FROM post_settings")
+          .all();
+      {
+        using earlier = inspect(previous, oldPoint);
+        expect(preferences(earlier)).toEqual([
+          { identity_id: "elm", post: removed, saved: 1, muted: 0 },
+        ]);
+      }
+      expect(() => inspect(previous, currentPoint)).toThrow(/does not match/);
+      expect(() => inspect(current, oldPoint)).toThrow(/does not match/);
+      using stage = inspect(current, currentPoint);
+      const restored = createApp(stage, origin, () => time);
+      const guestRead = (id: string) =>
+        restored.request(origin + "/api/v1/posts/" + id);
+      expect((await guestRead(removed)).status).toBe(404);
+      const survivor = await guestRead(kept);
+      expect(survivor.status).toBe(200);
+      expect((await survivor.json()).post).toMatchObject({
+        id: kept,
+        title: "Current discussion",
+        saved: false,
+      });
+      expect(preferences(stage)).toEqual([
+        { identity_id: "elm", post: kept, saved: 1, muted: 0 },
+      ]);
+    },
   );
   it(
     approved === undefined
