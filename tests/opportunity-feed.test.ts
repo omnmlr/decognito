@@ -269,3 +269,51 @@ it("checks every older answered candidate before promoting the last eligible one
       await read(pages(ordinary, page)),
     );
 });
+
+it("hydrates visible reply counts only for the selected deep Interests page and lookahead", async () => {
+  // Exact ties test deterministic ID ordering. Each post has one visible reply,
+  // one blocked reply and the same creation time, including the anonymous post.
+  db.exec("INSERT INTO blocks VALUES ('reader', 'blocked')");
+  for (let i = 0; i < 90; i++) {
+    const id = "rankpage" + String(i).padStart(3, "0");
+    add(id, "Discussion", hour, { anonymous: i === 18 });
+    reply("visible" + i, id, "author");
+    reply("blocked" + i, id, "blocked");
+  }
+  const prepare = db.prepare.bind(db);
+  let seen = 0;
+  db.function("countVisibleForFixture", () => ++seen);
+  db.prepare = (sql) =>
+    prepare(
+      sql.includes("LIMIT 16 OFFSET")
+        ? sql.replace(
+            "(SELECT COUNT(*)",
+            "(SELECT COUNT(countVisibleForFixture())",
+          )
+        : sql,
+    );
+  try {
+    const result = await read(pages(ordinary, 5));
+    expect(ids(result)).toEqual(
+      Array.from(
+        { length: 15 },
+        (_, i) => "rankpage" + String(29 - i).padStart(3, "0"),
+      ),
+    );
+    expect(result.next).toBe(true);
+    expect(result.posts.every((item) => item.replies === 1)).toBe(true);
+    expect(result.posts.find((item) => item.id === "rankpage018")?.author).toBe(
+      "nobody",
+    );
+    expect(seen).toBe(16);
+    seen = 0;
+    const last = await read(pages(ordinary, 6));
+    expect(last.next).toBe(false);
+    expect(seen).toBe(15);
+    seen = 0;
+    expect(await read(pages(ordinary, 7))).toEqual({ posts: [], next: false });
+    expect(seen).toBe(0);
+  } finally {
+    db.prepare = prepare;
+  }
+});
