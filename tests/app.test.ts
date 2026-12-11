@@ -263,6 +263,81 @@ describe("identity boundaries", () => {
     );
   });
 
+  it("screens new credentials against the optional offline corpus without locking out existing accounts", async () => {
+    // Enrolled before the operator enabled screening. All credentials are synthetic.
+    const prior = await register("prioruser");
+    const corpus = new Set([createHash("sha256").update(secret).digest("hex")]);
+    app = createApp(db, origin, () => now, corpus);
+    const enroll = (password: string) =>
+      call("/auth/register", "POST", {
+        username: "newreader",
+        password,
+        policy: true,
+        permanentUsername: true,
+        savedPassword: true,
+      });
+    const expectScreened = async (response: Response) => {
+      expect(response.status).toBe(422);
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(await response.json()).toEqual({
+        error:
+          "This password is known or commonly used. Choose a unique password.",
+      });
+    };
+
+    await expectScreened(await enroll(secret));
+    const accepted = await enroll(replacement);
+    expect(accepted.status).toBe(201); // The rejected attempt did not reserve the name.
+    const cookie = accepted.headers.get("set-cookie")!.split(";")[0]!;
+    await expectScreened(
+      await call(
+        "/me/password",
+        "PUT",
+        { current: replacement, next: secret },
+        cookie,
+      ),
+    );
+    // Neither the existing session nor its old credential was altered by rejection.
+    expect((await call("/me/sessions", "GET", undefined, cookie)).status).toBe(
+      200,
+    );
+    expect(
+      (
+        await call("/auth/login", "POST", {
+          username: "newreader",
+          password: replacement,
+        })
+      ).status,
+    ).toBe(200);
+
+    expect(
+      (
+        await call("/auth/login", "POST", {
+          username: prior.username,
+          password: secret,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          "/me/password",
+          "PUT",
+          { current: secret, next: replacement },
+          prior.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call("/auth/login", "POST", {
+          username: prior.username,
+          password: replacement,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("uses randomized Argon2id hashes and gives the same failure for unknown usernames", async () => {
     const first = await hashPassword(secret);
     const second = await hashPassword(secret);
