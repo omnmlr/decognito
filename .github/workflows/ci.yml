@@ -17,6 +17,8 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
+      - name: Verify offline recommendation labs
+        run: node --disable-warning=ExperimentalWarning --test labs/recommendation/verify.ts labs/recommendation-feedback/verify.ts
       - run: npm run build
       - run: npm audit --audit-level=high
       - run: npx --no-install playwright install --with-deps chromium
