@@ -1573,6 +1573,10 @@ fieldset {
 }
 
 @media (max-width: 799px) {
+  html {
+    scroll-padding-top: calc(16px + env(safe-area-inset-top));
+    scroll-padding-bottom: calc(75px + env(safe-area-inset-bottom));
+  }
   .site-header {
     border-bottom: 0;
   }

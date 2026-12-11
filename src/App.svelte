@@ -23,6 +23,7 @@
   import Modal from "./Modal.svelte";
   import LazyPanel from "./LazyPanel.svelte";
   import DiscoveryFeedback from "./DiscoveryFeedback.svelte";
+  import { mobileNavigation } from "./mobile-navigation";
   import PostCard from "./PostCard.svelte";
   import { message, request } from "./api";
   import { usernamePattern, usernamePrefixPattern } from "./usernames";
@@ -1460,7 +1461,7 @@
       {/if}
     </div>
     <footer class="product-footer">{@render policyLinks()}</footer>
-    <nav class="bottom-navigation" aria-label="Primary">
+    <nav class="bottom-navigation" aria-label="Primary" use:mobileNavigation>
       {@render navigation()}
     </nav>
   </div>
