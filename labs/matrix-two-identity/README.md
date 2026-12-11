@@ -32,6 +32,16 @@ If the Playwright CDN is unavailable and a trusted local Chromium is installed, 
 
 One machine and one Chromium build with isolated browser profiles are not two physical devices or a cross-engine compatibility result. Login to Matrix is not login to Decognito; a browser decrypting an event is not a durable, verified-device delivery acknowledgment. Temporary crypto stores and in-memory storage keys intentionally do not demonstrate restart recovery.
 
+## Reconnect smoke test
+
+With the same dependencies installed and from this directory, run:
+
+```sh
+DECOGNITO_APP_BINDING=1 node src/run.mjs --reconnect
+```
+
+After both Decognito sessions and Matrix devices are independently verified, the driver takes only B's browser context offline. A still submits through its normal verified path. The driver checks that the relay stored ciphertext for that event and that B's live timeline does not yet contain it. B reconnects, catches up using the same SDK store and decrypts the exact event once in the observed timeline. This is a same-browser reconnect check, not a durable receipt, end-to-end exactly-once guarantee, restart, new-device recovery or physical-device test. No read receipts or online presence are sent. Account switches and separate relay logout are still checked by the binding fixture.
+
 ## Smallest next integration
 
 | Stage                         | Concrete acceptance gate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |

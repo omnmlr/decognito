@@ -1,0 +1,33 @@
+{
+  "appBaseline": "ecc1ee057d53724d215b295a1547819d2f8962d6",
+  "platform": {
+    "chromium": "158.0.8127.0",
+    "synapse": "1.167.0",
+    "sdk": "45.2.0",
+    "wasm": "18.9.2"
+  },
+  "independentlyAuthenticatedAppIdentities": 2,
+  "officialSasAccepted": true,
+  "reconnect": {
+    "direction": "A to B",
+    "relayPersistedWhileRecipientOffline": true,
+    "recipientHadEventWhileOffline": false,
+    "sameEventDecryptedAfterReconnect": true,
+    "liveTimelineEntriesAfterReconnect": 1,
+    "durableDeliveryAcknowledgementProven": false
+  },
+  "unverifiedDeviceStillWithheld": true,
+  "guard": {
+    "nonlocal": 0,
+    "receipts": 0,
+    "online": 0,
+    "plaintextInRelayRequests": 0
+  },
+  "separateRelayLogoutOldTokenStatus": [401, 401],
+  "notProven": [
+    "Restart and physical-device continuity",
+    "Durable Delivered acknowledgement",
+    "Exactly-once delivery outside this observed timeline",
+    "Production cross-system revocation"
+  ]
+}

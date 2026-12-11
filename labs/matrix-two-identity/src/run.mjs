@@ -60,7 +60,12 @@ const homeserverLog = path.join(T, "server.log"),
 const run = (p, method, args) =>
   p.evaluate(([m, a]) => window.lab[m](a), [method, args]);
 const declining = process.argv.includes("--decline");
+const reconnecting = process.argv.includes("--reconnect");
 try {
+  assert(
+    !reconnecting || (bindingRequested && !declining),
+    "reconnect requires an accepted, Decognito-bound verification run",
+  );
   execFileSync(PY, [path.join(D, "setup.py"), T, String(hsPort)]);
   hs = spawn(
     PY,
@@ -335,25 +340,32 @@ try {
   await ceremony(declining);
   assert.equal((await run(pages[0], "peer", peers[2]))?.verified, false);
   const results = [];
+  let reconnectProof;
   for (const [from, to] of declining
     ? []
     : [
         [0, 1],
         [1, 0],
       ]) {
+    const offlineRecipient = reconnecting && from === 0;
+    const receiverContext = pages[to].context();
+    if (offlineRecipient) {
+      await receiverContext.setOffline(true);
+      assert.equal(
+        await pages[to].evaluate(() => navigator.onLine),
+        false,
+        "receiver never went offline",
+      );
+    }
     const body = "synthetic " + randomUUID();
     markers.add(body);
     const id = await sendAs(from, to, body);
     if (bindingProof) bindingProof.gateChecksBeforeAcceptedEncryptedSends++;
-    assert(
-      await run(pages[to], "receive", {
-        room,
-        id,
-        body,
-        sender: peers[from].user,
-      }),
-    );
-    const raw = await run(pages[to], "raw", { room, id, body });
+    const raw = await run(pages[offlineRecipient ? from : to], "raw", {
+      room,
+      id,
+      body,
+    });
     assert.equal(raw.algorithm, "m.megolm.v1.aes-sha2");
     assert.equal(
       execFileSync(
@@ -367,6 +379,42 @@ try {
       ).trim(),
       "verified",
     );
+    if (offlineRecipient) {
+      assert.equal(
+        await run(pages[to], "liveTimelineMatches", { room, id }),
+        0,
+        "offline recipient already received the encrypted event",
+      );
+      await receiverContext.setOffline(false);
+      assert.equal(
+        await pages[to].evaluate(() => navigator.onLine),
+        true,
+        "receiver never came back online",
+      );
+      await run(pages[to], "retrySync");
+    }
+    assert(
+      await run(pages[to], "receive", {
+        room,
+        id,
+        body,
+        sender: peers[from].user,
+      }),
+    );
+    if (offlineRecipient) {
+      assert.equal(
+        await run(pages[to], "liveTimelineMatches", { room, id }),
+        1,
+      );
+      reconnectProof = {
+        direction: "A to B",
+        relayPersistedWhileRecipientOffline: true,
+        recipientHadEventWhileOffline: false,
+        sameEventDecryptedAfterReconnect: true,
+        liveTimelineEntriesAfterReconnect: 1,
+        durableDeliveryAcknowledgementProven: false,
+      };
+    }
     const untrusted = await run(pages[2], "withheld", { room, id });
     assert(untrusted.encrypted);
     assert.equal(
@@ -422,6 +470,7 @@ try {
       deniedCallbacksInvoked: calls,
     });
   }
+  if (reconnecting) assert(reconnectProof, "reconnect scenario did not run");
   await quiesceRouteGuards();
   assert.equal(appCookiesAtMatrix, 0);
   assert.deepEqual(guard, {
@@ -466,6 +515,7 @@ try {
       ).version,
       crypto: peers[0].version,
       ...(bindingProof ? { decognitoBinding: bindingProof } : {}),
+      ...(reconnectProof ? { reconnect: reconnectProof } : {}),
       independentIdentities: 2,
       isolatedBrowserContexts: 3,
       distinctFingerprints: 3,
