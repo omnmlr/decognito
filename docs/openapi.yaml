@@ -45,6 +45,7 @@ paths:
         "200": { $ref: "#/components/responses/Done" }
   /auth/register:
     post:
+      description: Account creation is limited to the configured local preview origin.
       requestBody:
         required: true
         content:
@@ -60,6 +61,7 @@ paths:
                     savedPassword: { const: true }
       responses:
         "201": { description: "Permanent account created, with session cookie" }
+        "403": { description: Registration closed or Origin mismatch }
         "409": { description: Username unavailable or already signed in }
         "422": { description: Username or password policy was rejected }
   /auth/login:

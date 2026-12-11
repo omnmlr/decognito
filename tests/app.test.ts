@@ -10,7 +10,7 @@ import {
 import { openDatabase, row } from "../server/db.ts";
 import type { Account, Person, Post, Reply } from "../src/model.ts";
 
-const origin = "https://decognito.test";
+const origin = "https://localhost";
 const secret = "Z7a!!yRQz5NmeL#U43?qqv";
 const replacement = "U43?qqvX&8pkR5DLz72mW$";
 let now: number;

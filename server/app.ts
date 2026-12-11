@@ -30,6 +30,7 @@ import {
   type Viewer,
 } from "./auth.ts";
 import { row, rows, transaction } from "./db.ts";
+import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import {
   channels,
   insertPost,
@@ -109,6 +110,7 @@ export function createApp(
   }>().basePath("/api/v1");
   const session = sessions(db, origin.startsWith("https:"), now);
   const limits = admission(now);
+  const localEnrollment = isLocalPreviewOrigin(new URL(origin));
 
   function requireViewer(c: Context) {
     const viewer = session.read(c);
@@ -239,6 +241,8 @@ export function createApp(
   });
 
   app.post("/auth/register", async (c) => {
+    if (!localEnrollment)
+      fail(403, "Registration is only available in the local preview.");
     const input = await body(c, registration);
     if (session.read(c))
       fail(409, "Sign out before creating another identity.");
