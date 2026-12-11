@@ -627,7 +627,11 @@
       await request(`/people/${name}/${action}`, "PUT", { active });
       if (account?.id !== owner) return;
       if (action === "friend" && profile?.username === name)
-        profile = { ...profile, added: active };
+        profile = {
+          ...profile,
+          added: active,
+          mutual: active && profile.mutual,
+        };
       refresh++;
       announce(
         action === "friend"

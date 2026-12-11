@@ -61,7 +61,7 @@ async function fixture(page: Page) {
             upvotes: 0,
             added,
             blocked: false,
-            mutual: false,
+            mutual: added,
             channels: [],
           },
         },
@@ -174,6 +174,7 @@ test("friendship changes retain focus, suppress repeats and recover after failur
   });
   await expect(remove).toHaveAttribute("aria-busy", "false");
   await expect(remove).toBeFocused();
+  await expect(page.getByText("Mutual friends", { exact: true })).toBeVisible();
   await page.unroute("**/api/v1/people/friend-pending-target/friend");
   await page.route("**/api/v1/people/friend-pending-target/friend", (route) =>
     route.fulfill({
@@ -190,8 +191,27 @@ test("friendship changes retain focus, suppress repeats and recover after failur
   ).toBeVisible();
   await expect(remove).toHaveAttribute("aria-disabled", "false");
   await page.unroute("**/api/v1/people/friend-pending-target/friend");
+  let releaseProfile!: () => void;
+  const heldProfile = new Promise<void>((resolve) => {
+    releaseProfile = resolve;
+  });
+  await page.route("**/api/v1/people/friend-pending-target", async (route) => {
+    await heldProfile;
+    await route.fulfill({
+      status: 503,
+      json: { error: "Profile refresh interrupted." },
+    });
+  });
   await remove.click();
   await expect(add).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByText("Mutual friends", { exact: true })).toHaveCount(
+    0,
+  );
+  releaseProfile();
+  await expect(
+    page.getByText("Profile refresh interrupted.", { exact: true }),
+  ).toBeVisible();
+  await page.unroute("**/api/v1/people/friend-pending-target");
   await page.reload();
   await expect(add).toBeVisible();
 });
