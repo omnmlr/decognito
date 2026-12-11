@@ -10,7 +10,7 @@ import {
 import { openDatabase, row } from "../server/db.ts";
 import type { Account, Person, Post, Reply } from "../src/model.ts";
 
-const origin = "https://decognito.test";
+const origin = "https://localhost";
 const secret = "Z7a!!yRQz5NmeL#U43?qqv";
 const replacement = "U43?qqvX&8pkR5DLz72mW$";
 let now: number;
@@ -464,6 +464,103 @@ describe("public discussions", () => {
       (await call(`/posts/${id}`, "DELETE", undefined, owner.cookie)).status,
     ).toBe(200);
     expect(row(db, "SELECT COUNT(*) AS n FROM reports")).toEqual({ n: 0 });
+  });
+
+  it("keeps independent reports out of public discussion and profile reads", async () => {
+    const author = await register("papertrail");
+    const first = await register("quietorbit");
+    const second = await register("moonware");
+    const id = await publish(author.cookie, { body: "An ordinary question." });
+    const thread = `/posts/${id}`;
+    expect(
+      (
+        await call(
+          `${thread}/replies`,
+          "POST",
+          { body: "An ordinary answer." },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(201);
+
+    async function readSurfaces(cookie: string) {
+      const values: unknown[] = [];
+      for (const path of [
+        thread,
+        "/posts?view=latest",
+        `${thread}/replies`,
+        `/people/${author.username}`,
+        `/people/${first.username}`,
+        `/people/${second.username}`,
+      ]) {
+        const response = await call(path, "GET", undefined, cookie);
+        expect(response.status, path).toBe(200);
+        values.push(await response.json());
+      }
+      return values;
+    }
+
+    const viewers = ["", author.cookie, first.cookie];
+    const before = await Promise.all(viewers.map(readSurfaces));
+    const reports = [
+      { account: first, reason: "Private context from the first reader." },
+      { account: second, reason: "Private context from the second reader." },
+    ];
+    for (const { account, reason } of reports) {
+      const response = await call(
+        `${thread}/reports`,
+        "POST",
+        { reason },
+        account.cookie,
+      );
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+    expect(
+      db
+        .prepare(
+          "SELECT reporter, reason FROM reports WHERE post = ? ORDER BY reason",
+        )
+        .all(id),
+    ).toEqual(
+      reports.map(({ account, reason }) => ({ reporter: account.id, reason })),
+    );
+
+    const after = await Promise.all(viewers.map(readSurfaces));
+    expect(after).toEqual(before);
+    const publicJson = JSON.stringify(after);
+    for (const { account, reason } of reports) {
+      expect(publicJson).not.toContain(account.id);
+      expect(publicJson).not.toContain(reason);
+    }
+  });
+
+  it("only records reports from signed-in viewers of the discussion", async () => {
+    const author = await register("papertrail");
+    const reader = await register("quietorbit");
+    const id = await publish(author.cookie, { body: "An ordinary question." });
+    const report = (cookie: string) =>
+      call(
+        `/posts/${id}/reports`,
+        "POST",
+        { reason: "A sample report." },
+        cookie,
+      );
+    expect((await report("")).status).toBe(401);
+    expect(
+      (
+        await call(
+          `/people/${reader.username}/block`,
+          "PUT",
+          { active: true },
+          author.cookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await report(reader.cookie)).status).toBe(404);
+    expect(
+      row(db, "SELECT COUNT(*) AS n FROM reports WHERE post = ?", id),
+    ).toEqual({ n: 0 });
   });
 
   it("validates report text without rejecting regular Unicode", async () => {
