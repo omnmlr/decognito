@@ -1,4 +1,5 @@
 import { createClient } from "matrix-js-sdk";
+import { initAsync, StoreHandle } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { VerificationPhase } from "matrix-js-sdk/lib/crypto-api/verification.js";
 let c, baseURL, session, req, verifier, completion;
 const incoming = new Map();
@@ -16,7 +17,38 @@ const assert = (v, m) => {
 };
 const expr = (s) => ({ type: s.type, state_key: "", content: s.content });
 window.lab = {
-  async start({ base, user, password, device }) {
+  // A laboratory negative control, before login/sync: no alternate unlock,
+  // key backup, initialization of a new identity, or contact with the relay.
+  async probeLockedStore({ device, wrongKey }) {
+    const prefix = "private-lab-" + device;
+    assert(
+      (await indexedDB.databases()).some(
+        (db) => db.name === prefix + "::matrix-sdk-crypto",
+      ),
+      "expected existing recipient crypto store before unlocking",
+    );
+    await initAsync();
+    let handle;
+    try {
+      handle = await StoreHandle.openWithKey(prefix, Uint8Array.from(wrongKey));
+    } catch (error) {
+      // Distinguish an incorrect key from an unrelated IndexedDB failure.
+      if (
+        !/^(?:Error: )?An object failed to be decrypted while unpickling[.]?$/.test(
+          String(error),
+        )
+      )
+        throw Error("unrecognized SDK failure during incorrect-key control");
+      return true;
+    }
+    handle.free();
+    throw Error("incorrect key opened recipient crypto store");
+  },
+  async start({ base, user, password, device, labStorageKey, resume = false }) {
+    assert(
+      !resume || (device === "DEVICEB" && labStorageKey?.length === 32),
+      "restart requires the recipient's explicit storage key",
+    );
     baseURL = base;
     const login = await fetch(base + "/_matrix/client/v3/login", {
       method: "POST",
@@ -48,13 +80,15 @@ window.lab = {
     await c.initRustCrypto({
       useIndexedDB: true,
       cryptoDatabasePrefix: "private-lab-" + device,
-      storageKey: crypto.getRandomValues(new Uint8Array(32)),
+      storageKey: labStorageKey
+        ? Uint8Array.from(labStorageKey)
+        : crypto.getRandomValues(new Uint8Array(32)),
     });
     c.getCrypto().globalBlacklistUnverifiedDevices = true;
     c.on("crypto.verificationRequestReceived", (r) => {
       if (!r.initiatedByMe && r.transactionId) incoming.set(r.transactionId, r);
     });
-    if (device !== "BUNTRUSTED")
+    if (device !== "BUNTRUSTED" && !resume)
       await c.getCrypto().bootstrapCrossSigning({
         authUploadDeviceSigningKeys: async (make) => {
           try {

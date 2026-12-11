@@ -1,0 +1,99 @@
+{
+  "chromium": "158.0.8127.0",
+  "synapse": "1.167.0",
+  "sdk": "45.2.0",
+  "wasm": "18.9.2",
+  "crypto": "Rust SDK 0.19.1 (d9d901f), Vodozemac 0.11.2",
+  "decognitoBinding": {
+    "twoNormalDecognitoPasswordLogins": true,
+    "setup": "two Node-side Decognito cookie contexts; two distinct enrolled Matrix users in separate Chromium profiles",
+    "wrongMatrixAccountDenied": true,
+    "wrongMatrixDeviceDenied": true,
+    "switchedAppAccountDenied": true,
+    "gateChecksBeforeAcceptedEncryptedSends": 2,
+    "appCookiesObservedAtMatrix": 0,
+    "authorizationHeadersObservedAtApp": 0,
+    "appRemoteSessionRevoked": true,
+    "appLogoutDenied": true,
+    "otherActiveSessionUnaffected": true,
+    "matrixSessionStillValidAfterAppRevocation": true,
+    "separateMatrixLogoutOldTokenStatus": [401, 401],
+    "oldMatrixTokenErrors": ["M_UNKNOWN_TOKEN", "M_UNKNOWN_TOKEN"],
+    "deniedCallbacksInvoked": 0
+  },
+  "restart": {
+    "direction": "A to B",
+    "previousRecipientProcessExitedBeforeSend": true,
+    "newRecipientProcessSameProfile": true,
+    "relayPersistedWhileRecipientClosed": true,
+    "incorrectCryptoStoreKeyRejectedBeforeLogin": true,
+    "freshMatrixPasswordLoginSameDevice": true,
+    "recipientFingerprintUnchanged": true,
+    "senderStillVerifiedWithoutSecondCeremonyOrBootstrap": true,
+    "sameEncryptedEventDecryptedAfterRelaunch": true,
+    "liveTimelineEntriesAfterRelaunch": 1,
+    "durableDeliveryAcknowledgementProven": false,
+    "productionKeyCustodyProven": false
+  },
+  "independentIdentities": 2,
+  "isolatedBrowserContexts": 4,
+  "distinctFingerprints": 3,
+  "indexedDbStoreCounts": [2, 2, 2],
+  "publicRegistrationHttpStatus": 403,
+  "unverifiedIntendedSendBlocked": true,
+  "verifiedBy": "official Matrix in-room m.sas.v1; controller matched SAS from separate browser contexts and confirmed both SDK prompts",
+  "sas": {
+    "method": "m.sas.v1",
+    "displayComparison": "3 decimal values and 7 emoji on separate browser contexts",
+    "comparisonPerformedBy": "test controller, not a human",
+    "result": "verified",
+    "rejectionCodeOnBothDevices": null,
+    "trustAbsentAfterRejection": null,
+    "successfulCeremonyDoneOnBoth": true,
+    "clearVerificationControlTypesObserved": [
+      "m.key.verification.accept",
+      "m.key.verification.done",
+      "m.key.verification.key",
+      "m.key.verification.mac",
+      "m.key.verification.ready",
+      "m.key.verification.request",
+      "m.key.verification.start"
+    ]
+  },
+  "results": [
+    {
+      "direction": "A to B",
+      "recipientDecrypted": true,
+      "persistedRelayRowChecked": true,
+      "raw": {
+        "event": "m.room.encrypted",
+        "algorithm": "m.megolm.v1.aes-sha2",
+        "plaintextAbsent": true
+      },
+      "unverifiedDevice": {
+        "encrypted": true,
+        "failure": "MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE"
+      }
+    },
+    {
+      "direction": "B to A",
+      "recipientDecrypted": true,
+      "persistedRelayRowChecked": true,
+      "raw": {
+        "event": "m.room.encrypted",
+        "algorithm": "m.megolm.v1.aes-sha2",
+        "plaintextAbsent": true
+      },
+      "unverifiedDevice": {
+        "encrypted": true,
+        "failure": "MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE"
+      }
+    }
+  ],
+  "guard": {
+    "nonlocal": 0,
+    "receipts": 0,
+    "online": 0,
+    "plaintextInRelayRequests": 0
+  }
+}

@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { privateRestartFixture } from "./restart-fixture.mjs";
 const D = path.dirname(fileURLToPath(import.meta.url)),
   T = await fs.mkdtemp(path.join(tmpdir(), "dec-test-matrix-"));
 const PY = path.resolve(process.env.SYNAPSE_PYTHON ?? ".venv/bin/python"),
@@ -26,24 +27,25 @@ const freePort = async () => {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms)),
   hsPort = await freePort(),
   base = "http://127.0.0.1:" + hsPort;
-let hs, sv, browser, appFixture, guardDrain, measuredReport;
+let hs, sv, browser, appFixture, guardDrain, measuredReport, restartFixture;
+const guardedContexts = new Set();
+async function drainContext(context) {
+  try {
+    await Promise.all(
+      context.pages().map((page) => page.evaluate(() => window.lab?.stop())),
+    );
+  } finally {
+    await context.setOffline(true);
+    await context.unrouteAll({ behavior: "wait" });
+    guardedContexts.delete(context);
+  }
+}
 // Keep interception installed while stopping every SDK (including the unverified
 // device), then keep Chromium offline while Playwright drains intercepted work.
 async function quiesceRouteGuards() {
   if (!browser) return;
   guardDrain ??= Promise.allSettled(
-    browser.contexts().map(async (context) => {
-      try {
-        await Promise.all(
-          context
-            .pages()
-            .map((page) => page.evaluate(() => window.lab?.stop())),
-        );
-      } finally {
-        await context.setOffline(true);
-        await context.unrouteAll({ behavior: "wait" });
-      }
-    }),
+    [...guardedContexts].map(drainContext),
   ).then((results) => {
     const failures = results.filter((result) => result.status === "rejected");
     if (failures.length)
@@ -61,10 +63,21 @@ const run = (p, method, args) =>
   p.evaluate(([m, a]) => window.lab[m](a), [method, args]);
 const declining = process.argv.includes("--decline");
 const reconnecting = process.argv.includes("--reconnect");
+const restarting = process.argv.includes("--restart");
 try {
+  const flags = process.argv.slice(2);
+  assert(
+    flags.length === new Set(flags).size &&
+      flags.every((f) => ["--decline", "--reconnect", "--restart"].includes(f)),
+    "unexpected or duplicate fixture argument",
+  );
   assert(
     !reconnecting || (bindingRequested && !declining),
     "reconnect requires an accepted, Decognito-bound verification run",
+  );
+  assert(
+    !restarting || (bindingRequested && !declining && !reconnecting),
+    "restart requires its own accepted, Decognito-bound verification run",
   );
   execFileSync(PY, [path.join(D, "setup.py"), T, String(hsPort)]);
   hs = spawn(
@@ -147,7 +160,7 @@ try {
   sv.listen(0, "127.0.0.1");
   await once(sv, "listening");
   const web = "http://127.0.0.1:" + sv.address().port;
-  browser = await chromium.launch({
+  const launchOptions = {
     headless: true,
     ...(process.env.CHROMIUM_BIN
       ? { executablePath: process.env.CHROMIUM_BIN }
@@ -157,8 +170,15 @@ try {
       "--disable-component-update",
       "--disable-sync",
     ],
-  });
-  let appCookiesAtMatrix = 0;
+  };
+  browser = await chromium.launch(launchOptions);
+  if (restarting)
+    restartFixture = privateRestartFixture(
+      path.join(T, "receiver-browser"),
+      launchOptions,
+    );
+  let appCookiesAtMatrix = 0,
+    contextCreations = 0;
   const visibleControlTypes = new Set();
   const pages = [],
     peers = [],
@@ -169,12 +189,9 @@ try {
       online: 0,
       plaintextInRelayRequests: 0,
     };
-  for (const [user, device] of [
-    ["a", "DEVICEA"],
-    ["b", "DEVICEB"],
-    ["b", "BUNTRUSTED"],
-  ]) {
-    const cx = await browser.newContext({ serviceWorkers: "block" });
+  async function openFixturePage(cx) {
+    contextCreations++;
+    guardedContexts.add(cx);
     await cx.route("**/*", async (route) => {
       const u = new URL(route.request().url());
       if (![base, web].includes(u.origin)) {
@@ -210,20 +227,34 @@ try {
         guard.online++;
       return route.continue();
     });
-    const page = await cx.newPage();
-    pages.push(page);
+    const page = cx.pages()[0] ?? (await cx.newPage());
     await page.goto(web);
     await page.waitForFunction(() => !!window.lab);
-    peers.push(
-      await run(page, "start", {
-        base,
-        user,
-        password: (
-          await fs.readFile(path.join(T, user + ".pwd"), "utf8")
-        ).trim(),
-        device,
-      }),
-    );
+    return page;
+  }
+  const startDevice = async (page, user, device, resume = false) =>
+    run(page, "start", {
+      base,
+      user,
+      device,
+      resume,
+      password: (await fs.readFile(path.join(T, user + ".pwd"), "utf8")).trim(),
+      ...(restartFixture && device === "DEVICEB"
+        ? { labStorageKey: restartFixture.keyForFixture() }
+        : {}),
+    });
+  for (const [user, device] of [
+    ["a", "DEVICEA"],
+    ["b", "DEVICEB"],
+    ["b", "BUNTRUSTED"],
+  ]) {
+    const cx =
+      restartFixture && device === "DEVICEB"
+        ? await restartFixture.open()
+        : await browser.newContext({ serviceWorkers: "block" });
+    const page = await openFixturePage(cx);
+    pages.push(page);
+    peers.push(await startDevice(page, user, device));
   }
   assert.notEqual(peers[0].user, peers[1].user);
   assert.equal(peers[1].user, peers[2].user);
@@ -340,7 +371,7 @@ try {
   await ceremony(declining);
   assert.equal((await run(pages[0], "peer", peers[2]))?.verified, false);
   const results = [];
-  let reconnectProof;
+  let reconnectProof, restartProof;
   for (const [from, to] of declining
     ? []
     : [
@@ -349,6 +380,15 @@ try {
       ]) {
     const offlineRecipient = reconnecting && from === 0;
     const receiverContext = pages[to].context();
+    const closedRecipient = restarting && from === 0;
+    if (closedRecipient) {
+      await restartFixture.closeForRestart(drainContext);
+      assert.equal(
+        pages[to].isClosed(),
+        true,
+        "old recipient page remained open",
+      );
+    }
     if (offlineRecipient) {
       await receiverContext.setOffline(true);
       assert.equal(
@@ -361,11 +401,15 @@ try {
     markers.add(body);
     const id = await sendAs(from, to, body);
     if (bindingProof) bindingProof.gateChecksBeforeAcceptedEncryptedSends++;
-    const raw = await run(pages[offlineRecipient ? from : to], "raw", {
-      room,
-      id,
-      body,
-    });
+    const raw = await run(
+      pages[offlineRecipient || closedRecipient ? from : to],
+      "raw",
+      {
+        room,
+        id,
+        body,
+      },
+    );
     assert.equal(raw.algorithm, "m.megolm.v1.aes-sha2");
     assert.equal(
       execFileSync(
@@ -379,6 +423,33 @@ try {
       ).trim(),
       "verified",
     );
+    if (closedRecipient) {
+      // Old process is confirmed dead and the encrypted event is already in
+      // the relay's DB. No second SAS ceremony or cross-signing bootstrap.
+      pages[to] = await openFixturePage(await restartFixture.open());
+      assert.equal(
+        await run(pages[to], "probeLockedStore", {
+          device: "DEVICEB",
+          wrongKey: restartFixture.wrongKeyForFixture(),
+        }),
+        true,
+      );
+      const again = await startDevice(pages[to], "b", "DEVICEB", true);
+      assert.equal(
+        again.user === peers[to].user &&
+          again.device === peers[to].device &&
+          again.fingerprint === peers[to].fingerprint,
+        true,
+        "reopened recipient identity or fingerprint changed",
+      );
+      await run(pages[to], "ready", { room, user: peers[from].user });
+      const peer = await run(pages[to], "peer", peers[from]);
+      assert.equal(
+        peer?.verified && peer.fingerprint === peers[from].fingerprint,
+        true,
+        "recipient lost previously verified sender after restart",
+      );
+    }
     if (offlineRecipient) {
       assert.equal(
         await run(pages[to], "liveTimelineMatches", { room, id }),
@@ -413,6 +484,26 @@ try {
         sameEventDecryptedAfterReconnect: true,
         liveTimelineEntriesAfterReconnect: 1,
         durableDeliveryAcknowledgementProven: false,
+      };
+    }
+    if (closedRecipient) {
+      assert.equal(
+        await run(pages[to], "liveTimelineMatches", { room, id }),
+        1,
+      );
+      restartProof = {
+        direction: "A to B",
+        previousRecipientProcessExitedBeforeSend: true,
+        newRecipientProcessSameProfile: true,
+        relayPersistedWhileRecipientClosed: true,
+        incorrectCryptoStoreKeyRejectedBeforeLogin: true,
+        freshMatrixPasswordLoginSameDevice: true,
+        recipientFingerprintUnchanged: true,
+        senderStillVerifiedWithoutSecondCeremonyOrBootstrap: true,
+        sameEncryptedEventDecryptedAfterRelaunch: true,
+        liveTimelineEntriesAfterRelaunch: 1,
+        durableDeliveryAcknowledgementProven: false,
+        productionKeyCustodyProven: false,
       };
     }
     const untrusted = await run(pages[2], "withheld", { room, id });
@@ -471,6 +562,7 @@ try {
     });
   }
   if (reconnecting) assert(reconnectProof, "reconnect scenario did not run");
+  if (restarting) assert(restartProof, "restart scenario did not run");
   await quiesceRouteGuards();
   assert.equal(appCookiesAtMatrix, 0);
   assert.deepEqual(guard, {
@@ -516,8 +608,9 @@ try {
       crypto: peers[0].version,
       ...(bindingProof ? { decognitoBinding: bindingProof } : {}),
       ...(reconnectProof ? { reconnect: reconnectProof } : {}),
+      ...(restartProof ? { restart: restartProof } : {}),
       independentIdentities: 2,
-      isolatedBrowserContexts: 3,
+      isolatedBrowserContexts: contextCreations,
       distinctFingerprints: 3,
       indexedDbStoreCounts: peers.map((x) => x.indexedDbStores),
       publicRegistrationHttpStatus: reg.status,
@@ -547,6 +640,7 @@ try {
     await quiesceRouteGuards();
   } finally {
     if (appFixture) await appFixture.close();
+    if (restartFixture) await restartFixture.destroy();
     if (browser) await browser.close();
     if (sv) await new Promise((r) => sv.close(r));
     if (hs && hs.exitCode === null) {
