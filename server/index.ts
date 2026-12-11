@@ -7,7 +7,10 @@ import { createApp, type NetworkBindings } from "./app.ts";
 import { openDatabase } from "./db.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 
-const port = Number(process.env.PORT ?? "3000");
+const portSetting = (process.env.PORT ?? "3000").trim();
+const port = Number(portSetting);
+if (!/^\d+$/.test(portSetting) || !Number.isInteger(port) || port > 65535)
+  throw new Error("PORT must be a decimal integer from 0 to 65535.");
 const host = process.env.HOST ?? "127.0.0.1";
 const origin = new URL(
   process.env.DECOGNITO_ORIGIN ?? `http://localhost:${port}`,
@@ -30,7 +33,6 @@ if (local && !["localhost", "127.0.0.1", "::1"].includes(host)) {
 }
 process.umask(0o077);
 
-const db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
 const blocklist = process.env.DECOGNITO_PASSWORD_BLOCKLIST;
 let breached: Set<string> | undefined;
 if (blocklist) {
@@ -53,13 +55,30 @@ if (blocklist) {
   }
   breached = new Set(hashes);
 }
+const development = process.env.DECOGNITO_DEV === "1";
+let shell = "";
+if (!development) {
+  try {
+    shell = readFileSync("dist/index.html", "utf8");
+  } catch {
+    throw new Error(
+      "The release needs a readable dist/index.html. Run npm run build.",
+    );
+  }
+  if (!shell.trim())
+    throw new Error(
+      "The release needs a nonempty dist/index.html. Run npm run build.",
+    );
+}
+
+// Opening SQLite can create files and migrate an existing store. Only do it
+// after the static launch prerequisites have passed; binding still comes last.
+const db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
 const api = createApp(db, origin.origin, Date.now, breached, {
   anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
   opportunityFeedPreview: process.env.DECOGNITO_RANKING_PREVIEW === "1",
 });
 const app = new Hono<{ Bindings: NetworkBindings }>();
-const development = process.env.DECOGNITO_DEV === "1";
-const shell = development ? "" : readFileSync("dist/index.html", "utf8");
 
 app.use("*", async (c, next) => {
   // Apply these to the final response. The mounted API can return a separate

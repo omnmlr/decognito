@@ -1,8 +1,16 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { createApp } from "../server/app.ts";
@@ -47,10 +55,25 @@ async function enroll(dbPath: string, username: string) {
   }
 }
 
+function releaseEnvironment(
+  dbPath: string,
+  overrides: Record<string, string> = {},
+) {
+  return {
+    HOST: "127.0.0.1",
+    PORT: "0",
+    DECOGNITO_ORIGIN: configuredOrigin,
+    DECOGNITO_DB: dbPath,
+    DECOGNITO_ANONYMOUS_PREVIEW: "1",
+    ...overrides,
+  };
+}
+
 type Listener = (path: string, init?: RequestInit) => Promise<Response>;
 async function withListener(
   directory: string,
   run: (at: Listener) => Promise<void>,
+  overrides: Record<string, string> = {},
 ) {
   const signal = AbortSignal.timeout(7_000);
   const child = spawn(
@@ -58,13 +81,7 @@ async function withListener(
     ["--disable-warning=ExperimentalWarning", launcher],
     {
       cwd: directory,
-      env: {
-        HOST: "127.0.0.1",
-        PORT: "0",
-        DECOGNITO_ORIGIN: configuredOrigin,
-        DECOGNITO_DB: join(directory, "release.sqlite"),
-        DECOGNITO_ANONYMOUS_PREVIEW: "1",
-      },
+      env: releaseEnvironment(join(directory, "release.sqlite"), overrides),
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -274,3 +291,138 @@ it("preserves an owner’s session revocation, an unrelated session, its privacy
     });
   });
 }, 15_000);
+
+// No existing app account or user input is involved. The deliberately unversioned
+// SQLite fixture would be migrated on open, so byte equality detects accidental opens.
+const invalidInputs: [string, Record<string, string>, string][] = [
+  ["missing build", {}, "needs a readable dist/index.html"],
+  ["empty build", {}, "needs a nonempty dist/index.html"],
+  ["missing corpus", { DECOGNITO_PASSWORD_BLOCKLIST: "absent.txt" }, "ENOENT"],
+  [
+    "invalid corpus",
+    { DECOGNITO_PASSWORD_BLOCKLIST: "invalid.txt" },
+    "one SHA-256 hex digest per line",
+  ],
+  ["invalid port", { PORT: "65536" }, "PORT must be a decimal integer"],
+  ["fractional port", { PORT: "0.5" }, "PORT must be a decimal integer"],
+  [
+    "invalid origin",
+    { DECOGNITO_ORIGIN: "http://discussion.example" },
+    "DECOGNITO_ORIGIN must be an HTTPS origin",
+  ],
+];
+
+it.each(invalidInputs)(
+  "rejects %s before touching fresh or existing storage",
+  async (name, overrides, reason) => {
+    await withRelease(async (directory) => {
+      if (name === "missing build")
+        await rm(join(directory, "dist/index.html"));
+      if (name === "empty build")
+        await writeFile(join(directory, "dist/index.html"), "  \n");
+      if (name === "invalid corpus")
+        await writeFile(
+          join(directory, "invalid.txt"),
+          "synthetic invalid digest",
+        );
+      const existing = join(directory, "existing");
+      const fresh = join(directory, "fresh");
+      await mkdir(existing);
+      const previous = join(existing, "release.sqlite");
+      const fixture = new DatabaseSync(previous);
+      try {
+        fixture.exec(
+          "CREATE TABLE synthetic_marker (value INTEGER); INSERT INTO synthetic_marker VALUES (1);",
+        );
+      } finally {
+        fixture.close();
+      }
+      const before = await readFile(previous);
+      for (const database of [join(fresh, "release.sqlite"), previous]) {
+        const result = spawnSync(
+          process.execPath,
+          ["--disable-warning=ExperimentalWarning", launcher],
+          {
+            cwd: directory,
+            env: releaseEnvironment(database, overrides),
+            encoding: "utf8",
+            timeout: 6_000,
+          },
+        );
+        expect(result.error).toBeUndefined();
+        expect(result.signal).toBeNull();
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(reason);
+        expect(result.stdout).not.toContain("Decognito listening");
+      }
+      await expect(readdir(fresh)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readdir(existing)).toEqual(["release.sqlite"]);
+      expect((await readFile(previous)).equals(before)).toBe(true);
+    });
+  },
+  20_000,
+);
+
+it("starts fresh with valid release inputs and keeps registration and ranking preview closed", async () => {
+  await withRelease(async (directory, database) => {
+    await writeFile(join(directory, "corpus.txt"), "a".repeat(64) + "\n");
+    await withListener(
+      directory,
+      async (at) => {
+        const landing = await at("/", { headers: { Accept: "text/html" } });
+        expect(landing.status).toBe(200);
+        expect(await landing.text()).toBe(shell);
+        const status = await at("/api/v1/status");
+        expect(status.status).toBe(200);
+        expect(await status.json()).toEqual({
+          anonymousPublishing: false,
+          previewData: false,
+        });
+        expect((await at("/api/v1/preview/interests/opportunity")).status).toBe(
+          404,
+        );
+        const registration = await at("/api/v1/auth/register", {
+          method: "POST",
+          headers: {
+            Origin: configuredOrigin,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(enrollment("synthetic-candidate")),
+        });
+        expect(registration.status).toBe(403);
+        expect(registration.headers.get("Set-Cookie")).toBeNull();
+      },
+      {
+        DECOGNITO_PASSWORD_BLOCKLIST: "corpus.txt",
+        DECOGNITO_RANKING_PREVIEW: "1",
+      },
+    );
+    const created = new DatabaseSync(database, { readOnly: true });
+    try {
+      expect(
+        created.prepare("SELECT count(*) AS total FROM identities").get()
+          ?.total,
+      ).toBe(0);
+    } finally {
+      created.close();
+    }
+  });
+}, 12_000);
+
+it("keeps local development independent of the compiled shell", async () => {
+  await withRelease(async (directory) => {
+    await rm(join(directory, "dist/index.html"));
+    await withListener(
+      directory,
+      async (at) => {
+        const status = await at("/api/v1/status");
+        expect(status.status).toBe(200);
+        expect((await status.json()).previewData).toBe(false);
+        expect(
+          (await at("/", { headers: { Accept: "text/html" } })).status,
+        ).toBe(404);
+      },
+      { DECOGNITO_DEV: "1", DECOGNITO_ORIGIN: "http://localhost:3000" },
+    );
+  });
+}, 12_000);
