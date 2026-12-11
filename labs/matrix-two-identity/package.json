@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Isolated synthetic browser exchange; never imported by Decognito",
   "scripts": {
-    "test": "node src/run.mjs"
+    "test": "node src/run.mjs --decline && node src/run.mjs"
   },
   "engines": {
     "node": ">=24.22.0 <25"

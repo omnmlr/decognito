@@ -26,11 +26,13 @@ const freePort = async () => {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms)),
   hsPort = await freePort(),
   base = "http://127.0.0.1:" + hsPort;
-let hs, sv, browser;
+let hs, sv, browser, appFixture;
+const bindingRequested = process.env.DECOGNITO_APP_BINDING === "1";
 const homeserverLog = path.join(T, "server.log"),
   hsOut = createWriteStream(homeserverLog, { flags: "wx", mode: 0o600 });
 const run = (p, method, args) =>
   p.evaluate(([m, a]) => window.lab[m](a), [method, args]);
+const declining = process.argv.includes("--decline");
 try {
   execFileSync(PY, [path.join(D, "setup.py"), T, String(hsPort)]);
   hs = spawn(
@@ -124,6 +126,8 @@ try {
       "--disable-sync",
     ],
   });
+  let appCookiesAtMatrix = 0;
+  const visibleControlTypes = new Set();
   const pages = [],
     peers = [],
     markers = new Set(),
@@ -147,7 +151,21 @@ try {
       }
       if (u.origin === base) {
         const request = route.request();
+        if (
+          bindingRequested &&
+          ((await request.allHeaders()).cookie ?? "").includes("decognito=")
+        ) {
+          appCookiesAtMatrix++;
+          return route.abort();
+        }
         const body = request.postData() ?? "";
+        const eventType = /\/send\/([^/]+)\//.exec(u.pathname)?.[1];
+        if (eventType === "m.room.message") {
+          if (JSON.parse(body).msgtype !== "m.key.verification.request")
+            throw Error("nonverification clear room message");
+          visibleControlTypes.add("m.key.verification.request");
+        } else if (eventType?.startsWith("m.key.verification."))
+          visibleControlTypes.add(eventType);
         for (const marker of markers)
           if (u.href.includes(marker) || body.includes(marker))
             guard.plaintextInRelayRequests++;
@@ -178,6 +196,68 @@ try {
   assert.notEqual(peers[0].user, peers[1].user);
   assert.equal(peers[1].user, peers[2].user);
   assert.equal(new Set(peers.map((d) => d.fingerprint)).size, 3);
+  const slots = ["a", "b"];
+  let gate = null,
+    bindingProof = null;
+  const matrixWho = (i) => (origin) =>
+    run(pages[i], "whoamiForFixture", origin);
+  const asBound = (appIndex, matrixIndex, operation, cookie) =>
+    gate(
+      slots[appIndex],
+      {
+        cookie: cookie ?? appFixture.cookie(slots[appIndex]),
+        readMatrixWhoami: matrixWho(matrixIndex),
+      },
+      operation,
+    );
+  const sendAs = (from, to, body) => {
+    const op = () => run(pages[from], "send", { room, peer: peers[to], body });
+    return gate ? asBound(from, from, op) : op();
+  };
+  if (bindingRequested) {
+    const [{ openFixture }, { makePairGate }] = await Promise.all([
+      import("../../session-binding/app-fixture.mjs"),
+      import("../../session-binding/gate.mjs"),
+    ]);
+    appFixture = await openFixture();
+    const bindings = slots.map((slot, i) => ({
+      slot,
+      ...appFixture.binding(slot),
+      mxid: "@" + slot + ":lab.invalid",
+      device: i === 0 ? "DEVICEA" : "DEVICEB",
+    }));
+    gate = makePairGate({
+      appOrigin: appFixture.origin,
+      matrixOrigin: base,
+      bindings,
+    });
+    let calls = 0;
+    const unused = () => {
+      calls++;
+    };
+    await assert.rejects(
+      () => asBound(0, 1, unused),
+      /fixture binding unavailable/,
+    );
+    await assert.rejects(
+      () => asBound(1, 2, unused),
+      /fixture binding unavailable/,
+    );
+    await assert.rejects(
+      () => asBound(0, 0, unused, appFixture.cookie("b")),
+      /fixture binding unavailable/,
+    );
+    assert.equal(calls, 0);
+    bindingProof = {
+      twoNormalDecognitoPasswordLogins: true,
+      setup:
+        "two Node-side Decognito cookie contexts; two distinct enrolled Matrix users in separate Chromium profiles",
+      wrongMatrixAccountDenied: true,
+      wrongMatrixDeviceDenied: true,
+      switchedAppAccountDenied: true,
+      gateChecksBeforeAcceptedEncryptedSends: 0,
+    };
+  }
   const room = await run(pages[0], "room", peers[1].user);
   await run(pages[1], "join", room);
   await Promise.all(
@@ -185,21 +265,59 @@ try {
       run(p, "ready", { room, user: peers[i === 0 ? 1 : 0].user }),
     ),
   );
+  const refusedMarker = "refused " + randomUUID();
+  markers.add(refusedMarker);
   await assert.rejects(
-    () => run(pages[0], "send", { room, peer: peers[1], body: "not sent" }),
+    () => sendAs(0, 1, refusedMarker),
     /unverified intended device/,
   );
-  await run(pages[0], "verify", peers[1]);
-  await run(pages[1], "verify", peers[0]);
+  const ceremony = async (reject) => {
+    const id = await run(pages[0], "initiateSas", { room, peer: peers[1] });
+    await run(pages[1], "acceptSas", { room, peer: peers[0], id });
+    const [aa, bb] = await Promise.all([
+      run(pages[0], "takeSas", { start: true }),
+      run(pages[1], "takeSas", { start: false }),
+    ]);
+    assert.equal(aa.decimal?.length, 3);
+    assert.equal(aa.emoji?.length, 7);
+    assert.equal(
+      JSON.stringify(aa) === JSON.stringify(bb),
+      true,
+      "independent SAS displays did not agree",
+    );
+    if (reject) {
+      await run(pages[1], "rejectSas");
+      const cancelled = await Promise.all([
+        run(pages[0], "cancelledSas", { peer: peers[1] }),
+        run(pages[1], "cancelledSas", { peer: peers[0] }),
+      ]);
+      assert.deepEqual(cancelled, [true, true]);
+      await assert.rejects(
+        () => sendAs(0, 1, refusedMarker),
+        /unverified intended device/,
+      );
+      return;
+    }
+    await Promise.all(pages.slice(0, 2).map((p) => run(p, "confirmSas")));
+    const done = await Promise.all([
+      run(pages[0], "doneSas", { peer: peers[1] }),
+      run(pages[1], "doneSas", { peer: peers[0] }),
+    ]);
+    assert.deepEqual(done, [true, true]);
+  };
+  await ceremony(declining);
   assert.equal((await run(pages[0], "peer", peers[2]))?.verified, false);
   const results = [];
-  for (const [from, to] of [
-    [0, 1],
-    [1, 0],
-  ]) {
+  for (const [from, to] of declining
+    ? []
+    : [
+        [0, 1],
+        [1, 0],
+      ]) {
     const body = "synthetic " + randomUUID();
     markers.add(body);
-    const id = await run(pages[from], "send", { room, peer: peers[to], body });
+    const id = await sendAs(from, to, body);
+    if (bindingProof) bindingProof.gateChecksBeforeAcceptedEncryptedSends++;
     assert(
       await run(pages[to], "receive", {
         room,
@@ -236,12 +354,60 @@ try {
       unverifiedDevice: untrusted,
     });
   }
+  if (gate) {
+    let calls = 0;
+    const shouldNeverSend = () => {
+      calls++;
+    };
+    await appFixture.revoke("a");
+    await assert.rejects(
+      () => asBound(0, 0, shouldNeverSend),
+      /fixture binding unavailable/,
+    );
+    assert.equal(
+      (await run(pages[0], "whoamiForFixture", base)).device_id,
+      "DEVICEA",
+    );
+    assert.equal(await asBound(1, 1, () => true), true);
+    const retired = await run(pages[0], "endFixtureSession");
+    await appFixture.logout("b");
+    await assert.rejects(
+      () => asBound(1, 1, shouldNeverSend),
+      /fixture binding unavailable/,
+    );
+    const second = await run(pages[1], "endFixtureSession");
+    assert.equal(calls, 0);
+    const { authorizationHeadersAtApp } = appFixture.boundary();
+    assert.equal(appCookiesAtMatrix, 0);
+    assert.equal(authorizationHeadersAtApp, 0);
+    Object.assign(bindingProof, {
+      appCookiesObservedAtMatrix: appCookiesAtMatrix,
+      authorizationHeadersObservedAtApp: authorizationHeadersAtApp,
+      appRemoteSessionRevoked: true,
+      appLogoutDenied: true,
+      otherActiveSessionUnaffected: true,
+      matrixSessionStillValidAfterAppRevocation: true,
+      separateMatrixLogoutOldTokenStatus: [
+        retired.httpStatus,
+        second.httpStatus,
+      ],
+      oldMatrixTokenErrors: [retired.errcode, second.errcode],
+      deniedCallbacksInvoked: calls,
+    });
+  }
   assert.deepEqual(guard, {
     nonlocal: 0,
     receipts: 0,
     online: 0,
     plaintextInRelayRequests: 0,
   });
+  for (const suffix of declining
+    ? ["request", "cancel"]
+    : ["request", "ready", "start", "accept", "key", "mac", "done"])
+    assert(
+      visibleControlTypes.has("m.key.verification." + suffix),
+      "expected standard verification event: " + suffix,
+    );
   console.log(
     JSON.stringify(
       {
@@ -271,14 +437,29 @@ try {
           ),
         ).version,
         crypto: peers[0].version,
+        ...(bindingProof ? { decognitoBinding: bindingProof } : {}),
         independentIdentities: 2,
         isolatedBrowserContexts: 3,
         distinctFingerprints: 3,
         indexedDbStoreCounts: peers.map((x) => x.indexedDbStores),
         publicRegistrationHttpStatus: reg.status,
         unverifiedIntendedSendBlocked: true,
-        verifiedBy:
-          "test controller compared independently read device fingerprints before local SDK verification",
+        verifiedBy: declining
+          ? null
+          : "official Matrix in-room m.sas.v1; controller matched SAS from separate browser contexts and confirmed both SDK prompts",
+        sas: {
+          method: "m.sas.v1",
+          displayComparison:
+            "3 decimal values and 7 emoji on separate browser contexts",
+          comparisonPerformedBy: "test controller, not a human",
+          result: declining ? "cancelled" : "verified",
+          rejectionCodeOnBothDevices: declining ? "m.mismatched_sas" : null,
+          trustAbsentAfterRejection: declining ? true : null,
+          successfulCeremonyDoneOnBoth: declining ? false : true,
+          clearVerificationControlTypesObserved: [
+            ...visibleControlTypes,
+          ].sort(),
+        },
         results,
         guard,
       },
@@ -287,6 +468,7 @@ try {
     ),
   );
 } finally {
+  if (appFixture) await appFixture.close();
   if (browser) await browser.close();
   if (sv) await new Promise((r) => sv.close(r));
   if (hs && hs.exitCode === null) {

@@ -148,7 +148,7 @@ it("initializes and reopens a file with the shared reservation but no placeholde
   withFile((file) => {
     for (let open = 0; open < 2; open++) {
       withDb(openDatabase(file), (db) => {
-        expect(versionOf(db)).toBe(4);
+        expect(versionOf(db)).toBe(7);
         expect(terms(db)).toEqual([...reservedNames].sort());
         expect(() =>
           db.exec(
@@ -218,7 +218,7 @@ it.each([1, 2, 3])(
       );
       for (let open = 0; open < 2; open++) {
         withDb(openDatabase(file), (db) => {
-          expect(versionOf(db)).toBe(4);
+          expect(versionOf(db)).toBe(7);
           expect(terms(db)).toEqual(
             [
               ...reservedNames,
@@ -255,7 +255,7 @@ it("upgrades v3 when nobody was already reserved by a newer frontend build", () 
     );
     const original = withDb(new DatabaseSync(file, { readOnly: true }), terms);
     withDb(openDatabase(file), (db) => {
-      expect(versionOf(db)).toBe(4);
+      expect(versionOf(db)).toBe(7);
       expect(terms(db)).toEqual(original);
       expect(names(db)).toEqual([]);
     });
@@ -282,12 +282,12 @@ it("rolls back all earlier reservations if a later term cannot be inserted", () 
 
 it("leaves a database written by a newer version alone", () => {
   withFile((file) => {
-    withDb(new DatabaseSync(file), (db) => db.exec("PRAGMA user_version = 5"));
+    withDb(new DatabaseSync(file), (db) => db.exec("PRAGMA user_version = 8"));
     expect(() => withDb(openDatabase(file), versionOf)).toThrow(
       /Unsupported database schema/,
     );
     expect(withDb(new DatabaseSync(file, { readOnly: true }), versionOf)).toBe(
-      5,
+      8,
     );
   });
 });

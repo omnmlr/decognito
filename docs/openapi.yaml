@@ -12,7 +12,10 @@ paths:
   /status:
     get:
       responses:
-        "200": { description: "Instance status with previewData boolean" }
+        "200":
+          {
+            description: "Instance status with previewData and anonymousPublishing booleans; absence or false means the anonymous writer is unavailable",
+          }
   /me:
     get:
       responses:
@@ -98,6 +101,23 @@ paths:
             description: Password and current session rotated,
             other sessions revoked,
           }
+  /me/profile-privacy:
+    get:
+      security: [{ session: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/ProfilePrivacy" }
+        "401": { description: A valid session is required }
+    put:
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProfilePrivacy" }
+      responses:
+        "200": { $ref: "#/components/responses/ProfilePrivacy" }
+        "400": { description: A strict hideScore boolean is required }
+        "401": { description: A valid session is required }
   /me/sessions:
     get:
       security: [{ session: [] }]
@@ -151,13 +171,19 @@ paths:
               pattern: "^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-?)?$",
             }
       responses:
-        "200": { description: "Up to 12 public profiles, wrapped in people" }
+        "200":
+          {
+            description: "Up to 12 public profiles; their upvotes field is null when hidden",
+          }
   /people/{username}:
     parameters: [{ $ref: "#/components/parameters/Username" }]
     get:
       security: [{ session: [] }, {}]
       responses:
-        "200": { description: "Public profile, wrapped in person" }
+        "200":
+          {
+            description: "Public profile; its upvotes field is null when hidden",
+          }
         "404": { description: Profile is unavailable }
   /people/{username}/friend:
     parameters: [{ $ref: "#/components/parameters/Username" }]
@@ -214,39 +240,35 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: "#/components/schemas/PostText"
-                - type: object
-                  required: [type, channels]
-                  properties:
-                    requestId:
-                      type: string
-                      format: uuid
-                      description: Optional per-author draft ID. Retry the same normalized input for up to 24 hours.
-                    type: { $ref: "#/components/schemas/PostType" }
-                    channels:
-                      {
-                        type: array,
-                        items: { type: string },
-                        minItems: 1,
-                        maxItems: 3,
-                        uniqueItems: true,
-                      }
-                    options:
-                      {
-                        type: array,
-                        items: { type: string, minLength: 1, maxLength: 80 },
-                        minItems: 2,
-                        maxItems: 6,
-                        uniqueItems: true,
-                      }
-                    closesAt: { type: string, format: date-time }
+              $ref: "#/components/schemas/ComposePost"
       responses:
         "200": { $ref: "#/components/responses/Created" }
         "201": { $ref: "#/components/responses/Created" }
         "409":
           {
             description: Draft already published with different input or its post was deleted,
+          }
+  /anonymous/posts:
+    post:
+      description: Local opt-in only. A missing route is not a reason to retry as named.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ComposePost"
+                - required: [requestId]
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+        "201": { $ref: "#/components/responses/Created" }
+        "400": { description: Missing UUID request ID or invalid input }
+        "401": { description: Sign in first }
+        "404": { description: Anonymous writer unavailable }
+        "409":
+          {
+            description: "Changed input, changed byline or deleted prior publication",
           }
   /posts/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -384,13 +406,42 @@ paths:
       responses:
         "200":
           {
-            description: "Chronological page of 50 replies, with replies and next",
+            description: "At most 50 replies, plus next. Live replies include interactions (score, own vote and emoji counts/own active flags); deleted placeholders have no interactions.",
           }
     post:
       security: [{ session: [] }]
       requestBody: { $ref: "#/components/requestBodies/Reply" }
       responses:
         "201": { $ref: "#/components/responses/Created" }
+        "200": { $ref: "#/components/responses/Created" }
+        "409":
+          {
+            description: A previous request ID cannot be reused for a different reply,
+          }
+  /anonymous/posts/{id}/replies:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      description: Local opt-in only. A missing route is not a reason to retry as named.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ComposeReply"
+                - required: [requestId]
+      responses:
+        "200": { $ref: "#/components/responses/Created" }
+        "201": { $ref: "#/components/responses/Created" }
+        "400": { description: Missing UUID request ID or invalid input }
+        "401": { description: Sign in first }
+        "404": { description: Anonymous writer or discussion unavailable }
+        "409":
+          {
+            description: "Changed input, thread, byline or deleted prior publication",
+          }
+        "422": { description: Parent unavailable }
   /posts/{id}/replies/{reply}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -400,13 +451,70 @@ paths:
         schema: { type: string, format: uuid }
     put:
       security: [{ session: [] }]
-      requestBody: { $ref: "#/components/requestBodies/Reply" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 2000 }
       responses:
         "200": { $ref: "#/components/responses/Done" }
     delete:
       security: [{ session: [] }]
       responses:
         "200": { $ref: "#/components/responses/Done" }
+  /posts/{id}/replies/{reply}/vote:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ReplyId"
+    put:
+      description: Set -1 or +1, or remove the existing choice with 0. The author's stored identity cannot vote on its own reply.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: { type: integer, enum: [-1, 0, 1] }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "400": { description: Invalid input or identifiers }
+        "401": { description: A current session is required }
+        "403": { description: Origin does not match }
+        "404": { description: Discussion or reply is unavailable }
+        "415": { description: JSON is required }
+        "422": { description: The actual author cannot vote on their own reply }
+  /posts/{id}/replies/{reply}/reaction:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ReplyId"
+    put:
+      description: Set or remove the current viewer's reaction without publishing their identity. The reply author may react.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emoji, active]
+              properties:
+                emoji: { enum: [👍, ❤️, 😂, 🤔, 🎉, 👀] }
+                active: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "400": { description: Invalid input or identifiers }
+        "401": { description: A current session is required }
+        "403": { description: Origin does not match }
+        "404": { description: Discussion or reply is unavailable }
+        "415": { description: JSON is required }
 components:
   securitySchemes:
     session:
@@ -415,11 +523,22 @@ components:
       name: __Host-decognito
       description: Loopback HTTP development uses the decognito cookie name.
   parameters:
+    ReplyId:
+      in: path
+      name: reply
+      required: true
+      schema: { type: string, format: uuid }
     Id:
       in: path
       name: id
       required: true
       schema: { type: string, format: uuid }
+    ProfilePrivacy:
+      type: object
+      additionalProperties: false
+      required: [hideScore]
+      properties:
+        hideScore: { type: boolean }
     Username:
       in: path
       name: username
@@ -458,6 +577,42 @@ components:
             Random,
           ],
       }
+    ComposePost:
+      allOf:
+        - $ref: "#/components/schemas/PostText"
+        - type: object
+          required: [type, channels]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: Optional per-author draft ID. Retry the same normalized input for up to 24 hours.
+            type: { $ref: "#/components/schemas/PostType" }
+            channels:
+              {
+                type: array,
+                items: { type: string },
+                minItems: 1,
+                maxItems: 3,
+                uniqueItems: true,
+              }
+            options:
+              {
+                type: array,
+                items: { type: string, minLength: 1, maxLength: 80 },
+                minItems: 2,
+                maxItems: 6,
+                uniqueItems: true,
+              }
+            closesAt: { type: string, format: date-time }
+    ComposeReply:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        parent: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
     PostText:
       type: object
       required: [title, body]
@@ -479,18 +634,13 @@ components:
       required: true
       content:
         application/json:
-          schema:
-            type: object
-            required: [body]
-            properties:
-              body: { type: string, minLength: 1, maxLength: 2000 }
-              parent:
-                {
-                  type: string,
-                  format: uuid,
-                  description: "Parent when creating a reply",
-                }
+          schema: { $ref: "#/components/schemas/ComposeReply" }
   responses:
+    ProfilePrivacy:
+      description: The current identity's saved profile-score visibility
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ProfilePrivacy" }
     Done:
       description: "Request succeeded"
       content:

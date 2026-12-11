@@ -35,7 +35,7 @@ export type Person = {
   joined: number;
   posts: number;
   friends: number;
-  upvotes: number;
+  upvotes: number | null;
   added: boolean;
   blocked: boolean;
   mutual: boolean;
@@ -75,6 +75,32 @@ export type Reply = {
   createdAt: number;
   editedAt: number | null;
 };
+// The new server always emits these fields. Earlier v1 readers can keep using
+// the existing DTOs; a client must not infer anonymous permissions from author.
+export type AttributedPost = Post & {
+  authorKind: "named" | "anonymous";
+  canManage: boolean;
+};
+export type AttributedReply = Reply & {
+  authorKind: "named" | "anonymous" | "deleted";
+  canManage: boolean;
+};
+
+export type ReplyInteractions = {
+  score: number;
+  vote: -1 | 0 | 1;
+  reactions: {
+    emoji: (typeof emojis)[number];
+    count: number;
+    active: boolean;
+  }[];
+};
+// The live reply HTTP projection adds this nested object only to visible,
+// non-deleted items. Older clients can keep using the unannotated Reply type.
+export type ReplyPageItem = AttributedReply & {
+  interactions?: ReplyInteractions;
+};
+
 export type Session = {
   id: string;
   createdAt: number;

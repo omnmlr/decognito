@@ -122,6 +122,23 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
+  await expect(visitor.getByText("1 upvotes", { exact: true })).toBeVisible();
+  const origin = new URL(url).origin;
+  const privacy = await page.request.put(
+    origin + "/api/v1/me/profile-privacy",
+    {
+      headers: { Origin: origin },
+      data: { hideScore: true },
+    },
+  );
+  expect(privacy.status()).toBe(200);
+  await visitor.reload();
+  await expect(
+    visitor.getByRole("heading", { name: "@7-mobile-tester" }),
+  ).toBeVisible();
+  await expect(
+    visitor.locator(".profile-stats").getByText(/upvotes/),
+  ).toHaveCount(0);
   await visitor.close();
   await page.goto("/settings");
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -354,6 +371,58 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
     active: true,
   });
   expect(savedPost.replies).toBe(2);
+
+  await test.step("reply choices use the signed-in browser's own cookie, never the reply byline", async () => {
+    const listPath = `/api/v1/posts/${id}/replies`;
+    const replyId = await page.evaluate(async (path) => {
+      const result = await (await fetch(path)).json();
+      return result.replies.find(
+        (item: { body: string }) => item.body === "The buses going quiet.",
+      ).id as string;
+    }, listPath);
+    const replyPath = `${listPath}/${replyId}`;
+    const writerPage = await writer.newPage();
+    try {
+      await writerPage.goto("/api/v1/status");
+      const statuses = await writerPage.evaluate(async (path) => {
+        async function put(suffix: string, input: unknown) {
+          return (
+            await fetch(path + suffix, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(input),
+            })
+          ).status;
+        }
+        return [
+          await put("/vote", { value: 1 }),
+          await put("/reaction", { emoji: "👀", active: true }),
+        ];
+      }, replyPath);
+      expect(statuses).toEqual([200, 200]);
+      for (const [surface, own] of [
+        [page, false],
+        [writerPage, true],
+      ] as const) {
+        const summary = await surface.evaluate(
+          async ({ path, reply }) => {
+            const result = await (await fetch(path)).json();
+            return result.replies.find(
+              (item: { id: string }) => item.id === reply,
+            ).interactions;
+          },
+          { path: listPath, reply: replyId },
+        );
+        expect(summary).toEqual({
+          score: 1,
+          vote: own ? 1 : 0,
+          reactions: [{ emoji: "👀", count: 1, active: own }],
+        });
+      }
+    } finally {
+      await writerPage.close();
+    }
+  });
 
   await test.step("mutual friendship is a status, not a removal button", async () => {
     const liked = await writer.request.put(

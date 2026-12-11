@@ -1,5 +1,7 @@
 import { createClient } from "matrix-js-sdk";
-let c, baseURL, session;
+import { VerificationPhase } from "matrix-js-sdk/lib/crypto-api/verification.js";
+let c, baseURL, session, req, verifier, completion;
+const incoming = new Map();
 const until = async (fn, what, ms = 25000) => {
   const t = performance.now();
   for (;;) {
@@ -41,6 +43,7 @@ window.lab = {
       userId: who.user_id,
       deviceId: who.device_id,
       disableVoip: true,
+      verificationMethods: ["m.sas.v1"],
     });
     await c.initRustCrypto({
       useIndexedDB: true,
@@ -48,6 +51,26 @@ window.lab = {
       storageKey: crypto.getRandomValues(new Uint8Array(32)),
     });
     c.getCrypto().globalBlacklistUnverifiedDevices = true;
+    c.on("crypto.verificationRequestReceived", (r) => {
+      if (!r.initiatedByMe && r.transactionId) incoming.set(r.transactionId, r);
+    });
+    if (device !== "BUNTRUSTED")
+      await c.getCrypto().bootstrapCrossSigning({
+        authUploadDeviceSigningKeys: async (make) => {
+          try {
+            return await make(null);
+          } catch (e) {
+            if (e?.httpStatus !== 401 || !e.data?.session)
+              throw Error("unexpected cross-signing UIA");
+            return await make({
+              type: "m.login.password",
+              identifier: { type: "m.id.user", user },
+              password,
+              session: e.data.session,
+            });
+          }
+        },
+      });
     await c.startClient({ initialSyncLimit: 20, disablePresence: true });
     await until(
       () => ["PREPARED", "SYNCING"].includes(c.getSyncState()),
@@ -60,6 +83,50 @@ window.lab = {
       version: c.getCrypto().getVersion(),
       indexedDbStores: (await indexedDB.databases()).length,
     };
+  },
+  async whoamiForFixture(origin) {
+    assert(origin === baseURL, "unexpected private fixture homeserver");
+    const r = await fetch(baseURL + "/_matrix/client/v3/account/whoami", {
+      headers: { Authorization: "Bearer " + session.access_token },
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+    });
+    assert(r.ok, "private Matrix session unavailable");
+    const { user_id, device_id, is_guest } = await r.json();
+    return { origin, user_id, device_id, is_guest };
+  },
+  async endFixtureSession() {
+    // These local legacy-login sessions never requested a refresh token.
+    assert(
+      !session.refresh_token,
+      "unexpected refreshable Matrix fixture session",
+    );
+    c.stopClient();
+    const headers = {
+      Authorization: "Bearer " + session.access_token,
+      "Content-Type": "application/json",
+    };
+    const loggedOut = await fetch(baseURL + "/_matrix/client/v3/logout", {
+      method: "POST",
+      headers,
+      body: "{}",
+      credentials: "omit",
+      redirect: "error",
+    });
+    assert(loggedOut.ok, "Matrix logout not acknowledged");
+    const old = await fetch(baseURL + "/_matrix/client/v3/account/whoami", {
+      headers,
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+    });
+    const error = await old.json();
+    assert(
+      old.status === 401 && error.errcode === "M_UNKNOWN_TOKEN",
+      "old Matrix credential not proven revoked",
+    );
+    return { httpStatus: old.status, errcode: error.errcode };
   },
   async room(other) {
     const { room_id } = await c.createRoom({
@@ -113,24 +180,103 @@ window.lab = {
         )?.isVerified() === true,
     };
   },
-  async verify(peer) {
-    const d = await until(() => window.lab.peer(peer), "device download");
+  async initiateSas({ peer, room }) {
+    await until(async () => {
+      const u = await c.getCrypto().getUserVerificationStatus(peer.user);
+      return u?.known;
+    }, "known cross-signing identity");
+    req = await c.getCrypto().requestVerificationDM(peer.user, room);
     assert(
-      d.fingerprint === peer.fingerprint,
-      "unmatched independently read device fingerprint",
+      !req.isSelfVerification && req.initiatedByMe,
+      "unexpected SAS initiator",
     );
-    assert(!d.verified, "unexpected initial trust");
-    await c.getCrypto().setDeviceVerified(peer.user, peer.device, true);
+    return req.transactionId;
+  },
+  async acceptSas({ peer, room, id }) {
+    req = await until(
+      () => incoming.get(id),
+      "matching SDK verification request",
+    );
     assert(
-      (await window.lab.peer(peer)).verified,
-      "verification not committed",
+      !req.isSelfVerification &&
+        !req.initiatedByMe &&
+        req.roomId === room &&
+        req.otherUserId === peer.user,
+      "wrong SAS peer",
+    );
+    await req.accept();
+    return true;
+  },
+  async takeSas({ start }) {
+    if (start) {
+      await until(
+        () => req.phase === VerificationPhase.Ready,
+        "verification ready",
+      );
+      verifier = await req.startVerification("m.sas.v1");
+    } else verifier = await until(() => req.verifier, "SAS verifier");
+    completion = verifier.verify().then(
+      () => true,
+      () => false,
+    );
+    const prompt = await until(
+      () => verifier.getShowSasCallbacks(),
+      "display SAS",
+    );
+    return {
+      decimal: prompt.sas.decimal,
+      emoji: prompt.sas.emoji?.map((x) => x[0]),
+    };
+  },
+  async rejectSas() {
+    verifier.getShowSasCallbacks().mismatch();
+    return true;
+  },
+  async cancelledSas({ peer }) {
+    await until(
+      () => req.phase === VerificationPhase.Cancelled,
+      "peer cancellation",
+    );
+    assert(
+      req.cancellationCode === "m.mismatched_sas",
+      "wrong cancellation reason",
+    );
+    assert(
+      (await window.lab.peer(peer))?.verified === false,
+      "rejected ceremony trusted a device",
     );
     return true;
   },
+  async confirmSas() {
+    await verifier.getShowSasCallbacks().confirm();
+    return true;
+  },
+  async doneSas({ peer }) {
+    assert(
+      await until(
+        async () =>
+          await Promise.race([
+            completion,
+            new Promise((r) => setTimeout(() => r(false), 120)),
+          ]),
+        "completed SAS",
+      ),
+      "SAS cancelled",
+    );
+    await until(
+      () => req.phase === VerificationPhase.Done,
+      "both parties done",
+    );
+    return (
+      await until(async () => {
+        const r = await window.lab.peer(peer);
+        return r?.verified ? r : null;
+      }, "verified intended device")
+    ).verified;
+  },
   async send({ room, peer, body }) {
     const d = await window.lab.peer(peer);
-    if (!d?.verified || d.fingerprint !== peer.fingerprint)
-      throw Error("unverified intended device");
+    if (!d?.verified) throw Error("unverified intended device");
     const r = c.getRoom(room);
     assert(
       r?.currentState.getStateEvents("m.room.encryption", "")?.getContent()

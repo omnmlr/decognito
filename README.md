@@ -15,7 +15,7 @@ Open `http://localhost:3000`. The development process starts Vite on port 3000 a
 
 New accounts can be created only when the configured HTTP(S) origin uses `localhost`, `127.0.0.1` or `[::1]`. Other origins refuse registration; existing accounts can still sign in. This is an application-level gate, not network isolation. Keep the preview on loopback and do not publish it through a proxy or tunnel.
 
-Schema version 4 reserves `nobody` and the variants covered by the shared username rules. It does not create an account or enable anonymous posting. Before upgrading a version 1, 2 or 3 database, stop the service and run `node scripts/check-usernames.ts /path/to/database.sqlite` locally. This read-only check lists incompatible **active** names. Keep its output private.
+Schema version 4 reserved `nobody` and the variants covered by the shared username rules. Version 5 preserves that reservation and keeps prior posts and replies named. It does not create a shared account. A [separate anonymous publishing API](docs/product.md#anonymous-publishing-opt-in-loopback-api-only) is disabled by default, and can be enabled only for explicit loopback testing. Before upgrading a version 1, 2 or 3 database, stop the service and run `node scripts/check-usernames.ts /path/to/database.sqlite` locally. This read-only check lists incompatible **active** names. Keep its output private.
 
 If the check finds a conflict, keep the service offline for operator review. Startup reports only a count; it does not rename, retire or reassign anyone. On failure the migration leaves logical rows, schema and version unchanged, although SQLite may initialize WAL bookkeeping when opening the file. A successful upgrade preserves retired handles and historical reserved terms.
 

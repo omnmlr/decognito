@@ -1,6 +1,6 @@
 # Product and architecture
 
-Decognito serves people who want to discuss things publicly, communicate privately, or do both under a permanent pseudonym. The initial product is a lightweight, text-only web app. We require no real name, external account, email, phone number, behavior tracking or payment. Accounts have no recovery. Users can switch off public discovery and the feed.
+Decognito serves people who want to discuss things publicly, communicate privately, or do both under a permanent pseudonym. The initial product is a lightweight, text-only web app. We require no real name, external account, email, phone number, behavior tracking or payment. Accounts have no recovery. Turning off the feed changes what an account sees; it does not hide that account’s public profile or posts.
 
 ## First implementation
 
@@ -21,9 +21,19 @@ The public browsing routes are `/@username`, `/p/id` and `/c/channel`. The robot
 
 ### Public response fields
 
-Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Profile upvotes currently count positive votes received on posts; each discussion shows its signed net score.
+Live, visible replies have their own signed vote score and emoji reaction counts. A reader sees only their own vote and reaction flags; a deleted reply has no interaction summary. Reply interactions never add to a named profile's statistics. See [the backend contract](engineering/reply-interactions.md) for access, removal and pagination rules.
 
-The reply list also uses an explicit field list: `id`, `parent`, `author`, `body`, `createdAt` and `editedAt`. A deleted reply keeps its place in the discussion with a null author and an empty body.
+Profile detail and people discovery share an explicit list of public profile fields. Discussion detail and feeds do the same for posts. Adding an internal database query column does not add it to these responses. Public profile scores count net votes on named posts only and have a display floor of one. A signed-in owner can hide this aggregate from all public profile projections, including their own public view; the API returns null rather than the score. This does not change signed per-post scores, hide posts, or prevent someone from computing their own estimate from public posts. Poll choices, emoji reactions and reply voting do not contribute.
+
+The current server adds `authorKind` and `canManage` to the explicit post/reply field lists. `author` is the actual public handle for `named`, the literal `nobody` for `anonymous`, and null for a `deleted` reply. A deleted reply remains in its thread with an empty body and no management capability. `canManage` is about the current session only; it contains no actor or device ID. The service authenticates every edit, delete and vote separately.
+
+### Anonymous publishing (opt-in loopback API only)
+
+`DECOGNITO_ANONYMOUS_PREVIEW=1` on a configured loopback origin enables two separate creation paths: `POST /api/v1/anonymous/posts` and `POST /api/v1/anonymous/posts/{id}/replies`. Both require a signed-in session and a UUID `requestId`. The existing named routes remain available. A capable client must check `GET /api/v1/status` for `anonymousPublishing: true`, send the chosen mode only to its dedicated route and keep the draft if unavailable. Never fall back to the named route, even on a 404 or lost response. Readers must render a neutral, unlinked byline for anonymous content and reload viewer-specific permissions after account changes. The existing UI does not yet implement this contract. There is no production or frontend activation in this milestone.
+
+Byline choice is fixed at creation. Named and anonymous retries share one 24-hour namespace per actor for posts and another for replies. Send the same normalized body, thread, request ID and mode on an immediate retry. A changed request or deleted target cannot be republished with the existing receipt. After expiry, do not automatically resubmit an uncertain result. Older named posts retain their original fingerprint comparison. Named replies without a request ID remain non-idempotent.
+
+Anonymous posts are excluded from named profile counts, upvotes, channels, author filters, friends' feeds and people-discovery ranking. Channel and World can still list them by topic. Text search finds public content, not the hidden byline: a named discussion can still match the text of someone else's anonymous reply. Channel-wide totals remain public totals, not viewer-specific counts or per-author counts. Stored actor IDs enforce block rules for reads, parents, interactions and Unanswered. Muting or reporting a discussion uses the content ID; `nobody` is neither a user nor a blanket block target.
 
 ## Hosting and capacity
 
