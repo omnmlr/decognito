@@ -122,6 +122,23 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
+  await expect(visitor.getByText("1 upvotes", { exact: true })).toBeVisible();
+  const origin = new URL(url).origin;
+  const privacy = await page.request.put(
+    origin + "/api/v1/me/profile-privacy",
+    {
+      headers: { Origin: origin },
+      data: { hideScore: true },
+    },
+  );
+  expect(privacy.status()).toBe(200);
+  await visitor.reload();
+  await expect(
+    visitor.getByRole("heading", { name: "@7-mobile-tester" }),
+  ).toBeVisible();
+  await expect(
+    visitor.locator(".profile-stats").getByText(/upvotes/),
+  ).toHaveCount(0);
   await visitor.close();
   await page.goto("/settings");
   await page.getByRole("button", { name: "Sign out", exact: true }).click();

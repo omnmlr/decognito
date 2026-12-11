@@ -86,6 +86,18 @@ export function openRecoveryRehearsal(
         "Snapshot failed schema, integrity or credential checks.",
       );
 
+    // Retirement preserves the identity row, so a foreign key alone cannot
+    // detect a profile preference that should have been removed.
+    if (
+      reviewedSchemaVersion === 7 &&
+      stage
+        .prepare(
+          "SELECT 1 FROM hidden_profile_scores h JOIN identities u ON u.id = h.identity_id WHERE u.deleted_at IS NOT NULL LIMIT 1",
+        )
+        .get()
+    )
+      throw new Error("Snapshot retains a retired profile preference.");
+
     // A valid session in the source is not a valid session after recovery.
     stage.exec("DELETE FROM sessions; PRAGMA query_only = ON;");
     if (stage.prepare("SELECT 1 FROM sessions LIMIT 1").get())

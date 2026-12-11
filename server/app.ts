@@ -32,6 +32,7 @@ import {
 import { row, rows, transaction } from "./db.ts";
 import { publicationReceipt } from "./publication-receipts.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
+import { profileScoreHidden, setProfileScoreHidden } from "./profile-score.ts";
 import { channels, insertPost, feed, people, person, post } from "./social.ts";
 import { visibleReplyPage } from "./reply-interaction-page.ts";
 import { replyInteractionWrite } from "./reply-interaction-write.ts";
@@ -40,6 +41,7 @@ const minute = 60_000;
 const day = 24 * 60 * minute;
 const credentials = z.object({ current: password, next: password });
 const bool = z.object({ active: z.boolean() });
+const profilePrivacy = z.strictObject({ hideScore: z.boolean() });
 const postPrefs = z.object({
   saved: z.boolean().optional(),
   muted: z.boolean().optional(),
@@ -334,6 +336,18 @@ export function createApp(
     }),
   );
 
+  app.get("/me/profile-privacy", (c) => {
+    const viewer = requireViewer(c);
+    return c.json({ hideScore: profileScoreHidden(db, viewer.id) });
+  });
+  app.put(
+    "/me/profile-privacy",
+    write(profilePrivacy, (c, viewer, { hideScore }) => {
+      setProfileScoreHidden(db, viewer.id, hideScore);
+      return c.json({ hideScore });
+    }),
+  );
+
   app.get("/me/sessions", (c) => {
     const viewer = requireViewer(c);
     const list = rows<{ id: string; createdAt: number; expiresAt: number }>(
@@ -410,6 +424,7 @@ export function createApp(
         "reactions",
         "post_settings",
         "poll_votes",
+        "hidden_profile_scores",
       ]) {
         db.prepare(`DELETE FROM ${table} WHERE identity_id = ?`).run(viewer.id);
       }

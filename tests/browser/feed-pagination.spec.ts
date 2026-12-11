@@ -91,3 +91,226 @@ test("changing feed filters discards an in-flight next page", async ({
     releaseOldPage.resolve();
   }
 });
+
+for (const next of [true, false]) {
+  test(`keyboard pagination focuses the first new discussion (more: ${next})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(
+      next ? { width: 1280, height: 800 } : { width: 390, height: 700 },
+    );
+    const release = Promise.withResolvers<void>();
+    let requests = 0;
+    await page.route("**/api/v1/posts?**", async (route) => {
+      if (new URL(route.request().url()).searchParams.get("page") === "2") {
+        requests++;
+        await release.promise;
+        return route.fulfill({
+          json: { posts: [post("First added discussion", "Discussion")], next },
+        });
+      }
+      return route.fulfill({
+        json: {
+          posts: Array.from({ length: 12 }, (_, index) => ({
+            ...post(`Original discussion ${index}`, "Discussion"),
+            body: "A longer discussion that keeps the page realistically scrollable. ".repeat(
+              5,
+            ),
+          })),
+          next: true,
+        },
+      });
+    });
+    try {
+      await page.goto("/discussions");
+      const more = page.getByRole("button", { name: "Load more" });
+      await more.focus();
+      await page.keyboard.press("Enter");
+      await expect(more).toBeDisabled();
+      await expect(more).toBeFocused();
+      await page.keyboard.press("Enter");
+      expect(requests).toBe(1);
+      release.resolve();
+      const first = page.getByRole("link", { name: "First added discussion" });
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport();
+      await page.keyboard.press("Tab");
+      await expect(first).not.toBeFocused();
+      if (next) await expect(more).toBeEnabled();
+      else await expect(more).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
+test("pagination does not reclaim focus moved away while loading", async ({
+  page,
+}) => {
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/posts?**", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("page") === "2") {
+      await release.promise;
+      return route.fulfill({
+        json: { posts: [post("Added discussion", "Discussion")], next: false },
+      });
+    }
+    return route.fulfill({
+      json: { posts: [post("Original discussion", "Discussion")], next: true },
+    });
+  });
+  try {
+    await page.goto("/discussions");
+    const more = page.getByRole("button", { name: "Load more" });
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(more).toBeDisabled();
+    const original = page.getByRole("link", { name: "Original discussion" });
+    await original.focus();
+    release.resolve();
+    await expect(
+      page.getByRole("link", { name: "Added discussion" }),
+    ).toBeVisible();
+    await expect(original).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const duplicate of [false, true]) {
+  test(`terminal pagination without new cards preserves a keyboard destination (duplicates: ${duplicate})`, async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/posts?**", (route) => {
+      const next =
+        new URL(route.request().url()).searchParams.get("page") !== "2";
+      return route.fulfill({
+        json: {
+          posts:
+            next || duplicate
+              ? [post("Original discussion", "Discussion")]
+              : [],
+          next,
+        },
+      });
+    });
+    await page.goto("/discussions");
+    const more = page.getByRole("button", { name: "Load more" });
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByText("No more posts.", { exact: true }),
+    ).toBeFocused();
+    await expect(page.locator(".post-card")).toHaveCount(1);
+  });
+}
+
+test("mouse pagination never hands focus to a discussion title", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/posts?**", (route) => {
+    const next =
+      new URL(route.request().url()).searchParams.get("page") !== "2";
+    return route.fulfill({
+      json: {
+        posts: [
+          post(next ? "Original discussion" : "Added discussion", "Discussion"),
+        ],
+        next,
+      },
+    });
+  });
+  await page.goto("/discussions");
+  const more = page.getByRole("button", { name: "Load more" });
+  await more.focus();
+  await more.click();
+  const added = page.getByRole("link", { name: "Added discussion" });
+  await expect(added).toBeVisible();
+  await expect(added).not.toBeFocused();
+  await expect(
+    page.getByText("No more posts.", { exact: true }),
+  ).not.toBeFocused();
+});
+
+test("failed pagination retains focus and retries the same page", async ({
+  page,
+}) => {
+  let attempts = 0;
+  const pages: string[] = [];
+  await page.route("**/api/v1/posts?**", (route) => {
+    const number =
+      new URL(route.request().url()).searchParams.get("page") ?? "1";
+    pages.push(number);
+    if (number === "2" && ++attempts === 1)
+      return route.fulfill({
+        status: 503,
+        json: { error: "Try again later." },
+      });
+    return route.fulfill({
+      json: {
+        posts: [
+          post(
+            number === "1" ? "Original discussion" : "Added discussion",
+            "Discussion",
+          ),
+        ],
+        next: number === "1",
+      },
+    });
+  });
+  await page.goto("/discussions");
+  const more = page.getByRole("button", { name: "Load more" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("Try again later.", { exact: true }),
+  ).toBeVisible();
+  await expect(more).toBeEnabled();
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("link", { name: "Added discussion" }),
+  ).toBeFocused();
+  expect(pages).toEqual(["1", "2", "2"]);
+});
+
+test("touch pagination never hands focus to a discussion title", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    ...(baseURL ? { baseURL } : {}),
+    hasTouch: true,
+    viewport: { width: 390, height: 700 },
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("**/api/v1/posts?**", (route) => {
+      const next =
+        new URL(route.request().url()).searchParams.get("page") !== "2";
+      return route.fulfill({
+        json: {
+          posts: [
+            post(
+              next ? "Original discussion" : "Added discussion",
+              "Discussion",
+            ),
+          ],
+          next,
+        },
+      });
+    });
+    await page.goto("/discussions");
+    const more = page.getByRole("button", { name: "Load more" });
+    await more.focus();
+    await more.tap();
+    const added = page.getByRole("link", { name: "Added discussion" });
+    await expect(added).toBeVisible();
+    await expect(added).not.toBeFocused();
+    await expect(
+      page.getByText("No more posts.", { exact: true }),
+    ).not.toBeFocused();
+  } finally {
+    await context.close();
+  }
+});

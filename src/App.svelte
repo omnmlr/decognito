@@ -78,6 +78,8 @@
   let pendingPosts = $state(new Set<string>());
   let pendingSocial = $state(new Set<string>());
   let paging = $state(false);
+  let postList: HTMLDivElement;
+  let feedEnd = $state<HTMLParagraphElement>();
   let feedSignal: AbortSignal | undefined;
   let theme = $state("dark");
   let searchBox = $state<HTMLInputElement>();
@@ -653,10 +655,11 @@
     }
   }
 
-  async function loadMore() {
+  async function loadMore(event: MouseEvent) {
     const signal = feedSignal;
     if (!signal || signal.aborted || paging || loading || !more) return;
     const nextPage = page + 1;
+    const trigger = event.detail === 0 ? event.currentTarget : null;
     paging = true;
     try {
       const results = await request<{ posts: Post[]; next: boolean }>(
@@ -667,12 +670,28 @@
       );
       if (signal.aborted) return;
       const loaded = new Set(posts.map((post) => post.id));
-      posts = [
-        ...posts,
-        ...results.posts.filter((post) => !loaded.has(post.id)),
-      ];
+      const firstNewIndex = posts.length;
+      const added = results.posts.filter((post) => !loaded.has(post.id));
+      const ownedFocus = document.activeElement === trigger;
+      posts = [...posts, ...added];
       more = results.next;
       page = nextPage;
+      await tick();
+      // Keep keyboard readers with the results they requested, rather than
+      // leaving them after the new cards or dropping focus when the last-page
+      // button disappears. Never reclaim focus moved elsewhere during loading.
+      if (
+        !signal.aborted &&
+        ownedFocus &&
+        (document.activeElement === trigger ||
+          document.activeElement === document.body)
+      ) {
+        if (added.length)
+          postList
+            .querySelectorAll<HTMLAnchorElement>(".post-card h2 a")
+            [firstNewIndex]?.focus();
+        else if (!more) feedEnd?.focus();
+      }
     } catch (cause) {
       if (!signal.aborted) announce(message(cause));
     } finally {
@@ -798,7 +817,7 @@
 {/snippet}
 
 {#snippet postCards()}
-  <div class="posts">
+  <div class="posts" bind:this={postList}>
     {#each posts as item (item.id)}
       <PostCard
         post={item}
@@ -814,11 +833,14 @@
   </div>
   {#if more}<button
       class="button subtle load-more"
-      disabled={loading || paging}
+      aria-disabled={loading || paging}
       onclick={loadMore}
     >
       Load more <ChevronDown size={16} />
-    </button>{/if}
+    </button>
+  {:else if page > 1}
+    <p class="muted" tabindex="-1" bind:this={feedEnd}>No more posts.</p>
+  {/if}
 {/snippet}
 
 {#snippet filters()}
@@ -1124,7 +1146,10 @@
               <div class="profile-stats">
                 <span><strong>{profile.friends}</strong> friends</span><span>
                   <strong>{profile.posts}</strong> posts
-                </span><span><strong>{profile.upvotes}</strong> upvotes</span>
+                </span>
+                {#if typeof profile.upvotes === "number"}
+                  <span><strong>{profile.upvotes}</strong> upvotes</span>
+                {/if}
                 {#if profile.mutual}<span>Mutual friends</span>{/if}
               </div>
               {#if account?.username !== profile.username}

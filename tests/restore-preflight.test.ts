@@ -165,6 +165,30 @@ describe("offline recovery preflight", () => {
     expect(() => rehearse(bytes, () => witness(bytes))).toThrow(/credential/);
   });
 
+  it("rejects a v7 snapshot with a retired account's score preference even if its digest and foreign keys match", () => {
+    for (const n of ["005", "006", "007"]) {
+      source.exec(
+        readFileSync(
+          new URL(`../server/migrations/${n}.sql`, import.meta.url),
+          "utf8",
+        ),
+      );
+    }
+    source.exec(
+      "PRAGMA user_version = 7; INSERT INTO identities(id, username, created_at, deleted_at) VALUES ('retired', 'tallstone', 0, 2); INSERT INTO hidden_profile_scores VALUES ('retired');",
+    );
+    expect(source.prepare("PRAGMA foreign_key_check").get()).toBeUndefined();
+    const bytes = source.serialize();
+    expect(() =>
+      openRecoveryRehearsal(
+        bytes,
+        7,
+        () => witness(bytes),
+        () => time,
+      ),
+    ).toThrow(/retired profile preference/);
+  });
+
   // Choose expectations from the trusted application's fresh local schema, never from
   // the supplied snapshot. New schema revisions require a separate, explicit review.
   const reference = openDatabase(":memory:");
@@ -172,7 +196,7 @@ describe("offline recovery preflight", () => {
     .prepare("PRAGMA user_version")
     .get()?.user_version;
   reference.close();
-  const approvedAppVersions: readonly number[] = [4, 5, 6];
+  const approvedAppVersions: readonly number[] = [4, 5, 6, 7];
   const approved = approvedAppVersions.find(
     (v) => v === applicationSchemaVersion,
   );
@@ -241,6 +265,28 @@ describe("offline recovery preflight", () => {
       const original = await register("quietfern");
       const retiring = await register("mossridge");
       const otherSurvivor = await register("driftwood");
+      if (approved === 7) {
+        const beforeHide = source.serialize();
+        for (const owner of [original, retiring]) {
+          const set = await request(
+            "/me/profile-privacy",
+            "PUT",
+            { hideScore: true },
+            owner,
+          );
+          expect(set.status).toBe(200);
+          expect(await set.json()).toEqual({ hideScore: true });
+        }
+        expect(
+          source
+            .prepare("SELECT count(*) AS n FROM hidden_profile_scores")
+            .get()?.n,
+        ).toBe(2);
+        const afterHide = witness(source.serialize(), 2);
+        expect(() => rehearseCurrent(beforeHide, () => afterHide)).toThrow(
+          /does not match/,
+        );
+      }
       const posted = await request(
         "/posts",
         "POST",
@@ -300,6 +346,28 @@ describe("offline recovery preflight", () => {
         expect(
           stage.prepare("SELECT 1 FROM posts WHERE id=?").get(deletedPost),
         ).toBeUndefined();
+        if (approved === 7) {
+          const hidden = stage
+            .prepare(
+              "SELECT u.username FROM hidden_profile_scores h JOIN identities u ON u.id=h.identity_id",
+            )
+            .all();
+          expect(hidden).toEqual([{ username: "quietfern" }]);
+          const survivor = await restored.request(
+            origin + "/api/v1/people/quietfern",
+          );
+          expect(survivor.status).toBe(200);
+          expect((await survivor.json()).person.upvotes).toBeNull();
+          const unaffected = await restored.request(
+            origin + "/api/v1/people/driftwood",
+          );
+          expect(unaffected.status).toBe(200);
+          expect((await unaffected.json()).person.upvotes).toBe(1);
+          expect(
+            (await restored.request(origin + "/api/v1/people/mossridge"))
+              .status,
+          ).toBe(404);
+        }
         const hash = stage
           .prepare("SELECT password FROM identities WHERE username='quietfern'")
           .get()?.password as string;
