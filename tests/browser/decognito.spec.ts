@@ -5,35 +5,61 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "The feed" })).toBeVisible();
-  await page.getByRole("button", { name: "Open menu" }).click();
-  await page.getByRole("button", { name: "Create identity" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("checkbox", { name: /18 or older/ }).check();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await dialog
-    .getByRole("textbox", { name: "Username", exact: true })
-    .fill("7-Mobile-Tester");
-  await dialog.getByRole("checkbox", { name: /can’t change/ }).check();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await dialog.getByRole("button", { name: "Generate" }).click();
-  const generated = await dialog
-    .getByLabel("Password", { exact: true })
-    .inputValue();
-  expect(generated).toHaveLength(28);
-  const secret = "fjord rivière 🧑‍💻 amber + moss";
-  await dialog.getByLabel("Password", { exact: true }).fill(secret);
-  await dialog.getByRole("checkbox", { name: /saved my password/ }).check();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await dialog.getByLabel("Enter your password again").fill(secret);
-  await dialog.getByRole("button", { name: "Create identity" }).click();
   await expect(
-    dialog.getByRole("heading", { name: "Make it yours" }),
+    page.getByRole("heading", { name: /Who are you/ }),
   ).toBeVisible();
-  await dialog.getByRole("button", { name: "Skip" }).click();
-  await dialog.getByRole("button", { name: "Technology" }).click();
-  await dialog.getByRole("button", { name: "Enter Decognito" }).click();
-  await expect(dialog).toHaveCount(0);
+  await page.getByRole("link", { name: "Go decognito" }).click();
+  const auth = page.getByRole("main");
+  await expect(
+    auth.getByRole("heading", { name: "A little privacy goes a long way." }),
+  ).toBeVisible();
+  await auth.getByRole("checkbox", { name: /18 or older/ }).check();
+  await auth.getByRole("button", { name: "Continue" }).click();
+  const username = auth.getByRole("textbox", { name: "Username", exact: true });
+  await username.fill("Nobody");
+  await expect(auth.locator("#join-name-status")).toContainText("reserved");
+  await expect(username).toHaveAttribute("aria-invalid", "true");
+  await username.fill("7-Mobile-Tester");
+  await auth.getByRole("button", { name: "Continue" }).click();
+  await expect(auth.getByRole("heading", { name: "Got a pen?" })).toBeVisible();
+  await expect(auth.getByRole("button", { name: "Generate" })).toHaveCount(0);
+  const secret = "fjord rivière 🧑‍💻 amber + moss";
+  await auth.getByLabel("Create a password").fill(secret);
+  await auth.getByRole("button", { name: "Show password" }).click();
+  await expect(auth.getByLabel("Create a password")).toHaveAttribute(
+    "type",
+    "text",
+  );
+  await auth.getByRole("button", { name: "Hide password" }).click();
+  await auth.getByRole("checkbox", { name: /saved my password/ }).check();
+  await auth.getByRole("button", { name: "Continue" }).click();
+  await expect(auth.getByRole("heading", { name: "Once more." })).toBeVisible();
+  await expect(
+    auth.getByRole("heading", { name: "@7-mobile-tester" }),
+  ).toBeVisible();
+  await auth.getByRole("checkbox", { name: /username is permanent/ }).check();
+  await auth
+    .getByLabel("Confirm your password")
+    .fill("Something other than the selected password");
+  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await expect(auth.getByRole("alert")).toHaveText(
+    "The passwords don’t match.",
+  );
+  await auth.getByLabel("Confirm your password").fill(secret);
+  await page.route("**/api/v1/auth/register", (route) =>
+    route.abort("internetdisconnected"),
+  );
+  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await expect(auth.getByRole("alert")).toContainText("Check your connection");
+  await expect(auth.getByLabel("Confirm your password")).toHaveValue(secret);
+  await page.unroute("**/api/v1/auth/register");
+  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await expect(auth.getByRole("heading", { name: "You’re in!" })).toBeVisible();
+  await auth.getByRole("button", { name: "Set up your profile" }).click();
+  await auth.getByRole("button", { name: "Technology" }).click();
+  await auth.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const dialog = page.getByRole("dialog");
   await page
     .getByRole("button", { name: "New post", exact: true })
     .first()
@@ -67,7 +93,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(
     page.getByRole("heading", { name: "What keeps your phone useful?" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Author context" }).click();
+  await page.getByRole("button", { name: "From the author" }).click();
   await expect(page.getByText("A small phone is enough for me.")).toBeVisible();
   const url = page.url();
   expect(new URL(url).pathname).toBe(`/p/${committedId}`);
@@ -91,6 +117,17 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
   await visitor.close();
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Go decognito" })).toBeVisible();
+  await page.goto(url);
+  await page.getByRole("button", { name: "Sign in to reply" }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await page.getByLabel("Username", { exact: true }).fill("7-MOBILE-TESTER");
+  await page.getByLabel("Password", { exact: true }).fill(secret);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(url);
+  await expect(page.getByRole("button", { name: "Post reply" })).toBeVisible();
 });
 
 test("feed preference removes public navigation and theme persists", async ({
@@ -101,7 +138,7 @@ test("feed preference removes public navigation and theme persists", async ({
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await page.request.post("/api/v1/auth/register", {
+  const registered = await page.request.post("/api/v1/auth/register", {
     headers: { Origin: "http://localhost:3103" },
     data: {
       username: "quietmode",
@@ -111,6 +148,7 @@ test("feed preference removes public navigation and theme persists", async ({
       savedPassword: true,
     },
   });
+  expect(registered.status()).toBe(201);
   await page.reload();
   await page
     .getByRole("checkbox", { name: "Show the public feed and discovery" })
@@ -120,9 +158,109 @@ test("feed preference removes public navigation and theme persists", async ({
   ).toHaveCount(0);
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Messages", exact: true }),
+    page.getByRole("heading", { name: "Chats", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Private messaging is in development" }),
   ).toBeVisible();
+});
+
+test("discussion tabs, native reactions, voting, saving and nested replies use the API", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL)
+    throw new Error("The browser test needs its configured base URL.");
+  const writer = await browser.newContext({ baseURL });
+  const headers = { Origin: baseURL };
+  const register = (context: typeof writer, username: string) =>
+    context.request.post("/api/v1/auth/register", {
+      headers,
+      data: {
+        username,
+        password: "crane pebble thyme anchors starlight",
+        policy: true,
+        permanentUsername: true,
+        savedPassword: true,
+      },
+    });
+  expect((await register(writer, "journey-author")).status()).toBe(201);
+  expect((await register(page.context(), "journey-reader")).status()).toBe(201);
+  const posted = await writer.request.post("/api/v1/posts", {
+    headers,
+    data: {
+      title: "Listening outside after dark",
+      body: "What sounds tell you it is nearly night?",
+      channels: ["music"],
+      type: "Question",
+    },
+  });
+  expect(posted.status()).toBe(201);
+  const { id } = await posted.json();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const tabs = page.getByRole("navigation", { name: "Feed views" });
+  for (const view of ["Friends", "World", "Latest", "Interests"]) {
+    await tabs.getByRole("link", { name: view, exact: true }).click();
+    await expect(
+      tabs.getByRole("link", { name: view, exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveURL(new RegExp("view=" + view.toLowerCase()));
+  }
+  const post = page
+    .locator("article")
+    .filter({ hasText: "Listening outside after dark" });
+  await post.getByRole("button", { name: "Upvote", exact: true }).click();
+  await expect(
+    post.getByRole("button", { name: "Upvote", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await post.getByRole("button", { name: "Downvote", exact: true }).click();
+  await expect(
+    post.getByRole("button", { name: "Downvote", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await post.getByLabel("Add reaction", { exact: true }).click();
+  await post.getByRole("button", { name: "React ❤️", exact: true }).click();
+  await expect(
+    post.getByRole("button", { name: "❤️, 1 reaction" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await post
+    .getByRole("button", { name: "Save discussion", exact: true })
+    .click();
+  await expect(
+    post.getByRole("button", { name: "Remove bookmark", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Saved", exact: true }).click();
+  await expect(post).toBeVisible();
+
+  await post
+    .getByRole("link", { name: "Listening outside after dark" })
+    .click();
+  await page
+    .getByRole("textbox", { name: "Your reply" })
+    .fill("The buses going quiet.");
+  await page.getByRole("button", { name: "Post reply" }).click();
+  const original = page
+    .locator(".reply")
+    .filter({ hasText: "The buses going quiet." });
+  await original.getByRole("button", { name: "Reply", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Your reply" })
+    .fill("And the streetlights clicking on.");
+  await page.getByRole("button", { name: "Post reply" }).click();
+  await expect(page.locator(".reply.depth-1")).toContainText(
+    "And the streetlights clicking on.",
+  );
+  const { post: savedPost } = await (
+    await page.request.get(`/api/v1/posts/${id}`)
+  ).json();
+  expect(savedPost.vote).toBe(-1);
+  expect(savedPost.saved).toBe(true);
+  expect(savedPost.reactions).toContainEqual({
+    emoji: "❤️",
+    count: 1,
+    active: true,
+  });
+  expect(savedPost.replies).toBe(2);
+  await writer.close();
 });

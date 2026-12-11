@@ -22,6 +22,7 @@
     post,
     account,
     full = false,
+    pending = false,
     mutate,
     edit,
     remove,
@@ -31,6 +32,7 @@
     post: Post;
     account: Account | null;
     full?: boolean;
+    pending?: boolean;
     mutate: (id: string, action: string, payload: unknown) => void;
     edit: (post: Post) => void;
     remove: (post: Post) => void;
@@ -38,8 +40,8 @@
     announce: (message: string) => void;
   } = $props();
   let showContext = $state(false);
-  let showEmoji = $state(false);
-  let showOptions = $state(false);
+  let emojiMenu = $state<HTMLDetailsElement>();
+  let optionsMenu = $state<HTMLDetailsElement>();
   const own = $derived(account?.username === post.author);
   const votes = $derived(
     post.poll.reduce((total, option) => total + option.votes, 0),
@@ -48,8 +50,14 @@
     post.closesAt !== null && post.closesAt <= Date.now(),
   );
 
+  function closeMenu(menu: HTMLDetailsElement | undefined) {
+    if (!menu?.open) return;
+    menu.open = false;
+    menu.querySelector("summary")?.focus();
+  }
+
   async function share() {
-    showOptions = false;
+    closeMenu(optionsMenu);
     const url = new URL(`/p/${post.id}`, location.href).href;
     try {
       await navigator.clipboard.writeText(url);
@@ -68,7 +76,7 @@
   }
 </script>
 
-<article class="post-card" class:full>
+<article class="post-card" class:full aria-busy={pending}>
   <div class="post-top">
     <a class="post-author" href={`/@${post.author}`}>
       <Avatar name={post.author} /><span>@{post.author}</span>
@@ -81,57 +89,6 @@
     {#if post.editedAt}<span class="post-dot">·</span><span class="edited">
         Edited
       </span>{/if}
-    <div class="post-more">
-      <button
-        class="icon-button"
-        aria-expanded={showOptions}
-        aria-label="Discussion options"
-        onclick={() => (showOptions = !showOptions)}
-      >
-        <Ellipsis size={19} />
-      </button>
-      {#if showOptions}
-        <div class="popup">
-          <button onclick={share}><Link2 size={16} /> Copy link</button>
-          <button
-            onclick={() => {
-              showOptions = false;
-              mutate(post.id, "preferences", { muted: !post.muted });
-            }}
-          >
-            <VolumeX size={16} />
-            {post.muted ? "Unmute discussion" : "Mute discussion"}
-          </button>
-          {#if own}
-            <button
-              onclick={() => {
-                showOptions = false;
-                edit(post);
-              }}
-            >
-              <Pencil size={16} /> Edit post
-            </button>
-            <button
-              onclick={() => {
-                showOptions = false;
-                remove(post);
-              }}
-            >
-              <Trash2 size={16} /> Delete post
-            </button>
-          {:else}
-            <button
-              onclick={() => {
-                showOptions = false;
-                report(post);
-              }}
-            >
-              <Flag size={16} /> Report post
-            </button>
-          {/if}
-        </div>
-      {/if}
-    </div>
   </div>
   <div class="post-labels">
     {#each post.channels as channel (channel)}<a
@@ -160,7 +117,7 @@
         aria-expanded={showContext}
         onclick={() => (showContext = !showContext)}
       >
-        <ChevronDown size={15} class={showContext ? "turned" : ""} /> Author context
+        <ChevronDown size={15} class={showContext ? "turned" : ""} /> From the author
       </button>
       {#if showContext}<p>{post.context}</p>{/if}
     </div>
@@ -172,7 +129,7 @@
           class="poll-option"
           class:chosen={option.active}
           aria-pressed={option.active}
-          disabled={closed}
+          disabled={closed || pending}
           onclick={() =>
             mutate(post.id, "choices", { position: option.position })}
         >
@@ -193,32 +150,56 @@
       </small>
     </div>
   {/if}
-  {#if post.reactions.length}
-    <div class="chip-list reactions">
-      {#each post.reactions as reaction (reaction.emoji)}
-        <button
-          class="chip"
-          class:selected={reaction.active}
-          aria-pressed={reaction.active}
-          onclick={() =>
-            mutate(post.id, "reaction", {
-              emoji: reaction.emoji,
-              active: !reaction.active,
-            })}
-        >
-          {reaction.emoji}
-          {reaction.count}
-        </button>
-      {/each}
-    </div>
-  {/if}
+  <div class="chip-list reactions" role="group" aria-label="Reactions">
+    {#each post.reactions as reaction (reaction.emoji)}
+      <button
+        class="chip"
+        class:selected={reaction.active}
+        aria-label={`${reaction.emoji}, ${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`}
+        aria-pressed={reaction.active}
+        disabled={pending}
+        onclick={() =>
+          mutate(post.id, "reaction", {
+            emoji: reaction.emoji,
+            active: !reaction.active,
+          })}
+      >
+        {reaction.emoji}
+        {reaction.count}
+      </button>
+    {/each}
+    <details class="emoji-action" data-dismissable bind:this={emojiMenu}>
+      <summary class="action" aria-label="Add reaction" title="Add reaction">
+        <SmilePlus size={18} />
+      </summary>
+      <div class="popup emoji-picker">
+        {#each emojis as emoji (emoji)}
+          <button
+            aria-label={`React ${emoji}`}
+            disabled={pending}
+            onclick={() => {
+              closeMenu(emojiMenu);
+              mutate(post.id, "reaction", {
+                emoji,
+                active: !post.reactions.find(
+                  (reaction) => reaction.emoji === emoji,
+                )?.active,
+              });
+            }}
+          >
+            {emoji}
+          </button>
+        {/each}
+      </div>
+    </details>
+  </div>
   <footer class="post-actions">
-    <div class="vote-group" aria-label="Post votes">
+    <div class="vote-group" role="group" aria-label="Post votes">
       <button
         title="Upvote"
         aria-label="Upvote"
         aria-pressed={post.vote === 1}
-        disabled={own}
+        disabled={own || pending}
         onclick={() =>
           mutate(post.id, "vote", { value: post.vote === 1 ? 0 : 1 })}
       >
@@ -229,7 +210,7 @@
         title="Downvote"
         aria-label="Downvote"
         aria-pressed={post.vote === -1}
-        disabled={own}
+        disabled={own || pending}
         onclick={() =>
           mutate(post.id, "vote", { value: post.vote === -1 ? 0 : -1 })}
       >
@@ -239,40 +220,20 @@
     <a
       class="action"
       href={`/p/${post.id}#replies`}
-      aria-label={`${post.replies} replies`}
+      aria-label={`${post.replies} ${post.replies === 1 ? "reply" : "replies"}`}
     >
-      <MessageCircle size={16} /><span>
-        {post.replies}
-        {post.replies === 1 ? "reply" : "replies"}
-      </span>
+      <MessageCircle size={17} /><span>{post.replies}</span>
     </a>
-    <div class="emoji-action">
-      <button
-        class="action"
-        aria-label="Add reaction"
-        aria-expanded={showEmoji}
-        onclick={() => (showEmoji = !showEmoji)}
-      >
-        <SmilePlus size={17} />
-      </button>
-      {#if showEmoji}<div class="popup emoji-picker">
-          {#each emojis as emoji}<button
-              aria-label={`React ${emoji}`}
-              onclick={() => {
-                showEmoji = false;
-                mutate(post.id, "reaction", {
-                  emoji,
-                  active: !post.reactions.find(
-                    (reaction) => reaction.emoji === emoji,
-                  )?.active,
-                });
-              }}
-            >
-              {emoji}
-            </button>{/each}
-        </div>{/if}
-    </div>
-    <div class="action-spacer"></div>
+    <button
+      class="action"
+      title={post.saved ? "Remove bookmark" : "Save discussion"}
+      aria-label={post.saved ? "Remove bookmark" : "Save discussion"}
+      aria-pressed={post.saved}
+      disabled={pending}
+      onclick={() => mutate(post.id, "preferences", { saved: !post.saved })}
+    >
+      <Bookmark size={17} />
+    </button>
     <button
       class="action"
       title="Copy link"
@@ -281,14 +242,53 @@
     >
       <Link2 size={17} />
     </button>
-    <button
-      class="action"
-      title={post.saved ? "Remove bookmark" : "Save discussion"}
-      aria-label={post.saved ? "Remove bookmark" : "Save discussion"}
-      aria-pressed={post.saved}
-      onclick={() => mutate(post.id, "preferences", { saved: !post.saved })}
-    >
-      <Bookmark size={17} />
-    </button>
+    <details class="post-more" data-dismissable bind:this={optionsMenu}>
+      <summary
+        class="icon-button"
+        aria-label="Discussion options"
+        title="Discussion options"
+      >
+        <Ellipsis size={19} />
+      </summary>
+      <div class="popup">
+        <button
+          disabled={pending}
+          onclick={() => {
+            closeMenu(optionsMenu);
+            mutate(post.id, "preferences", { muted: !post.muted });
+          }}
+        >
+          <VolumeX size={16} />
+          {post.muted ? "Unmute discussion" : "Mute discussion"}
+        </button>
+        {#if own}
+          <button
+            onclick={() => {
+              closeMenu(optionsMenu);
+              edit(post);
+            }}
+          >
+            <Pencil size={16} /> Edit post
+          </button>
+          <button
+            onclick={() => {
+              closeMenu(optionsMenu);
+              remove(post);
+            }}
+          >
+            <Trash2 size={16} /> Delete post
+          </button>
+        {:else}
+          <button
+            onclick={() => {
+              closeMenu(optionsMenu);
+              report(post);
+            }}
+          >
+            <Flag size={16} /> Report post
+          </button>
+        {/if}
+      </div>
+    </details>
   </footer>
 </article>

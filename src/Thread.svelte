@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   import { MessageCircle, Reply as ReplyIcon } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
   import { message, request, timeAgo } from "./api";
@@ -23,6 +24,7 @@
   let page = $state(1);
   let busy = $state(false);
   let ready = $state(false);
+  let loadingReplies = $state(false);
   let error = $state("");
   let editor = $state<HTMLTextAreaElement>();
   const ordered = $derived.by(() => {
@@ -50,23 +52,40 @@
 
   $effect(() => {
     const current = id;
-    void load(current, 1);
+    void untrack(() => load(current, 1));
   });
 
   async function load(post: string, target: number) {
+    if (loadingReplies) return;
+    loadingReplies = true;
     error = "";
     try {
       const result = await request<{ replies: Reply[]; next: boolean }>(
         `/posts/${post}/replies?page=${target}`,
       );
       if (id !== post) return;
-      replies = target === 1 ? result.replies : [...replies, ...result.replies];
+      const existing = new Set(
+        target === 1 ? [] : replies.map((reply) => reply.id),
+      );
+      replies =
+        target === 1
+          ? result.replies
+          : [
+              ...replies,
+              ...result.replies.filter((reply) => !existing.has(reply.id)),
+            ];
       next = result.next;
       page = target;
+      await tick();
+      if (location.hash.startsWith("#reply-"))
+        document
+          .getElementById(location.hash.slice(1))
+          ?.scrollIntoView({ block: "nearest" });
     } catch (cause) {
       error = message(cause);
     } finally {
       ready = true;
+      loadingReplies = false;
     }
   }
 
@@ -76,7 +95,7 @@
       signin();
       return;
     }
-    if (busy) return;
+    if (busy || loadingReplies) return;
     busy = true;
     error = "";
     try {
@@ -102,13 +121,16 @@
   }
 
   async function remove(item: Reply) {
-    if (!confirm("Delete this reply?")) return;
+    if (busy || loadingReplies || !confirm("Delete this reply?")) return;
+    busy = true;
     try {
       await request(`/posts/${id}/replies/${item.id}`, "DELETE");
       await load(id, 1);
       changed();
     } catch (cause) {
       error = message(cause);
+    } finally {
+      busy = false;
     }
   }
 </script>
@@ -141,7 +163,10 @@
         rows="3"
         maxlength="2000"
         required></textarea>
-      <button class="button primary align-right" disabled={busy}>
+      <button
+        class="button primary align-right"
+        disabled={busy || loadingReplies}
+      >
         {editing ? "Save reply" : "Post reply"}
       </button>
     </form>
@@ -151,6 +176,9 @@
     </button>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if loadingReplies && !ready}<p class="loading" role="status">
+      Loading replies…
+    </p>{/if}
   {#each ordered as { item, depth } (item.id)}
     <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
       <header>
@@ -203,6 +231,7 @@
   {/each}
   {#if next}<button
       class="button subtle align-left"
+      disabled={busy || loadingReplies}
       onclick={() => load(id, page + 1)}
     >
       More replies

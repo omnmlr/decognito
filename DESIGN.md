@@ -1,0 +1,95 @@
+# Decognito design
+
+## Product and identity
+
+Decognito gives people a place to meet, talk and build a reputation under a permanent pseudonym. Make that understandable before asking for an identity. The account requires a username and password. No real name, email or phone number is required. People can publish posts and replies under their permanent username or the shared @nobody handle and neutral avatar. Reserve nobody for this purpose. Keep author attribution available to authorized owners and moderation systems. Public anonymous objects, profiles, lookups and scores must not reveal that relationship. Use [VOICE.md](VOICE.md) and [the current data boundaries](docs/security.md) for claims.
+
+Use the lowercase typographic **decognito** wordmark. Set it in Recursive with `MONO .65`, `CASL .05`, weight 685 and tracking `-.06em`. Give it space, make it the home link where appropriate, and use a lowercase d for browser recognition. Omit branding from active conversations. Existing Cog artwork remains available for future use.
+
+Use **[ Go decognito ]** for the signature action. Render the brackets visually and hide them from the accessible name. Explain the action through the surrounding identity copy. An example action has a 1 px silver outline, 6 px corners, a 51 px minimum height and roughly 17 px inline padding. Keep ordinary buttons descriptive and use the round silver send button inside a conversation.
+
+## Colour
+
+Use a neutral charcoal canvas across the defining dark theme. Keep secondary surfaces for elements that benefit from separation, including incoming bubbles and the composer. Use soft silver for text and outgoing bubbles. Theme follows the browser when System is selected. Dark is the initial product choice.
+
+| Role                        | Dark      | Light     |
+| --------------------------- | --------- | --------- |
+| Canvas                      | `#3D3D3D` | `#F3F2EF` |
+| Composer / incoming surface | `#282828` | `#E6E4E0` |
+| Deep surface                | `#1F1F1F` | `#D9D7D3` |
+| Primary text                | `#DADCE0` | `#252525` |
+| Secondary text              | `#C4C4C4` | `#414141` |
+| Muted text                  | `#B9B9B9` | `#525252` |
+| Decorative rule             | `#595959` | `#C8C6C2` |
+| Control outline             | `#8C8C8C` | `#76736D` |
+| Focus ring                  | `#F3F4F6` | `#212121` |
+| Outgoing / solid control    | `#DADCE0` | `#343434` |
+| On outgoing                 | `#252525` | `#F4F4F4` |
+
+The reference values come from the design brief. Dark primary text on canvas is 7.9:1, muted on canvas 5.5:1 and control outline on canvas 3.2:1. Treat decorative rules as visual separation only. Pair semantic colours with words or recognizable controls.
+
+## Type
+
+Self-host Recursive for brand use. The current prototype proposes the platform system face for reading text and ordinary controls after comparing both renderings at phone size. Reserve expressive mono settings for the wordmark, signature action and landing headline. Use proportional handles and timestamps in conversations and discussions. Use system UI and installed writing-system and emoji fonts for unsupported glyphs. Give text containers permission to wrap and grow. Keep usernames, code points and credentials legible at the actual control size.
+
+| Role                                    |    MONO |    CASL |      Weight | Size / line-height                     |
+| --------------------------------------- | ------: | ------: | ----------: | -------------------------------------- |
+| Reading, ordinary UI and chat metadata  |       0 |       0 |     400–650 | 13–16 px / 1.45–1.57                   |
+| Discussion and message text (system UI) |       0 |       0 |         400 | 16 px / 1.45–1.57                      |
+| Page heading (system UI)                |       0 |       0 |     650–680 | 25 px mobile, up to 50 px desktop      |
+| Centered landing                        |     .62 |     .15 | 740 and 365 | Fluid to 83 px / 1.0, second line 1.13 |
+| Control label (system UI)               |       0 |       0 |     520–650 | 15–16 px / 1.4                         |
+| Signature and wordmark                  | .65–.88 | .05–.08 |     575–685 | 16–20 px / 1.4                         |
+
+Recursive v1.085 offers MONO 0–1, CASL 0–1, wght 300–1000, slnt −15–0, and CRSV 0–1. Keep upright linear forms for reading. The proposed 76,452 B web subset keeps MONO 0–1, CASL 0–.32 and wght 350–760, with slnt and CRSV pinned to 0. A separate 31,552 B specimen exposes slant and cursive for comparison. It loads on the type specimen only. The Latin subset contains 231 mapped characters. Use platform fallback for other scripts until deferred language subsets earn their transfer cost. Maintain SIL OFL 1.1 attribution and filename provenance. [Recursive project](https://www.recursive.design/) · [Recursive v1.085 source and license](https://github.com/arrowtype/recursive/tree/6d491202cea5cf6a493ef710cbef2527b9b08939)
+
+## Space and navigation
+
+Use a base rhythm of 4, 8, 12, 16, 24, 32, 48 and 64 px. Broad gaps establish section relationships. Thin dividers mark groups of rows. Keep reading at roughly 56–68 characters per line and use a centered 640–720 px reading column. Use 18–48 px outer gutters, measured against the viewport. Full-width desktop layouts are earned by content with a clear simultaneous task.
+
+Give mobile two primary destinations, Home and Chats, in a safe-area-aware bottom bar. Remove that bar in an active conversation. Keep profile and settings in the header avatar. Use a compact desktop header with Home and Chats. Place search and new conversation or publication controls in their relevant views. Preserve browser history, deep links, form focus and an unobscured composer when the viewport contracts. Keep current public links at `/@username`, `/p/id` and `/c/channel`. Proposed private routes need validation and authorization before integration. Preserve back, forward, refresh and deep links. Visible focus follows purposeful route changes and returns to the trigger after dismissing a dialog.
+
+On the public landing, keep one signature action, a quiet sign-in link, Support us and essential legal and source links. At early home, show voluntary introduction, shared interests and username lookup as simple invitations. Give empty discussions one sentence and a meaningful way to start. Promote real discussions as participation grows. Removing the feed preserves connections and Chats. Use flat rows, bounded pages and contextual actions for public discussions.
+
+## Conversation and discovery
+
+Keep the active header to Back, the other identity and contextual options. Leave other identities’ online status, last seen and read receipts out of the interface. Keep optional typing and sound off by default if implemented. Use the desktop split at widths that support both conversation management and a readable conversation. Keep mobile Chats a separate route. Show requests separately, then pinned and recent threads as rows. Provide local search, archived and muted states, private nicknames and notes, drafts, and a preview preference. Treat unread counts as local state and clear them when a conversation is opened. Show neither a presence indicator nor another person’s read state.
+
+Use a natural message width, capped at 84% of mobile history and 510 px on desktop. Within a speaker group use 3–4 px vertical gaps. Between speakers use 12–20 px. Use 12–14 px bubble radii and about 9 × 14 px padding. Preserve line breaks, wrap long unbroken text and detect direction per bubble. Use OS emoji input and device-rendered Unicode. Give the smiley control an accessible name. A full picker must be lazy, self-hosted and measured independently.
+
+Place timestamp and confirmed delivery under a group. Sent is relay acceptance. Delivered requires durable recipient-device acknowledgement. Surface failures and a retry next to the failed message. Keep a short conversation close to the composer. When reading older history, keep the anchor stable as messages or pages arrive, and offer a jump to the newest. Use a text label for the composer, a 44 px minimum icon target and a 48 px circular send control. Let drafts wrap and expand, and handle virtual keyboards before shipping. Preserve line breaks during IME composition and when entering multi-line text. Retain drafts according to the confirmed local-storage policy.
+
+Use named, keyboard-accessible context controls for reply, edit, reaction, copy, selection, deletion and reporting. Pinning, nicknames and private search stay local. A successfully deleted bubble ordinarily disappears. Only an affected reply needs a brief reference to unavailable content. Keep internal deletion records through sync and restore, support pending and failure states, and use accurate scope text for Delete for me and Request deletion for everyone.
+
+Entering Match is voluntary. Offer Anywhere and Shared interests before entry. Wait, cancel, retry and opt into a global fallback without fictitious activity. Introductions require mutual acceptance and chat continuation requires its own applicable consent. Keep End chat, Block and Report reachable. Only verified backend state can authorize match transitions. Distinguish relay loss, ambiguous queue status and reconnection.
+
+Explain message storage and Mutual Restore in context. Clearing browser data, device loss and storage eviction can remove local history. Explain browser private-mode storage limitations before relying on persistence. When history exists on another participating device, request an explicit share to a verified device. Show sender and recipient consent, device verification, pending, failure and unavailable states. Use wording approved against the actual implementation.
+
+## Accessibility and behavior
+
+- Use landmarks, headings, labels, fieldsets, native links and correctly named buttons. Provide a skip link, clear focus, visible labels when space permits and an equivalent input path for every pointer interaction.
+- Use 44 px minimum targets for frequent controls and check WCAG 2.2 AA target size and spacing elsewhere. Check text contrast, control states, keyboard reach, focus visibility and content at 200% text resize and 320 px reflow. Test desktop zoom, physical keyboards and touch input.
+- Design loading, empty, error, reconnect and success around the next task. Keep results and status messages readable and announce changes politely. Keep useful content and inputs when a recoverable request fails.
+- Use motion sparingly for feedback and orientation. Respect reduced motion. Default to silence and defer any optional sound assets until enabled.
+- Avoid nested cards, sequential icon grids, excessive pills, decorative labels, fake presence, invented activity, noisy layouts, terminal cosplay and identity marks in private conversations.
+
+## Account and discussion rules
+
+- Usernames contain 3–24 ASCII letters, digits or single hyphens. Start and end with a letter or digit. Canonicalize to lowercase and enforce permanent, case-insensitive uniqueness. Reserve @nobody against ordinary registration, including case variants.
+- Passwords and passphrases require at least 20 characters. Prevent common or otherwise blocked passwords through engineering checks. Explain that password recovery is unavailable. Human verification needs explicit progress, failure, retry and successful states with accessible labels and announcements. Turnstile is the preferred candidate. The design uses local states only.
+- Use one compact identity choice for posts and replies. Show @nobody without a navigable account link. Place management behind the existing private author boundary. Preserve authorization, abuse prevention, blocking and moderation through stable internal author identifiers.
+- Show the cumulative public profile contribution score by default and offer a privacy switch. Clamp only the displayed cumulative score to 1. Keep underlying values accurate and individual discussion scores signed. Compute public aggregates from username-attributed contributions. Exclude anonymous activity, so neither totals nor profile histories reveal its authors. Avoid rankings and trustworthiness labels.
+
+## Approved direction and implementation
+
+The second brief sets the navigation, account rules, shared anonymous identity, score semantics and moderation boundaries. The approved [final prototype](https://github.com/omnmlr/decognito/tree/2327ec836a4f43d48aa209045b34fb34c3802653/design/exploration) combines a centered landing, editorial hierarchy for discussions and a compact desktop conversation list.
+
+The Svelte integration uses the approved design for supported routes. Native browser and password-manager tools handle password generation. See the [frontend review](docs/frontend-review/README.md) for production-interface captures, backend requirements and verification. Anonymous introductions with mutual identity exchange, temporary links, optional conversation expiry, the privacy panel and Mutual Restore still require engineering and product approval.
+
+## Approved screen groups
+
+Flatten the preview chrome from the visual references. Use neutral charcoal with no outer device frame. Give privacy introduction a separate, visible read before credentials. Stack the two privacy groups on phones. The three-step onboarding has a 420 px reading width, a 53 px charcoal input, 50 px silver functional actions and the signature outline on final submission. Confirm username permanence and password retention explicitly. Verification belongs on confirmation. Never suggest an availability or security guarantee from a visual state alone.
+
+Public reading retains Interests, Friends, World and Latest with Saved as its own view. Put direct vote actions and native reaction chips on both cards and replies. Keep deeper branches readable with a bounded indent and an expandable continuation. Copy the canonical discussion link rather than the current feed address. Keep the same neutral @nobody avatar in posts, replies and author tools.
+
+Desktop Chats can use up to 1760 px with a 248–350 px list and natural bubbles. Short threads start closer to the header on desktop. Remove the global tabs in conversation. Keep the mobile tabs fixed to the browser viewport while scrolling and tuck them away while editing text. Use the browser viewport’s safe-area and keyboard behavior together with the accessible focus order. See the [final review checklist](https://github.com/omnmlr/decognito/blob/2327ec836a4f43d48aa209045b34fb34c3802653/design/exploration/FINAL-REVIEW.md).
