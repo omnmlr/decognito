@@ -8,18 +8,20 @@
     Info,
     ShieldCheck,
   } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { ApiError, message, request } from "./api";
   import type { Account, Channel } from "./model";
   import { usernameIssue } from "./usernames";
 
   let {
     mode,
+    focusOnOpen,
     channels,
     registered,
     finish,
   }: {
     mode: "join" | "signin";
+    focusOnOpen: boolean;
     channels: Channel[];
     registered: (account: Account) => void;
     finish: (account: Account) => void;
@@ -43,7 +45,12 @@
   let selected = $state<string[]>([]);
   let editingSetup = $state(false);
   let checking = $state(false);
-  let registrationInterrupted = $state(false);
+  let uncertainUsername = $state("");
+  const registrationUnconfirmed = $derived(
+    mode === "join" && step === 3 && uncertainUsername === username,
+  );
+  const registrationUnconfirmedMessage =
+    "We couldn’t confirm whether your identity was created. Try signing in with the username and password you chose before trying again.";
 
   const privacyNo = [
     "Your real name",
@@ -86,6 +93,10 @@
       : { level: 2, label: "Could be stronger" };
   });
 
+  onMount(() => {
+    if (focusOnOpen) stageHeading?.focus();
+  });
+
   async function move(next: number) {
     step = next;
     show = false;
@@ -115,6 +126,11 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (registrationUnconfirmed) return;
+    await submitCredentials();
+  }
+
+  async function submitCredentials() {
     if (busy) return;
     error = "";
     if (mode === "join") {
@@ -157,13 +173,19 @@
             savedPassword,
           },
         );
+        if (result.account?.username !== username) {
+          throw new Error("Registration response could not be confirmed");
+        }
         completed(result.account);
       }
     } catch (cause) {
       // A registration or sign-in response can be lost after the cookie is set.
       // Recover only our own session. The server owns name reservation and uniqueness.
-      const interrupted = !(cause instanceof ApiError) || cause.status >= 500;
-      if (mode === "join" && interrupted) registrationInterrupted = true;
+      const interrupted =
+        !(cause instanceof ApiError) ||
+        cause.status >= 500 ||
+        (cause.status >= 200 && cause.status < 300);
+      if (mode === "join" && interrupted) uncertainUsername = username;
       if (interrupted || (cause instanceof ApiError && cause.status === 409)) {
         checking = true;
         try {
@@ -179,11 +201,8 @@
         }
       }
       await fail(
-        mode === "join" &&
-          registrationInterrupted &&
-          cause instanceof ApiError &&
-          cause.status === 409
-          ? "This username is unavailable. If your earlier submission succeeded, sign in with the password you chose."
+        registrationUnconfirmed
+          ? registrationUnconfirmedMessage
           : message(cause),
       );
     } finally {
@@ -558,37 +577,53 @@
           bind:this={errorElement}
         >
           {error}
-        </p>{/if}
-      {#if error && mode === "join" && step === 3 && registrationInterrupted}<a
-          class="text-button align-left"
-          href="/sign-in"
-        >
-          Sign in
-        </a>{/if}
-      <div
-        class="auth-actions"
-        class:confirmation={mode === "join" && step === 3}
-      >
-        <button
-          class="button"
-          class:primary={mode === "signin" || step === 1 || step === 2}
-          class:subtle={mode === "join" && step === 0}
-          class:signature={mode === "join" && step === 3}
-          disabled={busy}
-        >
-          {#if busy}
+        </p>{:else if registrationUnconfirmed && !busy}
+        <p class="error" role="status">{registrationUnconfirmedMessage}</p>
+      {/if}
+      {#if registrationUnconfirmed}
+        <div class="auth-actions">
+          {#if !busy}
+            <a class="button primary" href="/sign-in">Try signing in</a>
+          {/if}
+          <button
+            type="button"
+            class="button subtle"
+            disabled={busy}
+            onclick={submitCredentials}
+          >
             {checking
               ? "Checking your session…"
-              : mode === "signin"
-                ? "Signing in…"
-                : "Creating your identity…"}
-          {:else if mode === "signin"}Sign in
-          {:else if step === 3}<span aria-hidden="true">[</span> Go decognito
-            <span aria-hidden="true">]</span>
-          {:else}Continue {#if step > 0}<ArrowRight size={17} />{/if}
-          {/if}
-        </button>
-      </div>
+              : busy
+                ? "Trying again…"
+                : "Retry creating identity"}
+          </button>
+        </div>
+      {:else}
+        <div
+          class="auth-actions"
+          class:confirmation={mode === "join" && step === 3}
+        >
+          <button
+            class="button"
+            class:primary={mode === "signin" || step === 1 || step === 2}
+            class:subtle={mode === "join" && step === 0}
+            class:signature={mode === "join" && step === 3}
+            disabled={busy}
+          >
+            {#if busy}
+              {checking
+                ? "Checking your session…"
+                : mode === "signin"
+                  ? "Signing in…"
+                  : "Creating your identity…"}
+            {:else if mode === "signin"}Sign in
+            {:else if step === 3}<span aria-hidden="true">[</span> Go decognito
+              <span aria-hidden="true">]</span>
+            {:else}Continue {#if step > 0}<ArrowRight size={17} />{/if}
+            {/if}
+          </button>
+        </div>
+      {/if}
       {#if mode === "signin"}
         <p class="auth-switch">
           New to Decognito? <a href="/join">Create an identity</a>
