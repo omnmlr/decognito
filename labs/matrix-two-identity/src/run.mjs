@@ -26,7 +26,34 @@ const freePort = async () => {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms)),
   hsPort = await freePort(),
   base = "http://127.0.0.1:" + hsPort;
-let hs, sv, browser, appFixture;
+let hs, sv, browser, appFixture, guardDrain, measuredReport;
+// Keep interception installed while stopping every SDK (including the unverified
+// device), then keep Chromium offline while Playwright drains intercepted work.
+async function quiesceRouteGuards() {
+  if (!browser) return;
+  guardDrain ??= Promise.allSettled(
+    browser.contexts().map(async (context) => {
+      try {
+        await Promise.all(
+          context
+            .pages()
+            .map((page) => page.evaluate(() => window.lab?.stop())),
+        );
+      } finally {
+        await context.setOffline(true);
+        await context.unrouteAll({ behavior: "wait" });
+      }
+    }),
+  ).then((results) => {
+    const failures = results.filter((result) => result.status === "rejected");
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((failure) => failure.reason),
+        "Matrix fixture route shutdown failed",
+      );
+  });
+  return guardDrain;
+}
 const bindingRequested = process.env.DECOGNITO_APP_BINDING === "1";
 const homeserverLog = path.join(T, "server.log"),
   hsOut = createWriteStream(homeserverLog, { flags: "wx", mode: 0o600 });
@@ -395,6 +422,8 @@ try {
       deniedCallbacksInvoked: calls,
     });
   }
+  await quiesceRouteGuards();
+  assert.equal(appCookiesAtMatrix, 0);
   assert.deepEqual(guard, {
     nonlocal: 0,
     receipts: 0,
@@ -408,74 +437,75 @@ try {
       visibleControlTypes.has("m.key.verification." + suffix),
       "expected standard verification event: " + suffix,
     );
-  console.log(
-    JSON.stringify(
-      {
-        chromium: browser.version(),
-        synapse: execFileSync(
-          PY,
-          [
-            "-c",
-            "from importlib.metadata import version; print(version('matrix-synapse'))",
-          ],
-          { encoding: "utf8" },
-        ).trim(),
-        sdk: JSON.parse(
-          await fs.readFile(
-            new URL(
-              "../node_modules/matrix-js-sdk/package.json",
-              import.meta.url,
-            ),
+  measuredReport = JSON.stringify(
+    {
+      chromium: browser.version(),
+      synapse: execFileSync(
+        PY,
+        [
+          "-c",
+          "from importlib.metadata import version; print(version('matrix-synapse'))",
+        ],
+        { encoding: "utf8" },
+      ).trim(),
+      sdk: JSON.parse(
+        await fs.readFile(
+          new URL(
+            "../node_modules/matrix-js-sdk/package.json",
+            import.meta.url,
           ),
-        ).version,
-        wasm: JSON.parse(
-          await fs.readFile(
-            new URL(
-              "../node_modules/@matrix-org/matrix-sdk-crypto-wasm/package.json",
-              import.meta.url,
-            ),
+        ),
+      ).version,
+      wasm: JSON.parse(
+        await fs.readFile(
+          new URL(
+            "../node_modules/@matrix-org/matrix-sdk-crypto-wasm/package.json",
+            import.meta.url,
           ),
-        ).version,
-        crypto: peers[0].version,
-        ...(bindingProof ? { decognitoBinding: bindingProof } : {}),
-        independentIdentities: 2,
-        isolatedBrowserContexts: 3,
-        distinctFingerprints: 3,
-        indexedDbStoreCounts: peers.map((x) => x.indexedDbStores),
-        publicRegistrationHttpStatus: reg.status,
-        unverifiedIntendedSendBlocked: true,
-        verifiedBy: declining
-          ? null
-          : "official Matrix in-room m.sas.v1; controller matched SAS from separate browser contexts and confirmed both SDK prompts",
-        sas: {
-          method: "m.sas.v1",
-          displayComparison:
-            "3 decimal values and 7 emoji on separate browser contexts",
-          comparisonPerformedBy: "test controller, not a human",
-          result: declining ? "cancelled" : "verified",
-          rejectionCodeOnBothDevices: declining ? "m.mismatched_sas" : null,
-          trustAbsentAfterRejection: declining ? true : null,
-          successfulCeremonyDoneOnBoth: declining ? false : true,
-          clearVerificationControlTypesObserved: [
-            ...visibleControlTypes,
-          ].sort(),
-        },
-        results,
-        guard,
+        ),
+      ).version,
+      crypto: peers[0].version,
+      ...(bindingProof ? { decognitoBinding: bindingProof } : {}),
+      independentIdentities: 2,
+      isolatedBrowserContexts: 3,
+      distinctFingerprints: 3,
+      indexedDbStoreCounts: peers.map((x) => x.indexedDbStores),
+      publicRegistrationHttpStatus: reg.status,
+      unverifiedIntendedSendBlocked: true,
+      verifiedBy: declining
+        ? null
+        : "official Matrix in-room m.sas.v1; controller matched SAS from separate browser contexts and confirmed both SDK prompts",
+      sas: {
+        method: "m.sas.v1",
+        displayComparison:
+          "3 decimal values and 7 emoji on separate browser contexts",
+        comparisonPerformedBy: "test controller, not a human",
+        result: declining ? "cancelled" : "verified",
+        rejectionCodeOnBothDevices: declining ? "m.mismatched_sas" : null,
+        trustAbsentAfterRejection: declining ? true : null,
+        successfulCeremonyDoneOnBoth: declining ? false : true,
+        clearVerificationControlTypesObserved: [...visibleControlTypes].sort(),
       },
-      null,
-      2,
-    ),
+      results,
+      guard,
+    },
+    null,
+    2,
   );
 } finally {
-  if (appFixture) await appFixture.close();
-  if (browser) await browser.close();
-  if (sv) await new Promise((r) => sv.close(r));
-  if (hs && hs.exitCode === null) {
-    const done = once(hs, "exit");
-    hs.kill("SIGTERM");
-    await done;
+  try {
+    await quiesceRouteGuards();
+  } finally {
+    if (appFixture) await appFixture.close();
+    if (browser) await browser.close();
+    if (sv) await new Promise((r) => sv.close(r));
+    if (hs && hs.exitCode === null) {
+      const done = once(hs, "exit");
+      hs.kill("SIGTERM");
+      await done;
+    }
+    hsOut.end();
+    await fs.rm(T, { recursive: true, force: true });
   }
-  hsOut.end();
-  await fs.rm(T, { recursive: true, force: true });
 }
+console.log(measuredReport);
