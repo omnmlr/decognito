@@ -101,6 +101,32 @@ paths:
             description: Password and current session rotated,
             other sessions revoked,
           }
+  /me/interests:
+    get:
+      description: Read the current identity's selected channel slugs in alphabetical order.
+      security: [{ session: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/InterestSet" }
+        "401": { description: A valid session is required }
+    put:
+      description: Replace all subscriptions for the current identity together. An empty list clears them. Pins and mutes are not affected.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InterestSet" }
+      responses:
+        "200": { $ref: "#/components/responses/InterestSet" }
+        "400":
+          {
+            description: Invalid or duplicate channel slugs or unexpected fields,
+          }
+        "401": { description: A valid session is required }
+        "403": { description: Origin does not match }
+        "415": { description: JSON is required }
+        "422":
+          { description: One or more channels do not exist; nothing changed }
   /me/profile-privacy:
     get:
       security: [{ session: [] }]
@@ -533,12 +559,6 @@ components:
       name: id
       required: true
       schema: { type: string, format: uuid }
-    ProfilePrivacy:
-      type: object
-      additionalProperties: false
-      required: [hideScore]
-      properties:
-        hideScore: { type: boolean }
     Username:
       in: path
       name: username
@@ -549,6 +569,22 @@ components:
       name: page
       schema: { type: integer, minimum: 1, maximum: 50, default: 1 }
   schemas:
+    InterestSet:
+      type: object
+      additionalProperties: false
+      required: [interests]
+      properties:
+        interests:
+          type: array
+          maxItems: 24
+          uniqueItems: true
+          items: { type: string, pattern: "^[a-z][a-z-]{1,29}$" }
+    ProfilePrivacy:
+      type: object
+      additionalProperties: false
+      required: [hideScore]
+      properties:
+        hideScore: { type: boolean }
     Username:
       type: string
       minLength: 3
@@ -636,6 +672,11 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ComposeReply" }
   responses:
+    InterestSet:
+      description: The current identity's complete saved channel subscriptions
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/InterestSet" }
     ProfilePrivacy:
       description: The current identity's saved profile-score visibility
       content:
