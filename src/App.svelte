@@ -73,6 +73,7 @@
   let actionBusy = $state(false);
   let pendingPosts = $state(new Set<string>());
   let paging = $state(false);
+  let feedSignal: AbortSignal | undefined;
   let theme = $state("dark");
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
@@ -200,6 +201,8 @@
     };
     if (!state.ready) return;
     const controller = new AbortController();
+    feedSignal = controller.signal;
+    paging = false;
     void load(state, controller.signal);
     return () => controller.abort();
   });
@@ -585,16 +588,18 @@
   }
 
   async function loadMore() {
-    if (paging || loading || !more) return;
-    const start = path + location.search;
-    const viewer = account?.id;
+    const signal = feedSignal;
+    if (!signal || signal.aborted || paging || loading || !more) return;
     const nextPage = page + 1;
     paging = true;
     try {
       const results = await request<{ posts: Post[]; next: boolean }>(
         `/posts?${params({ ...currentFeed(), page: String(nextPage) })}`,
+        "GET",
+        undefined,
+        signal,
       );
-      if (start !== path + location.search || account?.id !== viewer) return;
+      if (signal.aborted) return;
       const loaded = new Set(posts.map((post) => post.id));
       posts = [
         ...posts,
@@ -603,9 +608,9 @@
       more = results.next;
       page = nextPage;
     } catch (cause) {
-      announce(message(cause));
+      if (!signal.aborted) announce(message(cause));
     } finally {
-      paging = false;
+      if (!signal.aborted) paging = false;
     }
   }
 
