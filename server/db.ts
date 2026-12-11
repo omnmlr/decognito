@@ -13,6 +13,10 @@ export function* incompatibleActiveUsernames(db: DatabaseSync) {
   }
 }
 
+const privateMemory = new WeakSet<DatabaseSync>();
+export const isPrivateMemoryDatabase = (db: DatabaseSync) =>
+  privateMemory.has(db);
+
 export function openDatabase(path: string) {
   if (path !== ":memory:")
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -99,6 +103,7 @@ export function openDatabase(path: string) {
     db.prepare("DELETE FROM reply_requests WHERE expires_at <= ?").run(
       Date.now(),
     );
+    if (path === ":memory:") privateMemory.add(db);
     return db;
   } catch (error) {
     db.close();

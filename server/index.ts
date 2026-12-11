@@ -137,6 +137,8 @@ server.listen(port, host, () => {
     const api = createApp(db, origin.origin, Date.now, breached, {
       anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
       opportunityFeedPreview: process.env.DECOGNITO_RANKING_PREVIEW === "1",
+      stableOpportunityPreview:
+        process.env.DECOGNITO_STABLE_RANKING_PREVIEW === "1",
     });
     // No HTTP handler is installed until all synchronous initialization succeeds.
     const app = makeHttpApp(api);

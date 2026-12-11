@@ -262,7 +262,7 @@ export function feed(
 // Number the eligible subset of the bounded retrieval pool before consulting reply histories.
 // The single-chain probe stops once the oldest unanswered post is found. If every post is
 // answered it checks each eligible history once, without scanning older global posts.
-const opportunityPage = `
+const opportunityRanking = `
   WITH RECURSIVE candidates AS MATERIALIZED (
     SELECT p.id, p.created_at, p.type, p.solved, ${netVotes} AS net, ${subscribedChannel} AS subscribed
     ${postSource}
@@ -280,12 +280,61 @@ const opportunityPage = `
     FROM probe JOIN eligible p ON p.n = probe.n + 1 WHERE NOT probe.unanswered
   ), chosen AS (
     SELECT id FROM probe WHERE unanswered LIMIT 1
-  ), page AS MATERIALIZED (
-    SELECT id, pos, CASE WHEN pos < 8 THEN 0 WHEN id = (SELECT id FROM chosen) THEN 1 ELSE 2 END AS segment
-    FROM ranked ORDER BY segment, pos LIMIT 16 OFFSET ?4
+  )`;
+const opportunityOrder = `SELECT id, pos,
+    CASE WHEN pos < 8 THEN 0 WHEN id = (SELECT id FROM chosen) THEN 1 ELSE 2 END AS segment
+    FROM ranked ORDER BY segment, pos`;
+const opportunityPage = `${opportunityRanking}, page AS MATERIALIZED (
+    ${opportunityOrder} LIMIT 16 OFFSET ?4
   )
-  ${postSelect} JOIN page ON page.id = p.id ORDER BY page.segment, page.pos
-`;
+  ${postSelect} JOIN page ON page.id = p.id ORDER BY page.segment, page.pos`;
+
+/** Only for the isolated opt-in cursor route. Nothing but bounded post IDs leaves this step. */
+export function freezeOpportunityOrder(
+  db: DatabaseSync,
+  viewer: string,
+  now: number,
+) {
+  return rows<{ id: string }>(
+    db,
+    `${opportunityRanking} ${opportunityOrder} LIMIT 600`,
+    viewer,
+    now - 30 * 86_400_000,
+    now,
+  ).map(({ id }) => id);
+}
+
+// Initial ranking is frozen; authorization, post text and viewer-specific DTO fields are not.
+// Recheck membership in the original sequence, not membership in today's differently ranked top 600.
+export function visibleOpportunitySlice(
+  db: DatabaseSync,
+  viewer: string,
+  ids: string[],
+  from: number,
+  now: number,
+) {
+  const list = rows<RawPost>(
+    db,
+    `
+    WITH slice AS MATERIALIZED (
+      SELECT p.id, j.key AS offset FROM json_each(?2) j
+      JOIN posts p ON p.id = j.value JOIN identities u ON u.id = p.author
+      LEFT JOIN post_settings s ON s.identity_id = ?1 AND s.post = p.id
+      WHERE j.key >= ?3 AND p.created_at >= ?4 AND ${visible} AND ${unmutedPost} AND ${unmutedChannel}
+      ORDER BY j.key LIMIT 16
+    )
+    ${postSelect} JOIN slice ON slice.id = p.id
+    ORDER BY slice.offset`,
+    viewer,
+    JSON.stringify(ids),
+    from,
+    now - 30 * 86_400_000,
+  );
+  return {
+    posts: expand(db, list.slice(0, 15), viewer),
+    next: list[15] && ids.indexOf(list[15].id, from),
+  };
+}
 
 /** Caller holds a read snapshot that also establishes the authenticated account's Feed setting. */
 export function opportunityFeed(
