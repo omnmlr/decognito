@@ -4,9 +4,17 @@
 
 Decognito gives people a place to meet, talk and build a reputation under a permanent pseudonym. Make that understandable before asking for an identity. The account requires a username and password. No real name, email or phone number is required. People can publish posts and replies under their permanent username or the shared @nobody handle and neutral avatar. Reserve nobody for this purpose. Keep author attribution available to authorized owners and moderation systems. Public anonymous objects, profiles, lookups and scores must not reveal that relationship. Use [VOICE.md](VOICE.md) and [the current data boundaries](docs/security.md) for claims.
 
-Use the lowercase typographic **decognito** wordmark. Set it in Recursive with `MONO .65`, `CASL .05`, weight 685 and tracking `-.06em`. Give it space, make it the home link where appropriate, and use a lowercase d for browser recognition. Omit branding from active conversations. Existing Cog artwork remains available for future use.
+Use the lowercase typographic **decognito** wordmark. Set it in Recursive with `MONO .65`, `CASL .05`, weight 685 and tracking `-.06em`. Give it space, make it the home link where appropriate, and use a lowercase d for browser recognition. Omit branding from active conversations. Use Cog in the single approved placement below.
 
 Use **[ Go decognito ]** for the signature action. Render the brackets visually and hide them from the accessible name. Explain the action through the surrounding identity copy. An example action has a 1 px silver outline, 6 px corners, a 51 px minimum height and roughly 17 px inline padding. Keep ordinary buttons descriptive and use the round silver send button inside a conversation.
+
+### Cog on the signed-out landing page
+
+Use the [original Cog artwork](public/brand/README.md) once, to the left of the existing lowercase wordmark, only after confirming the visitor is signed out. Reserve space during the check without fetching the image. Use a 20 CSS px square, a 7 px gap to the type and a 1 px downward optical adjustment. Leave at least 8 px clear of other nearby elements. Keep the silhouette and its direction unchanged. The headline, typography and primary action stay in their existing positions. If space is too tight, omit Cog rather than shrinking the wordmark or moving an action.
+
+Use `cog-dark.svg` on the charcoal theme and `cog-light.svg` on the light theme. Follow the app theme, using the browser preference only when System is selected. The mark is decorative inside the existing home link: no extra label, focus target, hover behavior or action. Hide it in forced colors. Keep the wordmark and controls usable without images. Do not add a badge, animation, or any new artwork or expressions.
+
+Keep the lowercase d favicon and other product surfaces unchanged. Do not use Cog in authenticated navigation, onboarding, empty states, messages, connection or account errors, privacy or security guidance, or anywhere it could suggest verification, protection or a speaker. The archived launcher and lockup assets are not part of this approval. Any separate promotional use or future placement needs its own review.
 
 ## Colour
 

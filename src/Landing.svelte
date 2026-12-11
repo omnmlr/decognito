@@ -1,9 +1,20 @@
 <script lang="ts">
+  let {
+    showCog,
+    reserveCogSpace,
+  }: { showCog: boolean; reserveCogSpace: boolean } = $props();
+
   const reassurance = "No email. No phone number. No real name required.";
 </script>
 
 <main class="landing" id="main" tabindex="-1">
-  <a href="/" class="wordmark landing-brand" aria-label="Decognito home">
+  <a
+    href="/"
+    class="wordmark landing-brand"
+    class:cog-lockup={showCog || reserveCogSpace}
+    class:cog-asset={showCog}
+    aria-label="Decognito home"
+  >
     decognito
   </a>
   <section class="landing-hero" aria-labelledby="landing-title">
@@ -34,3 +45,41 @@
     <a href="/discussions">Public discussions</a>
   </nav>
 </main>
+
+<style>
+  .cog-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .cog-lockup::before {
+    content: "";
+    flex: none;
+    inline-size: 20px;
+    block-size: 20px;
+  }
+
+  .cog-asset::before {
+    background: url("/brand/cog-dark.svg") center / contain no-repeat;
+    transform: translateY(1px);
+  }
+
+  :global(:root[data-theme="light"]) .cog-asset::before {
+    background-image: url("/brand/cog-light.svg");
+  }
+
+  @media (prefers-color-scheme: light) {
+    :global(:root[data-theme="system"]) .cog-asset::before {
+      background-image: url("/brand/cog-light.svg");
+    }
+  }
+
+  @media (forced-colors: active) {
+    .cog-lockup::before,
+    :global(:root[data-theme]) .cog-asset::before {
+      display: none;
+      background-image: none;
+    }
+  }
+</style>
