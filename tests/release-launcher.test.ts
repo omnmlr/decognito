@@ -1,3 +1,4 @@
+import { createServer } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -423,6 +424,79 @@ it("keeps local development independent of the compiled shell", async () => {
         ).toBe(404);
       },
       { DECOGNITO_DEV: "1", DECOGNITO_ORIGIN: "http://localhost:3000" },
+    );
+  });
+}, 12_000);
+
+it("leaves fresh and existing storage untouched when another listener owns the port", async () => {
+  await withRelease(async (directory, existing) => {
+    const fixture = new DatabaseSync(existing);
+    fixture.exec("CREATE TABLE synthetic_marker(value INTEGER)");
+    fixture.close();
+    const before = await readFile(existing);
+    const fresh = join(directory, "not-created", "release.sqlite");
+    const holder = createServer();
+    try {
+      holder.listen(0, "127.0.0.1");
+      await once(holder, "listening");
+      const address = holder.address();
+      if (!address || typeof address === "string")
+        throw new Error("No test port");
+      for (const database of [existing, fresh]) {
+        const result = spawnSync(process.execPath, [launcher], {
+          cwd: directory,
+          env: releaseEnvironment(database, { PORT: String(address.port) }),
+          encoding: "utf8",
+          timeout: 6000,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("EADDRINUSE");
+        expect(result.stdout).not.toContain("Decognito listening");
+      }
+      expect(await readFile(existing)).toEqual(before);
+      expect((await readdir(directory)).sort()).toEqual([
+        "dist",
+        "release.sqlite",
+      ]);
+    } finally {
+      holder.close();
+    }
+  });
+}, 15_000);
+
+it("releases the requested address without announcing readiness when storage cannot open", async () => {
+  await withRelease(async (directory) => {
+    const reserved = createServer();
+    reserved.listen(0, "127.0.0.1");
+    await once(reserved, "listening");
+    const address = reserved.address();
+    if (!address || typeof address === "string")
+      throw new Error("No test port");
+    const closed = once(reserved, "close");
+    reserved.close();
+    await closed;
+    const blocker = join(directory, "not-a-directory");
+    await writeFile(blocker, "synthetic");
+    const result = spawnSync(process.execPath, [launcher], {
+      cwd: directory,
+      env: releaseEnvironment(join(blocker, "release.sqlite"), {
+        PORT: String(address.port),
+      }),
+      encoding: "utf8",
+      timeout: 6000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stdout).not.toContain("Decognito listening");
+    expect(await readFile(blocker, "utf8")).toBe("synthetic");
+    // A normal launch can immediately own the same address and answer.
+    await withListener(
+      directory,
+      async (at) => {
+        expect((await at("/api/v1/status")).status).toBe(200);
+      },
+      { PORT: String(address.port) },
     );
   });
 }, 12_000);

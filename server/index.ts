@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
-import { serve } from "@hono/node-server";
+import { createServer } from "node:http";
+import { getRequestListener } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
@@ -71,60 +72,78 @@ if (!development) {
     );
 }
 
-// Opening SQLite can create files and migrate an existing store. Only do it
-// after the static launch prerequisites have passed; binding still comes last.
-const db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
-const api = createApp(db, origin.origin, Date.now, breached, {
-  anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
-  opportunityFeedPreview: process.env.DECOGNITO_RANKING_PREVIEW === "1",
-});
-const app = new Hono<{ Bindings: NetworkBindings }>();
+function makeHttpApp(api: ReturnType<typeof createApp>) {
+  const app = new Hono<{ Bindings: NetworkBindings }>();
 
-app.use("*", async (c, next) => {
-  // Apply these to the final response. The mounted API can return a separate
-  // Response that does not inherit headers prepared before dispatch.
-  await next();
-  const headers = c.res.headers;
-  headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("X-Robots-Tag", "noindex, nofollow");
-  headers.set("Referrer-Policy", "no-referrer");
-  headers.set("X-Frame-Options", "DENY");
-  headers.set(
-    "Permissions-Policy",
-    "camera=(), microphone=(), geolocation=(), payment=()",
+  app.use("*", async (c, next) => {
+    // Apply these to the final response. The mounted API can return a separate
+    // Response that does not inherit headers prepared before dispatch.
+    await next();
+    const headers = c.res.headers;
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("X-Robots-Tag", "noindex, nofollow");
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("X-Frame-Options", "DENY");
+    headers.set(
+      "Permissions-Policy",
+      "camera=(), microphone=(), geolocation=(), payment=()",
+    );
+    headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+    );
+    if (!local) headers.set("Strict-Transport-Security", "max-age=31536000");
+  });
+
+  app.all("/api/*", (c) => {
+    // Socket address only. Forwarding headers are untrusted until deployed behind an explicit proxy boundary.
+    return api.fetch(c.req.raw, c.env);
+  });
+  app.use("*", (c, next) =>
+    c.req.path.startsWith("/api/") ? next() : compress()(c, next),
   );
-  headers.set(
-    "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+  app.use(
+    "/assets/*",
+    serveStatic({
+      root: "./dist",
+      onFound: (_, c) =>
+        c.header("Cache-Control", "public, max-age=31536000, immutable"),
+    }),
   );
-  if (!local) headers.set("Strict-Transport-Security", "max-age=31536000");
-});
+  app.use("/brand/*", serveStatic({ root: "./dist" }));
+  app.use("/third-party-notices.txt", serveStatic({ root: "./dist" }));
+  app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
+  app.get("*", (c) => {
+    if (development || !c.req.header("accept")?.includes("text/html"))
+      return c.notFound();
+    c.header("Cache-Control", "no-store");
+    return c.html(shell);
+  });
 
-app.all("/api/*", (c) => {
-  // Socket address only. Forwarding headers are untrusted until deployed behind an explicit proxy boundary.
-  return api.fetch(c.req.raw, c.env);
-});
-app.use("*", (c, next) =>
-  c.req.path.startsWith("/api/") ? next() : compress()(c, next),
-);
-app.use(
-  "/assets/*",
-  serveStatic({
-    root: "./dist",
-    onFound: (_, c) =>
-      c.header("Cache-Control", "public, max-age=31536000, immutable"),
-  }),
-);
-app.use("/brand/*", serveStatic({ root: "./dist" }));
-app.use("/third-party-notices.txt", serveStatic({ root: "./dist" }));
-app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
-app.get("*", (c) => {
-  if (development || !c.req.header("accept")?.includes("text/html"))
-    return c.notFound();
-  c.header("Cache-Control", "no-store");
-  return c.html(shell);
-});
+  return app;
+}
 
-serve({ fetch: app.fetch, port, hostname: host }, ({ address, port }) => {
-  console.info(`Decognito listening on ${address}:${port}`);
+// Keep ownership of this same listener: a temporary port probe followed by
+// reopening the address would reintroduce a gap between admission and binding.
+const server = createServer();
+server.listen(port, host, () => {
+  let db: ReturnType<typeof openDatabase> | undefined;
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Expected a bound TCP listener.");
+    db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
+    const api = createApp(db, origin.origin, Date.now, breached, {
+      anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
+      opportunityFeedPreview: process.env.DECOGNITO_RANKING_PREVIEW === "1",
+    });
+    // No HTTP handler is installed until all synchronous initialization succeeds.
+    const app = makeHttpApp(api);
+    server.on("request", getRequestListener(app.fetch, { hostname: host }));
+    console.info(`Decognito listening on ${address.address}:${address.port}`);
+  } catch (error) {
+    server.close();
+    db?.close();
+    throw error;
+  }
 });
