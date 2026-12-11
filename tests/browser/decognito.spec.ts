@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Post } from "../../src/model";
 
 test("complete mobile onboarding and publishing with persistent sign-in", async ({
   page,
@@ -354,4 +355,77 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
   });
   expect(savedPost.replies).toBe(2);
   await writer.close();
+});
+
+test("keyboard discussion links focus the matching heading", async ({
+  page,
+}) => {
+  const title = "Finding the discussion by keyboard";
+  const id = "keyboard-focus-fixture";
+  // No registration is needed to browse a public discussion. Keep this browser
+  // check independent of the shared registration rate limit.
+  const post: Post = {
+    id,
+    title,
+    author: "focus-fixture",
+    body: "A synthetic discussion for the keyboard navigation check.",
+    channels: ["technology"],
+    type: "Discussion",
+    context: "",
+    createdAt: Date.UTC(2026, 0, 1),
+    editedAt: null,
+    solved: false,
+    closesAt: null,
+    score: 0,
+    replies: 0,
+    vote: 0,
+    saved: false,
+    muted: false,
+    reactions: [],
+    poll: [],
+  };
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [post], next: false } }),
+  );
+  await page.route(`**/api/v1/posts/${id}`, (route) =>
+    route.fulfill({ json: { post } }),
+  );
+  await page.route(`**/api/v1/posts/${id}/replies?**`, (route) =>
+    route.fulfill({ json: { replies: [], next: false } }),
+  );
+
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/discussions?view=latest");
+    const card = page.getByRole("article").filter({ hasText: title });
+    await card.getByRole("link", { name: title }).press("Enter");
+    await expect(
+      page.getByRole("heading", { level: 1, name: title }),
+    ).toBeFocused();
+    await page
+      .getByRole("link", { name: "Back to discussions" })
+      .press("Enter");
+    await expect(page).toHaveURL(/\/discussions$/);
+
+    await card.getByRole("link", { name: "0 replies" }).press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/p/${id}#replies$`));
+    await expect(
+      page.getByRole("heading", { name: "Replies", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("button", { name: "Sign in to reply" }),
+    ).toBeFocused();
+    await page.getByRole("link", { name: "0 replies" }).press("Enter");
+    await expect(
+      page.getByRole("heading", { name: "Replies", exact: true }),
+    ).toBeFocused();
+  }
+
+  // A shared fragment continues to work on a fresh document load.
+  await page.goto("/discussions");
+  await page.goto(`/p/${id}#replies`);
+  await expect(
+    page.getByRole("heading", { name: "Replies", exact: true }),
+  ).toBeInViewport();
 });

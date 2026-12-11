@@ -78,6 +78,8 @@
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
   let focusAuthHeading = $state(false);
+  let pendingDiscussionFocus: { href: string; from: Element | null } | null =
+    null;
 
   const channelSlug = $derived(path.startsWith("/c/") ? path.slice(3) : "");
   const profileName = $derived(path.startsWith("/@") ? path.slice(2) : "");
@@ -307,11 +309,16 @@
       if (!signal.aborted) {
         loading = false;
         await tick();
-        if (location.hash)
-          document.getElementById(location.hash.slice(1))?.scrollIntoView();
-        else if (shouldFocus) {
-          mainHeading?.focus();
-          shouldFocus = false;
+        if (
+          !signal.aborted &&
+          !focusDiscussion(error ? "discussion-error" : undefined)
+        ) {
+          if (location.hash)
+            document.getElementById(location.hash.slice(1))?.scrollIntoView();
+          else if (shouldFocus) {
+            mainHeading?.focus();
+            shouldFocus = false;
+          }
         }
       }
     }
@@ -345,20 +352,47 @@
     if (accountMenu) accountMenu.open = false;
   }
 
+  function focusDiscussion(fallback?: string) {
+    const pending = pendingDiscussionFocus;
+    if (!pending || pending.href !== location.href) return false;
+    const target = document.getElementById(
+      fallback ??
+        (location.hash === "#replies" ? "replies" : "discussion-title"),
+    );
+    if (!target) return false;
+    pendingDiscussionFocus = null;
+    // Respect focus the reader moved elsewhere during the fetch. Do not scroll
+    // to the old target either.
+    const active = document.activeElement;
+    if (!active || active === document.body || active === pending.from)
+      target.focus();
+    return true;
+  }
+
   function navigate(url: string) {
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
+      if (location.pathname.startsWith("/p/") && location.hash === "#replies")
+        document.getElementById("replies")?.focus();
       return;
     }
+    const from = document.activeElement;
     history.pushState({}, "", url);
-    shouldFocus = !location.hash;
+    const discussionNavigation =
+      location.pathname.startsWith("/p/") &&
+      (!location.hash || location.hash === "#replies");
+    pendingDiscussionFocus = discussionNavigation
+      ? { href: location.href, from }
+      : null;
+    shouldFocus = !location.hash && !discussionNavigation;
     focusAuthHeading = path !== location.pathname && shouldFocus;
     updateLocation();
     if (!location.hash) window.scrollTo(0, 0);
-    else
-      void tick().then(() =>
-        document.getElementById(location.hash.slice(1))?.scrollIntoView(),
-      );
+    if (discussionNavigation || location.hash)
+      void tick().then(() => {
+        if (!focusDiscussion() && location.hash)
+          document.getElementById(location.hash.slice(1))?.scrollIntoView();
+      });
   }
 
   function intercept(event: MouseEvent) {
@@ -601,7 +635,10 @@
 </svelte:head>
 <svelte:window
   onclick={intercept}
-  onpopstate={updateLocation}
+  onpopstate={() => {
+    pendingDiscussionFocus = null;
+    updateLocation();
+  }}
   onkeydown={(event) => {
     if (event.key === "Escape") {
       const activeMenu = document.activeElement?.closest<HTMLDetailsElement>(
@@ -1036,7 +1073,10 @@
             </div>
           {/if}
         {:else if postId}
-          <a class="return-link text-button" href={feedOn ? "/" : "/messages"}>
+          <a
+            class="return-link text-button"
+            href={feedOn ? (account ? "/" : "/discussions") : "/messages"}
+          >
             <ArrowLeft size={17} />
             {feedOn ? "Back to discussions" : "Chats"}
           </a>
@@ -1052,18 +1092,29 @@
               report={(item) => gate("report", item)}
               {announce}
             />
-            {#key thread.id}
-              {#await import("./Thread.svelte") then { default: Thread }}
-                <Thread
-                  id={thread.id}
-                  {account}
-                  signin={() => open("signin")}
-                  changed={() => {
-                    refresh++;
-                  }}
-                />
-              {/await}
-            {/key}
+            <section class="thread panel stack" aria-labelledby="replies">
+              <h2 id="replies" tabindex="-1">
+                <MessageCircle size={19} /> Replies
+              </h2>
+              {#key thread.id}
+                {#await import("./Thread.svelte")}
+                  <p class="loading" role="status">Loading replies…</p>
+                {:then { default: Thread }}
+                  <Thread
+                    id={thread.id}
+                    {account}
+                    signin={() => open("signin")}
+                    changed={() => {
+                      refresh++;
+                    }}
+                  />
+                {:catch}
+                  <p class="error" role="alert">
+                    Couldn’t open replies. Reload the page to try again.
+                  </p>
+                {/await}
+              {/key}
+            </section>
           {/if}
         {:else if info}
           <div class="page-heading">
@@ -1172,7 +1223,12 @@
         {/if}
 
         {#if error}
-          <div class="empty panel" role="alert">
+          <div
+            class="empty panel"
+            role="alert"
+            id={postId ? "discussion-error" : undefined}
+            tabindex="-1"
+          >
             <CircleHelp size={24} />
             <p>{error}</p>
             <button

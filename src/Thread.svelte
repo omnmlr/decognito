@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { MessageCircle, Reply as ReplyIcon } from "@lucide/svelte";
+  import { Reply as ReplyIcon } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
   import { message, request, timeAgo } from "./api";
   import type { Account, Reply } from "./model";
@@ -135,105 +135,102 @@
   }
 </script>
 
-<section class="thread panel stack" id="replies">
-  <h2><MessageCircle size={19} /> Replies</h2>
-  {#if account}
-    <form class="stack" onsubmit={submit}>
-      {#if parent || editing}<div class="button-row">
-          <small>
-            {editing ? "Editing your reply" : `Replying to @${parent?.author}`}
-          </small>
-          <button
-            class="text-button"
-            type="button"
-            onclick={() => {
-              parent = null;
-              editing = null;
-              draft = "";
-            }}
-          >
-            Cancel
-          </button>
-        </div>{/if}
-      <textarea
-        aria-label="Your reply"
-        placeholder="Add to the discussion…"
-        bind:this={editor}
-        bind:value={draft}
-        rows="3"
-        maxlength="2000"
-        required></textarea>
-      <button
-        class="button primary align-right"
-        disabled={busy || loadingReplies}
-      >
-        {editing ? "Save reply" : "Post reply"}
-      </button>
-    </form>
-  {:else}
-    <button class="button subtle align-left" onclick={signin}>
-      Sign in to reply
-    </button>
-  {/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if loadingReplies && !ready}<p class="loading" role="status">
-      Loading replies…
-    </p>{/if}
-  {#each ordered as { item, depth } (item.id)}
-    <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
-      <header>
-        {#if item.author}<a class="post-author" href={`/@${item.author}`}>
-            <Avatar name={item.author} /> @{item.author}
-          </a>
-          <time datetime={new Date(item.createdAt).toISOString()}>
-            {timeAgo(item.createdAt)}
-          </time>
-          {#if item.editedAt}<small>Edited</small>{/if}
-        {:else}<small>Deleted reply</small>{/if}
-      </header>
-      {#if item.author}
-        <p>{item.body}</p>
-        <div class="button-row">
-          <button
-            class="text-button"
-            onclick={() => {
-              if (!account) signin();
-              else {
-                parent = item;
-                editing = null;
-                editor?.focus();
-              }
-            }}
-          >
-            <ReplyIcon size={14} /> Reply
-          </button>
-          {#if item.author === account?.username}
-            <button
-              class="text-button"
-              onclick={() => {
-                editing = item;
-                parent = null;
-                draft = item.body;
-                editor?.focus();
-              }}
-            >
-              Edit
-            </button>
-            <button class="text-button" onclick={() => remove(item)}>
-              Delete
-            </button>
-          {/if}
-        </div>
-      {/if}
-    </article>
-  {:else}
-    {#if ready}<p class="muted">No replies yet.</p>{/if}
-  {/each}
-  {#if next}<button
-      class="button subtle align-left"
+{#if account}
+  <form class="stack" onsubmit={submit}>
+    {#if parent || editing}<div class="button-row">
+        <small>
+          {editing ? "Editing your reply" : `Replying to @${parent?.author}`}
+        </small>
+        <button
+          class="text-button"
+          type="button"
+          onclick={() => {
+            parent = null;
+            editing = null;
+            draft = "";
+          }}
+        >
+          Cancel
+        </button>
+      </div>{/if}
+    <textarea
+      aria-label="Your reply"
+      placeholder="Add to the discussion…"
+      bind:this={editor}
+      bind:value={draft}
+      rows="3"
+      maxlength="2000"
+      required></textarea>
+    <button
+      class="button primary align-right"
       disabled={busy || loadingReplies}
-      onclick={() => load(id, page + 1)}
     >
-      More replies
-    </button>{/if}
-</section>
+      {editing ? "Save reply" : "Post reply"}
+    </button>
+  </form>
+{:else}
+  <button class="button subtle align-left" onclick={signin}>
+    Sign in to reply
+  </button>
+{/if}
+{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if loadingReplies && !ready}<p class="loading" role="status">
+    Loading replies…
+  </p>{/if}
+{#each ordered as { item, depth } (item.id)}
+  <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
+    <header>
+      {#if item.author}<a class="post-author" href={`/@${item.author}`}>
+          <Avatar name={item.author} /> @{item.author}
+        </a>
+        <time datetime={new Date(item.createdAt).toISOString()}>
+          {timeAgo(item.createdAt)}
+        </time>
+        {#if item.editedAt}<small>Edited</small>{/if}
+      {:else}<small>Deleted reply</small>{/if}
+    </header>
+    {#if item.author}
+      <p>{item.body}</p>
+      <div class="button-row">
+        <button
+          class="text-button"
+          onclick={() => {
+            if (!account) signin();
+            else {
+              parent = item;
+              editing = null;
+              editor?.focus();
+            }
+          }}
+        >
+          <ReplyIcon size={14} /> Reply
+        </button>
+        {#if item.author === account?.username}
+          <button
+            class="text-button"
+            onclick={() => {
+              editing = item;
+              parent = null;
+              draft = item.body;
+              editor?.focus();
+            }}
+          >
+            Edit
+          </button>
+          <button class="text-button" onclick={() => remove(item)}>
+            Delete
+          </button>
+        {/if}
+      </div>
+    {/if}
+  </article>
+{:else}
+  {#if ready}<p class="muted">No replies yet.</p>{/if}
+{/each}
+{#if next}<button
+    class="button subtle align-left"
+    disabled={busy || loadingReplies}
+    onclick={() => load(id, page + 1)}
+  >
+    More replies
+  </button>{/if}
