@@ -1,17 +1,30 @@
 # Decognito frontend integration
 
+This page preserves the original integration review and its measurements. The current functionality and remaining release boundaries are summarized below; the original sections are historical evidence, not a current feature inventory.
+
 This integrates the approved [final design revision](https://github.com/omnmlr/decognito/tree/2327ec836a4f43d48aa209045b34fb34c3802653/design/exploration) into the Svelte app. The prototype remains on the approved design branch. [Engineering PR #1](https://github.com/omnmlr/decognito/pull/1) is merged. Engineering PRs [#2](https://github.com/omnmlr/decognito/pull/2), [#4](https://github.com/omnmlr/decognito/pull/4) and [#9](https://github.com/omnmlr/decognito/pull/9) are now merged. The frontend is synchronized with `main` at `4e3977bbe5ced600d3baabe4d3044ab4742ad837`, retaining those backend contracts and the original frontend PR ancestry. Public deployment and the release gates below remain outside this integration.
 
-## Integrated journeys
+## Current functionality and release boundaries
+
+Checked against `main` at `c13a95981696c4a70a3401ba8592b0d05f475577` on 2026-12-11.
+
+- **Public replies:** signed vote scores, viewer-only vote/reaction state and aggregate emoji counts have working controls. Deleted replies have no interaction controls; management uses the current viewer’s server-derived permission. See [reply interactions](reply-interactions.md).
+- **Profile score privacy:** Settings can hide or show the public profile aggregate. Hidden scores omit both value and label in public profile and discovery views. This does not hide public posts or change their signed scores. See [public response fields](../product.md#public-response-fields).
+- **Private interests:** Settings loads the saved selection when the reader chooses to edit it and saves a deliberate complete selection through `/me/interests`. An uncertain save is checked before another save. This is not an atomic replacement of first-run setup: onboarding still saves bio and per-channel subscriptions separately.
+- **Search:** the existing page searches public discussions, username prefixes and the public channel catalog. It is not a new recommender or matching service. See [discovery search recovery](discovery-recovery.md).
+- **Anonymous publication:** the post and reply composers require the server’s explicit capability. That capability is off by default and available only with the separate loopback opt-in. An unavailable or uncertain anonymous attempt never falls back to named publication. The neutral byline hides the username from readers, not the account link from the service. See [anonymous publishing boundaries](../product.md#anonymous-publishing-opt-in-loopback-api-only).
+- **Release:** private chat, matchmaking and message requests remain unavailable. These public frontend improvements do not authorize public deployment or open public registration. Browser-engine checks, including Chromium, Firefox and WebKit, are not physical-phone or native screen-reader verification; those remain separate release work.
+
+## Original integrated journeys
 
 - The signed-out landing and first-time journey use the approved wordmark, Recursive headings, system body type, charcoal and light tokens, and product copy. Privacy acknowledgment precedes username, password and confirmation. The username uses the shared validator, including the reserved `nobody` identifier. Account creation is the authoritative availability check. Password entry supports browser and password manager tools, pasting and visibility toggles. The small strength indicator is a local estimate. The existing server enforces its own password policy and compromised-password checks.
 - Registration and sign-in call the same-origin APIs. If a response is interrupted, the frontend checks whether the browser already holds the submitted identity’s session. A valid session proceeds without resubmitting. Without a matching session, the form preserves its inputs, says the outcome is uncertain, and offers sign-in before an explicit retry. Ordinary validation errors still use the normal registration form. Bio and interests remain optional after account creation.
 - Home and Chats are the two primary destinations. Settings, profile and Saved remain easy to reach. Search is contextual. The feed uses Interests, Friends, World and Latest, with filters, channels, pagination and direct actions wired to the existing endpoints. Posts retain author context, polls, supported native reactions, signed votes, save, share, edit, mute and reports. Threads retain nested replies, editing and deletion.
 - The default runtime starts without sample accounts or posts. The existing explicit development seeding command is for a separate preview database. Screenshots here use real requests against a disposable, unseeded loopback database populated only during the review walkthrough.
 
-## Backend and release dependencies
+## Original backend and release dependencies
 
-| Feature                           | Current boundary                                                                                                                                                                                                                                                                                      |
+| Feature                           | Boundary at original integration                                                                                                                                                                                                                                                                      |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Engineering prerequisites         | PR #1 supplies guarded writes and retry-safe publication. Merged PR #2 provides canonical permanent usernames and the revised passphrase rules; #4 fixes visible unanswered-reply counts and #9 validates report text. All are present in main at `4e3977b`. The shared `nobody` reservation remains. |
 | Username availability             | Registration makes the definitive decision, including retired names. A preflight availability endpoint would need a separately reviewed disclosure and rate-limit policy. Public profile lookup cannot determine whether a name is available.                                                         |
@@ -22,7 +35,7 @@ This integrates the approved [final design revision](https://github.com/omnmlr/d
 | Matchmaking and private messaging | Chats presents a neutral release gate. Consent, device verification, authenticated encryption, persistence, delivery, abuse handling, notification privacy and restore still require engineering validation. The approved designs remain available in the prototype.                                  |
 | Launch                            | Review eligibility, terms and privacy, secure deployment and the production password blocklist through the existing release process. The built-in development data loader is outside the launch path.                                                                                                 |
 
-At frontend integration, the shared validator reserved `nobody` but older version 3 databases still needed a backfill and an ownership check. See the [current database upgrade instructions](../../README.md#run-locally) for the version 4 reservation; anonymous posting remains disabled.
+At frontend integration, the shared validator reserved `nobody` but older version 3 databases still needed a backfill and an ownership check. See the [current database upgrade instructions](../../README.md#run-locally) for the version 4 reservation; anonymous posting was not enabled by that integration. The current opt-in boundary is described above.
 
 ## Combined integration verification
 
@@ -44,7 +57,7 @@ The production build and live browser suite ran on Node 24.22.3 and Chromium usi
 | Automated accessibility                                           | axe-core 4.11.1 reported zero violations across 13 audited WCAG A/AA states. The separate audit context permitted the local axe script. Playwright journeys used the application’s regular CSP.                                                                                                                           |
 | Runtime and transfer                                              | No uncaught browser errors or third-party resource requests in the capture walkthrough. Cold encoded response bodies were about 124 kB for landing, 133 kB for privacy and registration, 129 kB for signed-in Home and 131 kB for a discussion thread. These measurements include the 76.5 kB self-hosted Recursive font. |
 
-Physical devices, native screen readers and cross-browser journeys remain release verification work.
+At the time of this original review, physical devices, native screen readers and cross-browser journeys remained unverified. Later browser-engine checks do not establish physical-device or native screen-reader coverage.
 
 ## Screenshots
 
