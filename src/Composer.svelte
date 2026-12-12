@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { Plus, X } from "@lucide/svelte";
+  import { ChevronDown, Globe, Plus, X } from "@lucide/svelte";
   import {
     postTypes,
     type Account,
@@ -52,7 +52,58 @@
   let alive = true;
   const capabilityController = new AbortController();
 
-  let titleInput: HTMLInputElement;
+  let titleInput: HTMLTextAreaElement;
+  let bodyInput: HTMLTextAreaElement;
+
+  // A title wraps visually, but remains one line of text. Enter continues
+  // writing rather than sending the post while editing the heading.
+  function titleKey(event: KeyboardEvent) {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
+      return;
+    event.preventDefault();
+    if (!event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey)
+      bodyInput.focus();
+  }
+
+  // Enter can confirm a native picker value or an IME conversion. Let the
+  // control handle it, but ignore its implicit default-button click only.
+  let pollEnter: KeyboardEvent | undefined;
+  function pollKey(event: KeyboardEvent) {
+    if (event.key !== "Enter") return;
+    pollEnter = event;
+    // Not every Enter activates the default button. Never carry an intent
+    // forward to a later click (including an assistive activation).
+    setTimeout(() => {
+      if (pollEnter === event) pollEnter = undefined;
+    }, 0);
+  }
+
+  function checkPublishClick(event: MouseEvent) {
+    const key = pollEnter;
+    pollEnter = undefined;
+    if (
+      key &&
+      event.isTrusted &&
+      event.detail === 0 &&
+      key.target === document.activeElement
+    )
+      event.preventDefault();
+  }
+
+  let contextInput = $state<HTMLTextAreaElement>();
+  let optionInputs: HTMLInputElement[] = [];
+
+  async function revealContext() {
+    contextOpen = true;
+    await tick();
+    if (alive) contextInput?.focus();
+  }
+
+  async function addOption() {
+    options = [...options, ""];
+    await tick();
+    if (alive) optionInputs[options.length - 1]?.focus();
+  }
   async function checkCapability(retryTrigger?: HTMLButtonElement) {
     checking = true;
     try {
@@ -278,8 +329,10 @@
   }
 </script>
 
-<form class="dialog-body stack" onsubmit={submit}>
-  <p class="muted">Anyone with the link can read what you post here.</p>
+<form class="dialog-body composer" onsubmit={submit}>
+  <p class="audience muted">
+    <Globe size={16} /> Anyone with the link can&nbsp;read&nbsp;this.
+  </p>
   {#if !existing && (anonymousAvailable || byline === "anonymous")}
     <fieldset class="byline-choice">
       <legend>Publish as</legend>
@@ -327,111 +380,142 @@
       This publication is awaiting confirmation. Retry sends the same draft with
       the same byline, not a second post.
     </p>{/if}
-  <label>
-    {type === "Poll" ? "Poll question" : "Title"}
-    <input
-      required
-      maxlength="120"
-      bind:this={titleInput}
-      bind:value={title}
-      readonly={locked || existing?.type === "Poll"}
-    />
-  </label>
-  <label>
-    Post <textarea
-      rows="5"
-      maxlength="2000"
-      required
-      readonly={locked}
-      bind:value={body}></textarea>
-  </label>
+  <div class="writing">
+    <label>
+      <span>{type === "Poll" ? "Poll question" : "Title"}</span>
+      <textarea
+        class="heading"
+        placeholder={type === "Poll" ? "Poll question" : "Title"}
+        rows="1"
+        required
+        maxlength="120"
+        enterkeyhint="next"
+        bind:this={titleInput}
+        bind:value={
+          () => title, (value) => (title = value.replace(/[\r\n]+/g, " "))
+        }
+        onkeydown={titleKey}
+        readonly={locked || existing?.type === "Poll"}></textarea>
+    </label>
+    <label>
+      <span>Post</span>
+      <textarea
+        rows="3"
+        placeholder="Write your post"
+        maxlength="2000"
+        required
+        bind:this={bodyInput}
+        readonly={locked}
+        bind:value={body}></textarea>
+    </label>
+  </div>
   {#if !existing}
-    <div class="form-columns">
-      <label>
-        Post type <select bind:value={type} disabled={locked}>
-          {#each postTypes as item}<option>{item}</option>{/each}
-        </select>
+    <div class="metadata">
+      <label class="choice">
+        <span>Post type</span><span class="picker">
+          <select bind:value={type} disabled={locked}>
+            {#each postTypes as item}<option>{item}</option>{/each}
+          </select><ChevronDown size={17} />
+        </span>{#if type.length > 7}<span class="readback" aria-hidden="true">
+            {type}
+          </span>{/if}
       </label>
-      <label>
-        Add channels
-        <select
-          value=""
-          disabled={locked || selected.length >= 3}
-          onchange={(event) => {
-            const item = event.currentTarget.value;
-            if (item && !selected.includes(item))
-              selected = [...selected, item];
-            event.currentTarget.value = "";
-          }}
-        >
-          <option value="">Choose up to three</option>
-          {#each channels as channel (channel.slug)}
-            {#if !selected.includes(channel.slug)}<option value={channel.slug}>
-                {channel.name}
-              </option>{/if}
+      {#if type === "Poll"}
+        <fieldset class="stack poll-options">
+          <legend>Poll options</legend>
+          {#each options as _, index}
+            <div class="option-row">
+              <input
+                aria-label={`Option ${index + 1}`}
+                placeholder={`Option ${index + 1}`}
+                required
+                maxlength="80"
+                onkeydown={pollKey}
+                readonly={locked}
+                bind:this={optionInputs[index]}
+                bind:value={options[index]}
+              />
+              {#if options.length > 2}<button
+                  type="button"
+                  class="icon-button"
+                  aria-label={`Remove option ${index + 1}`}
+                  disabled={locked}
+                  onclick={() =>
+                    (options = options.filter(
+                      (_, position) => position !== index,
+                    ))}
+                >
+                  <X size={17} />
+                </button>{/if}
+            </div>
           {/each}
-        </select>
-      </label>
-    </div>
-    {#if selected.length}<div class="chip-list">
-        {#each selected as item (item)}
-          <button
-            type="button"
-            class="chip selected"
-            disabled={locked}
-            onclick={() =>
-              (selected = selected.filter((slug) => slug !== item))}
-            aria-label={`Remove ${item}`}
-          >
-            #{item}
-            <X size={13} />
-          </button>
-        {/each}
-      </div>{/if}
-    {#if type === "Poll"}
-      <fieldset class="stack">
-        <legend>Poll options</legend>
-        {#each options as _, index}
-          <div class="option-row">
-            <input
-              aria-label={`Option ${index + 1}`}
-              placeholder={`Option ${index + 1}`}
-              required
-              maxlength="80"
+          {#if options.length < 6}<button
+              type="button"
+              class="text-button"
+              disabled={locked}
+              onclick={addOption}
+            >
+              <Plus size={16} /> Add option
+            </button>{/if}
+          <label class="closing">
+            Closes on (optional) <input
+              type="datetime-local"
+              onkeydown={pollKey}
               readonly={locked}
-              bind:value={options[index]}
-            />
-            {#if options.length > 2}<button
+              bind:value={closesAt}
+            />{#if closesAt}<time
+                class="readback"
+                aria-hidden="true"
+                datetime={closesAt}
+              >
+                {closesAt.replace("T", " · ")}
+              </time>{/if}
+          </label>
+        </fieldset>
+      {/if}
+      <div class="channels">
+        <label class="choice">
+          <span>Add channels</span><span class="picker">
+            <select
+              value=""
+              disabled={locked || selected.length >= 3}
+              onchange={(event) => {
+                const item = event.currentTarget.value;
+                if (item && !selected.includes(item))
+                  selected = [...selected, item];
+                event.currentTarget.value = "";
+              }}
+            >
+              <option value="">
+                {selected.length ? selected.length + " of 3" : "Choose 1 to 3"}
+              </option>
+              {#each channels as channel (channel.slug)}
+                {#if !selected.includes(channel.slug)}<option
+                    value={channel.slug}
+                  >
+                    {channel.name}
+                  </option>{/if}
+              {/each}
+            </select><ChevronDown size={17} />
+          </span>
+        </label>
+        {#if selected.length}<div class="chip-list">
+            {#each selected as item (item)}
+              <button
                 type="button"
-                class="icon-button"
-                aria-label={`Remove option ${index + 1}`}
+                class="chip selected"
                 disabled={locked}
                 onclick={() =>
-                  (options = options.filter(
-                    (_, position) => position !== index,
-                  ))}
+                  (selected = selected.filter((slug) => slug !== item))}
+                aria-label={`Remove ${item}`}
               >
-                <X size={17} />
-              </button>{/if}
-          </div>
-        {/each}
-        {#if options.length < 6}<button
-            type="button"
-            class="button subtle"
-            disabled={locked}
-            onclick={() => (options = [...options, ""])}
-          >
-            <Plus size={16} /> Add option
-          </button>{/if}
-        <label>
-          Closes on (optional) <input
-            type="datetime-local"
-            readonly={locked}
-            bind:value={closesAt}
-          />
-        </label>
-      </fieldset>
-    {/if}
+                #{item}
+                <X size={13} />
+              </button>
+            {/each}
+          </div>{/if}
+      </div>
+    </div>
   {/if}
   {#if contextOpen}
     <label>
@@ -439,14 +523,15 @@
         rows="3"
         maxlength="1000"
         readonly={locked}
+        bind:this={contextInput}
         bind:value={context}></textarea>
     </label>
   {:else}
     <button
       type="button"
-      class="button subtle align-left"
+      class="text-button"
       disabled={locked}
-      onclick={() => (contextOpen = true)}
+      onclick={revealContext}
     >
       <Plus size={16} /> Add context
     </button>
@@ -457,15 +542,28 @@
     </label>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <button class="button primary align-right" aria-disabled={busy}>
-    {busy
-      ? "Saving…"
-      : existing
-        ? "Save changes"
-        : attempted && byline === "anonymous"
-          ? "Retry publication"
-          : byline === "anonymous"
-            ? "Publish as @nobody"
-            : "Publish post"}
-  </button>
+  <div class="publish">
+    {#if existing}<p>
+        Published as <strong>@{existing.author}</strong>
+      </p>{:else if account && account.id === draftViewer}<p>
+        Posting publicly as <strong>
+          @{byline === "anonymous" ? "nobody" : account.username}
+        </strong>
+      </p>{/if}
+    <button
+      class="button primary"
+      aria-disabled={busy}
+      onclick={checkPublishClick}
+    >
+      {busy
+        ? "Saving…"
+        : existing
+          ? "Save changes"
+          : attempted && byline === "anonymous"
+            ? "Retry publication"
+            : byline === "anonymous"
+              ? "Publish as @nobody"
+              : "Publish post"}
+    </button>
+  </div>
 </form>

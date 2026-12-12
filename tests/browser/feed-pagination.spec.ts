@@ -314,3 +314,380 @@ test("touch pagination never hands focus to a discussion title", async ({
     await context.close();
   }
 });
+
+test("native feed filters fit their longest options when the panel wraps", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/discussions");
+  await page.getByRole("button", { name: "Filter posts" }).click();
+  const filters = page.locator(".filter-panel select");
+  await page.getByLabel("Post type").selectOption("Recommendation");
+  await page
+    .getByRole("combobox", { name: "Discussion" })
+    .selectOption("unanswered");
+  await page.getByLabel("Sort by").selectOption("popular");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  for (const width of [320, 390, 520, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const sizes = await filters.evaluateAll((controls) =>
+      controls.map((control) => {
+        // Page overflow misses clipping inside a closed native select.
+        const probe = control.cloneNode(true) as HTMLSelectElement;
+        probe.style.cssText =
+          "position:absolute;visibility:hidden;width:max-content";
+        control.after(probe);
+        const natural = probe.getBoundingClientRect().width;
+        probe.remove();
+        const rect = control.getBoundingClientRect();
+        return { natural, width: rect.width, top: rect.top };
+      }),
+    );
+    expect(sizes).toHaveLength(3);
+    for (const size of sizes)
+      expect
+        .soft(size.width + 1, `filter at ${width}px`)
+        .toBeGreaterThanOrEqual(size.natural);
+    if (width === 1280)
+      expect(new Set(sizes.map((size) => size.top)).size).toBe(1);
+  }
+});
+
+test("keyboard focus on Sort clears the fixed mobile navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const account = {
+    id: "reader",
+    username: "reader",
+    bio: "",
+    feedEnabled: true,
+  };
+  await page.route("**/api/v1/me", (route) =>
+    route.fulfill({ json: { account } }),
+  );
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/?view=latest");
+  await page.getByRole("button", { name: "Filter posts" }).press("Enter");
+  const sort = page.getByLabel("Sort by");
+  await expect(sort).toBeVisible();
+  await expect(page.locator(".bottom-navigation")).toBeVisible();
+  const clearance = () =>
+    sort.evaluate((select) => {
+      const bar = document.querySelector(".bottom-navigation")!;
+      return (
+        bar.getBoundingClientRect().top - select.getBoundingClientRect().bottom
+      );
+    });
+  // Align the field's bottom edge with the bar across system fonts.
+  const height = Math.floor(700 - (await clearance()));
+  await page.setViewportSize({ width: 320, height });
+  await page.getByRole("combobox", { name: "Discussion" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(sort).toBeFocused();
+  // Leave room for the 2px outline and 3px offset.
+  await expect.poll(clearance).toBeGreaterThanOrEqual(5);
+});
+
+test("long titles and Find people both fit the public feed as it reflows", async ({
+  page,
+}) => {
+  const title = "readingclub".repeat(10);
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({
+      json: { posts: [{ ...post("club", "Discussion"), title }], next: false },
+    }),
+  );
+  await page.goto("/discussions");
+  const heading = page.getByRole("heading", { name: title });
+  const inline = page.locator(".inline-discovery summary");
+  const friend = page.getByRole("link", { name: /Find a friend/ });
+  await expect(heading).toBeVisible();
+
+  for (const width of [320, 390, 799, 800, 959, 960, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const collapsed = await inline.isVisible();
+    if (collapsed) await inline.press("Enter");
+    await expect(friend).toBeVisible();
+    for (const element of [heading, friend, page.locator("html")]) {
+      const overflow = await element.evaluate(
+        (node) => node.scrollWidth - node.clientWidth,
+      );
+      expect.soft(overflow, `${element} at ${width}px`).toBeLessThanOrEqual(1);
+    }
+    if (collapsed) await inline.press("Enter");
+  }
+
+  await expect(
+    page.getByRole("complementary", { name: "Discovery" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toHaveAttribute(
+    "href",
+    "/p/club",
+  );
+});
+
+for (const width of [320, 1280]) {
+  test(`Home bookmark keeps keyboard intent through failure and retry at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const saved = width === 1280;
+    const card = { ...post("bookmark-fixture", "Question"), saved };
+    const writes: boolean[] = [];
+    const reject = Promise.withResolvers<void>();
+    const confirm = Promise.withResolvers<void>();
+    await page.route("**/api/v1/me", (route) =>
+      route.fulfill({
+        json: {
+          account: {
+            id: "reader",
+            username: "reader",
+            bio: "",
+            feedEnabled: true,
+          },
+        },
+      }),
+    );
+    await page.route("**/api/v1/posts?**", (route) =>
+      route.fulfill({ json: { posts: [card], next: false } }),
+    );
+    await page.route(
+      "**/api/v1/posts/bookmark-fixture/preferences",
+      async (route) => {
+        writes.push(route.request().postDataJSON().saved);
+        if (writes.length === 1) {
+          await reject.promise;
+          return route.fulfill({
+            status: 503,
+            json: { error: "Could not save." },
+          });
+        }
+        return route.fulfill({ json: { ok: true } });
+      },
+    );
+    await page.route("**/api/v1/posts/bookmark-fixture", async (route) => {
+      await confirm.promise;
+      return route.fulfill({ json: { post: { ...card, saved: !saved } } });
+    });
+    const bookmark = page.getByRole("button", {
+      name: /Save discussion|Remove bookmark/,
+    });
+    try {
+      await page.goto("/?view=latest");
+      await bookmark.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => writes).toEqual([!saved]);
+      await expect(bookmark).toBeDisabled();
+      await expect(bookmark).toBeFocused();
+      await page.keyboard.press("Space");
+      await page.keyboard.press("Enter");
+      reject.resolve();
+      await expect(page.getByRole("status")).toHaveText("Could not save.");
+      await expect(bookmark).toBeFocused();
+      await expect(bookmark).toHaveAttribute("aria-pressed", String(saved));
+      expect(writes).toEqual([!saved]);
+
+      const read = page.waitForRequest("**/api/v1/posts/bookmark-fixture");
+      await page.keyboard.press("Enter");
+      await read;
+      await expect(bookmark).toBeDisabled();
+      await expect(bookmark).toBeFocused();
+      await expect(bookmark).toHaveAttribute("aria-pressed", String(saved));
+      if (saved) await page.keyboard.press("Tab");
+      confirm.resolve();
+      await expect(bookmark).toHaveAttribute("aria-pressed", String(!saved));
+      await expect(bookmark).toBeEnabled();
+      await expect(
+        saved ? page.getByRole("button", { name: "Copy link" }) : bookmark,
+      ).toBeFocused();
+      expect(writes).toEqual([!saved, !saved]);
+    } finally {
+      reject.resolve();
+      confirm.resolve();
+    }
+  });
+}
+
+for (const mode of [
+  "keyboard",
+  "pointer",
+  "moved focus",
+  "blurred again",
+  "skip fragment",
+  "shorter viewport",
+  "wheel",
+  "gone",
+] as const) {
+  test(`Latest Back returns to the activated title only while owned: ${mode}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const cards = Array.from({ length: 12 }, (_, i) =>
+      post("story-" + i, "Question"),
+    );
+    const target = cards[9]!;
+    const release = Promise.withResolvers<void>();
+    const reads: string[] = [];
+    await page.route("**/api/v1/me", (route) =>
+      route.fulfill({
+        json: {
+          account: {
+            id: "reader",
+            username: "reader",
+            bio: "",
+            feedEnabled: true,
+          },
+        },
+      }),
+    );
+    await page.route("**/api/v1/posts?**", async (route) => {
+      reads.push(new URL(route.request().url()).search);
+      if (reads.length > 1) await release.promise;
+      // A different discussion now occupies the original slot.
+      const posts =
+        reads.length === 1
+          ? cards
+          : [
+              post("fresh", "Question"),
+              ...cards.filter((row) => mode !== "gone" || row.id !== target.id),
+            ];
+      await route.fulfill({ json: { posts, next: true } });
+    });
+    await page.route("**/api/v1/posts/story-9", (route) =>
+      route.fulfill({ json: { post: target } }),
+    );
+    await page.route("**/api/v1/posts/story-9/replies?*", (route) =>
+      route.fulfill({ json: { replies: [], next: false } }),
+    );
+    const title = page.getByRole("link", { name: target.title, exact: true });
+    await page.goto("/?view=latest");
+    if (mode === "skip fragment") {
+      await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+      await expect(page.locator("#main")).toBeFocused();
+    }
+    await title.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.evaluate(() => document.fonts.ready);
+    const top = (await title.boundingBox())!.y;
+    const state = await page.evaluate(() => history.state);
+    if (mode === "pointer") await title.click();
+    else await title.press("Enter");
+    await expect(page.locator("#discussion-title")).toBeFocused();
+    const filter = page.getByRole("button", { name: "Filter posts" });
+    if (mode === "shorter viewport")
+      await page.setViewportSize({ width: 360, height: 370 });
+    try {
+      await page.goBack();
+      await expect.poll(() => reads.length).toBe(2);
+      if (mode === "moved focus") await filter.focus();
+      if (mode === "blurred again") {
+        await filter.focus();
+        await filter.blur();
+      }
+      if (mode === "wheel") await page.mouse.wheel(0, 80);
+      release.resolve();
+      await expect(
+        page.getByRole("link", { name: "fresh", exact: true }),
+      ).toBeVisible();
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      if (mode === "shorter viewport") {
+        await expect(title).toBeFocused();
+        const rect = (await title.boundingBox())!;
+        expect(rect.y).toBeGreaterThan(0);
+        expect(rect.y + rect.height).toBeLessThanOrEqual(
+          (await page.locator(".bottom-navigation").boundingBox())!.y,
+        );
+      } else if (mode === "keyboard" || mode === "pointer") {
+        expect(Math.abs((await title.boundingBox())!.y - top)).toBeLessThan(3);
+        if (mode === "keyboard") await expect(title).toBeFocused();
+        else await expect(title).not.toBeFocused();
+      } else {
+        if (mode === "moved focus") await expect(filter).toBeFocused();
+        if (mode === "gone") {
+          await expect(title).toHaveCount(0);
+          await expect(
+            page.getByRole("button", { name: "Load more" }),
+          ).toBeVisible();
+        } else {
+          await expect(title).not.toBeInViewport();
+          await expect(title).not.toBeFocused();
+        }
+      }
+      // Leaving a native skip entry already snapshots the phase-one filters.
+      if (mode === "skip fragment")
+        await expect(page).toHaveURL("/?view=latest#main");
+      else expect(await page.evaluate(() => history.state)).toEqual(state);
+      expect(reads).toEqual(["?view=latest", "?view=latest"]);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
+test.describe("Inline discovery", () => {
+  test.use({ hasTouch: true });
+  test("Find people expands below stable tools and returns focus on Escape", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/posts?**", (route) =>
+      route.fulfill({
+        json: { posts: [post("club", "Discussion")], next: false },
+      }),
+    );
+    await page.goto("/discussions");
+    const tools = page.locator(".feed-secondary");
+    const trigger = tools.locator("summary");
+    const panel = tools.locator(".find-people");
+    const boxes = () =>
+      tools
+        .locator(".filter-button,summary,a[href='/saved']")
+        .evaluateAll((items) =>
+          items.map((item) => {
+            const { x, y, width, height } = item.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+        );
+    for (const width of [320, 390, 800, 959]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(trigger).toBeVisible();
+      const before = await boxes();
+      const { x, y, width: w, height: h } = (await trigger.boundingBox())!;
+      const tap = () => page.touchscreen.tap(x + w / 2, y + h / 2);
+      await tap();
+      await expect(panel).toBeVisible();
+      expect(await boxes()).toEqual(before);
+      const area = (await panel.boundingBox())!;
+      expect(area.y).toBeGreaterThanOrEqual(
+        Math.max(...before.map((item) => item.y + item.height)),
+      );
+      expect(area.width).toBeCloseTo((await tools.boundingBox())!.width, 0);
+      await tap();
+      await expect(panel).toBeHidden();
+      await tools.getByRole("button", { name: "Filter posts" }).press("Tab");
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(panel).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(panel.getByRole("link").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(trigger).toBeFocused();
+      expect(await boxes()).toEqual(before);
+    }
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await expect(trigger).toBeHidden();
+    await expect(
+      page.getByRole("complementary", { name: "Discovery" }),
+    ).toBeVisible();
+  });
+});

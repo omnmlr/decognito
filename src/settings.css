@@ -1,0 +1,211 @@
+.settings-stack {
+  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.settings-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.settings-group + .settings-group,
+.settings-stack .settings-delete {
+  border-top: 1px solid var(--stroke);
+  padding-top: 24px;
+}
+.settings-stack .panel {
+  background: none;
+  border-radius: 0;
+  border-inline: none;
+  border-bottom: none;
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+.settings-group .panel {
+  border-top: none;
+  padding-top: 0;
+}
+.settings-stack .stack {
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-stack h2 {
+  font-size: 1.25rem;
+  letter-spacing: -0.03em;
+}
+.settings-stack :is(label, summary, h3) {
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-weight: 610;
+  letter-spacing: 0;
+}
+.settings-stack label {
+  gap: 8px;
+}
+.settings-stack label.check {
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 10px;
+  line-height: 1.5;
+  font-weight: 440;
+  gap: 11px;
+}
+.settings-stack :is(small, .muted, .error, .notice) {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.settings-stack .button {
+  font-size: 0.9375rem;
+  font-weight: 610;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.settings-stack :is(textarea, select, input:not([type="checkbox"])) {
+  background: var(--panel);
+  border-radius: var(--radius);
+  font-size: 1rem;
+  font-weight: 425;
+  line-height: 1.5;
+  min-height: 46px;
+  border: 1px solid var(--strong-stroke);
+  max-width: 100%;
+}
+.setting-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.setting-theme select {
+  color: var(--text);
+  min-width: min(100%, 7rem);
+}
+.settings-stack [aria-labelledby="profile-score-privacy-heading"] {
+  gap: 0;
+}
+.settings-stack
+  [aria-labelledby="profile-score-privacy-heading"]
+  :is(button, .error, [role="status"]:not(:empty)) {
+  margin-block: 8px;
+}
+.setting-feed .muted,
+.score-toggle + #profile-score-privacy-note {
+  margin-inline-start: 31px;
+  margin-top: -4px;
+}
+.settings-stack summary {
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+.settings-stack summary::-webkit-details-marker {
+  display: none;
+}
+.settings-stack summary::after {
+  content: "";
+  flex: 0 0 8px;
+  height: 8px;
+  border-bottom: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: rotate(45deg);
+  margin-inline-end: 6px;
+  margin-bottom: 4px;
+}
+.settings-stack [open] > summary::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+  margin-top: 4px;
+}
+.settings-stack summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.settings-stack .interest-selection fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.settings-stack .interest-selection legend {
+  font-size: 0.9375rem;
+  font-weight: 610;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.settings-stack .interest-selection label {
+  font-weight: 440;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.settings-stack input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex-basis: 20px;
+  padding: 0;
+  cursor: pointer;
+}
+.settings-stack label.check input {
+  margin-block-start: max(1px, 0.75em - 10px);
+}
+@media (forced-colors: none) {
+  .settings-stack input[type="checkbox"] {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--faint);
+    border-radius: 5px;
+    background: transparent;
+  }
+  .settings-stack input[type="checkbox"]:checked {
+    background: var(--primary);
+    border-color: var(--primary);
+  }
+  .settings-stack input[type="checkbox"]:checked::before {
+    content: "";
+    width: 10px;
+    height: 5px;
+    border-bottom: 2px solid var(--on-primary);
+    border-left: 2px solid var(--on-primary);
+    transform: translateY(-1px) rotate(-45deg);
+  }
+}
+.settings-stack input[type="checkbox"]:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.settings-stack .bio-editor {
+  gap: 16px;
+}
+.settings-stack :is(.session-row, .score-toggle) {
+  min-width: 0;
+}
+.settings-stack .session-row {
+  padding-block: 4px;
+  border-top: none;
+  font-size: 0.9375rem;
+}
+.settings-stack .session-row .button {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.settings-stack .session-row .button:hover {
+  background: var(--hover);
+}
+.settings-stack .account-access details {
+  border-top: 1px solid var(--stroke);
+  padding-top: 8px;
+}
+.settings-stack .settings-delete {
+  padding-top: 12px;
+}
+.settings-delete summary {
+  color: var(--error);
+}

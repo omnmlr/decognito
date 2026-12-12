@@ -546,3 +546,259 @@ for (const moveFocus of [false, true]) {
     ).toBeFocused();
   });
 }
+
+test("poll controls fit the composer before and after adding options", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page, () => false);
+  const dialog = await composer(page);
+  await dialog
+    .getByRole("combobox", { name: "Post type" })
+    .selectOption("Poll");
+  const poll = dialog.getByRole("group", { name: "Poll options" });
+  const closing = poll.getByLabel("Closes on (optional)");
+  await expect(closing).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+
+  // A fixed-width dialog can scroll horizontally even when the page fits.
+  async function expectContained() {
+    const outside = await poll.evaluate((field) => {
+      const bounds = field.getBoundingClientRect();
+      return [...field.querySelectorAll("input, button")]
+        .filter((control) => {
+          const { left, right } = control.getBoundingClientRect();
+          return left < bounds.left - 1 || right > bounds.right + 1;
+        })
+        .map(
+          (control) => control.getAttribute("aria-label") ?? control.tagName,
+        );
+    });
+    expect(outside).toEqual([]);
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+
+  await expectContained();
+  await closing.fill("2030-01-19T18:45");
+  await poll.getByRole("button", { name: "Add option" }).click();
+  const remove = poll.getByRole("button", { name: "Remove option 2" });
+  await poll.getByRole("textbox", { name: "Option 3" }).fill("River");
+  for (const width of [320, 360, 390, 1280, 280]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expectContained();
+    const target = await remove.boundingBox();
+    expect(target?.width).toBeGreaterThanOrEqual(44);
+    expect(target?.height).toBeGreaterThanOrEqual(44);
+  }
+  await remove.press("Enter");
+  await expect(poll.getByRole("textbox", { name: "Option 2" })).toHaveValue(
+    "River",
+  );
+  await expect(closing).toHaveValue("2030-01-19T18:45");
+  await expectContained();
+});
+
+test("a wrapping title keeps writing separate from deliberate publication", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await setup(page, () => false);
+  const dialog = await composer(page);
+  const title = dialog.getByRole("textbox", { name: "Title", exact: true });
+  const post = dialog.getByRole("textbox", { name: "Post", exact: true });
+  const publish = dialog.getByRole("button", {
+    name: "Publish post",
+    exact: true,
+  });
+  const writes: Array<{ title: string; body: string; requestId: string }> = [];
+  await page.route("**/api/v1/posts", (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.abort("internetdisconnected");
+  });
+  await post.fill("");
+  await title.press("Enter");
+  await expect(post).toBeFocused();
+  await post.pressSequentially("The first paragraph.");
+  await post.press("Enter");
+  await page.keyboard.insertText("The next line.");
+  const body = "The first paragraph.\nThe next line.";
+  await expect(post).toHaveValue(body);
+  await title.fill("Which neighbourhood\nlibrary would you revisit?");
+  await expect(title).toHaveValue(
+    "Which neighbourhood library would you revisit?",
+  );
+  const full = "A quiet walk through the city ".repeat(4);
+  await title.fill(full);
+  await title.press("Control+End");
+  await page.keyboard.insertText("x");
+  await expect(title).toHaveValue(full);
+  for (const width of [320, 390, 1280, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(title).toBeInViewport();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue(full);
+    await expect
+      .poll(() =>
+        title.evaluate((el) =>
+          Math.max(
+            el.scrollWidth - el.clientWidth,
+            el.scrollHeight - el.clientHeight,
+          ),
+        ),
+      )
+      .toBeLessThanOrEqual(1);
+  }
+  await title.press("Shift+Enter");
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue(full);
+  await title.press("Tab");
+  await expect(post).toBeFocused();
+  await title.press("Enter");
+  await expect(post).toBeFocused();
+  await expect(post).toHaveValue(body);
+  expect(writes).toEqual([]);
+  await post.fill("");
+  await publish.press("Enter");
+  await expect(post).toBeFocused();
+  expect(writes).toEqual([]);
+  await post.fill(body);
+  await publish.press("Space");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ title: full, body, channels: ["books"] });
+  await expect(title).toHaveAttribute("readonly", "");
+  await publish.press("Enter");
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toEqual(writes[0]);
+});
+
+test("poll and context additions keep keyboard focus in the editor", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await setup(page, () => false);
+  const dialog = await composer(page);
+  await dialog.getByLabel("Post type").selectOption("Poll");
+  const question = dialog.getByRole("textbox", { name: "Poll question" });
+  await expect(question).toHaveValue("A draft to keep");
+  await dialog.getByRole("button", { name: "Add option" }).press("Enter");
+  await expect(dialog.getByRole("textbox", { name: "Option 3" })).toBeFocused();
+  await page.keyboard.insertText("A bookshop");
+  await dialog.getByRole("button", { name: "Add context" }).press("Space");
+  await expect(
+    dialog.getByRole("textbox", { name: "Context (optional)" }),
+  ).toBeFocused();
+  await page.keyboard.insertText("On the first Saturday of each month.");
+  await expect(
+    dialog.getByText("@quiet-reader", { exact: true }),
+  ).toBeVisible();
+  await question.press("Shift+Tab");
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  await expect(close).toBeFocused();
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("conversion Enter keys keep the focus and the draft in a valid title", async ({
+  page,
+}) => {
+  await setup(page, () => false);
+  const dialog = await composer(page);
+  const title = dialog.getByRole("textbox", { name: "Title", exact: true });
+  await title.focus();
+  const attempts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") attempts.push(request.method());
+  });
+
+  // Exercise both IME paths with real DOM KeyboardEvents, not an OS keyboard.
+  for (const composing of [true, false]) {
+    const handled = await title.evaluate((input, composing) => {
+      const event = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key: "Enter",
+        code: "Enter",
+        isComposing: composing,
+        keyCode: composing ? 13 : 229,
+      });
+      return !input.dispatchEvent(event);
+    }, composing);
+    expect(handled).toBe(false);
+    await expect(title).toBeFocused();
+  }
+  await expect(title).toHaveValue("A draft to keep");
+  expect(attempts).toEqual([]);
+});
+
+for (const anonymous of [false, true]) {
+  test(
+    "poll options and date do not implicitly publish " +
+      (anonymous ? "as @nobody" : "under a username"),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await setup(page, () => anonymous);
+      const dialog = await composer(page);
+      if (anonymous)
+        await dialog
+          .getByRole("radio", { name: "@nobody", exact: true })
+          .check();
+      await dialog.getByLabel("Post type").selectOption("Poll");
+      const option = dialog.getByLabel("Option 2", { exact: true });
+      await dialog
+        .getByLabel("Option 1", { exact: true })
+        .fill("Library courtyard");
+      await option.fill("Market hall");
+      const date = dialog.getByLabel("Closes on (optional)");
+      const nextWeek =
+        new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10) +
+        "T18:45";
+      await date.fill(nextWeek);
+
+      const writes: string[] = [];
+      await page.route(/\/api\/v1\/(anonymous\/)?posts$/, (route) => {
+        writes.push(new URL(route.request().url()).pathname);
+        return route.abort("internetdisconnected");
+      });
+      for (const control of [option, date]) {
+        await control.focus();
+        const conversionAllowed = await control.evaluate((input) =>
+          input.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Enter",
+              keyCode: 229,
+              isComposing: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+        expect(conversionAllowed).toBe(true);
+        await expect(control).toBeFocused();
+        for (const key of ["Enter", "Shift+Enter"]) {
+          await control.press(key);
+          await expect(control).toBeFocused();
+          await expect(control).toBeEditable();
+        }
+      }
+      await expect(date).toHaveValue(nextWeek);
+      await expect(option).toHaveValue("Market hall");
+      expect(writes).toEqual([]);
+
+      const publish = dialog.getByRole("button", {
+        name: anonymous ? "Publish as @nobody" : "Publish post",
+        exact: true,
+      });
+      // Pointer activation may leave focus on the date field in WebKit.
+      if (anonymous) await publish.click();
+      else await publish.press("Enter");
+      await expect(dialog.getByRole("alert")).toBeVisible();
+      expect(writes).toEqual([
+        anonymous ? "/api/v1/anonymous/posts" : "/api/v1/posts",
+      ]);
+    },
+  );
+}

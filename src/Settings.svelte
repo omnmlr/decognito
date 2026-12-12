@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Avatar from "./Avatar.svelte";
   import InterestSelection from "./InterestSelection.svelte";
   import { LogOut } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
@@ -124,10 +125,11 @@
 <div class="settings-stack">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  <section class="panel stack">
-    <h2>Appearance</h2>
-    <label>
-      Theme <select
+  <div class="settings-group">
+    <h2>{account ? "Preferences" : "Appearance"}</h2>
+    <label class="setting-theme">
+      Theme
+      <select
         value={theme}
         onchange={(event) => setTheme(event.currentTarget.value)}
       >
@@ -136,139 +138,163 @@
         </option><option value="system">System</option>
       </select>
     </label>
-  </section>
+    {#if account}
+      <section class="setting-feed">
+        <h3>Public feed</h3>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={account.feedEnabled}
+            disabled={busy}
+            aria-describedby="feed-preference-description"
+            onchange={(event) => {
+              const checkbox = event.currentTarget;
+              void save({ feedEnabled: checkbox.checked }).then((saved) => {
+                if (!saved && account) checkbox.checked = account.feedEnabled;
+              });
+            }}
+          /> Show the public feed and discovery
+        </label>
+        <p id="feed-preference-description" class="muted">
+          Turning this off changes what you see. Other people can still find
+          your public profile and posts.
+        </p>
+      </section>
+      {#key account.id}
+        <InterestSelection changed={interestsChanged} />
+      {/key}
+    {/if}
+  </div>
   {#if account}
-    <section class="panel stack">
-      <h2>Public feed</h2>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={account.feedEnabled}
-          disabled={busy}
-          aria-describedby="feed-preference-description"
-          onchange={(event) => {
-            const checkbox = event.currentTarget;
-            void save({ feedEnabled: checkbox.checked }).then((saved) => {
-              if (!saved && account) checkbox.checked = account.feedEnabled;
-            });
-          }}
-        /> Show the public feed and discovery
-      </label>
-      <p id="feed-preference-description" class="muted">
-        Turning this off changes what you see. Other people can still find your
-        public profile and posts.
-      </p>
-    </section>
-    {#key account.id}
-      <InterestSelection changed={interestsChanged} />
-    {/key}
-    <form
-      class="panel stack"
-      onsubmit={(event) => {
-        event.preventDefault();
-        void save({ bio });
-      }}
-    >
-      <h2>Public profile</h2>
-      <label>Username <input value={account.username} readonly /></label>
-      <label>
-        Bio <textarea rows="3" maxlength="160" bind:value={bio}></textarea>
-      </label>
-      <button class="button primary align-left" disabled={busy}>
-        Save bio
-      </button>
-    </form>
-    {#key account.id}
-      <ProfileScorePrivacy />
-    {/key}
-    <section class="panel stack" aria-labelledby="active-sessions-heading">
-      <h2
-        id="active-sessions-heading"
-        tabindex="-1"
-        bind:this={sessionsHeading}
-      >
-        Active sessions
-      </h2>
-      {#if !activeSessions || activeSessions.phase === "loading"}
-        <p class="muted" role="status">Loading active sessions…</p>
-      {:else if activeSessions.phase === "error"}
-        <p class="error" role="alert">Couldn’t load your active sessions.</p>
-      {:else}
-        {#each activeSessions.sessions as item (item.id)}
-          <div class="session-row">
-            <span>
-              {item.current ? "This session" : "Another session"}
-              <small>{new Date(item.createdAt).toLocaleString()}</small>
-            </span>
-            <button
-              class="button subtle"
-              disabled={busy}
-              onclick={() =>
-                perform(async () => {
-                  await request(`/me/sessions/${item.id}`, "DELETE");
-                  if (item.current) signedOut();
-                  else if (sessionOwner) await list(sessionOwner);
-                }, "Session revoked.")}
-            >
-              Revoke
-            </button>
-          </div>
-        {:else}<p class="muted">No active sessions to show.</p>{/each}
-      {/if}
-      {#if activeSessions?.phase === "error" || (activeSessions?.phase === "loading" && activeSessions.retrying)}
-        <button
-          class="button subtle align-left"
-          type="button"
-          bind:this={sessionsRetry}
-          aria-disabled={busy || activeSessions.phase === "loading"}
-          onclick={retrySessions}
-        >
-          Try again
-        </button>
-      {/if}
-    </section>
-    <details class="panel">
-      <summary>Change password</summary>
+    <div class="settings-group">
       <form
-        class="stack settings-form"
+        class="panel stack bio-editor"
         onsubmit={(event) => {
           event.preventDefault();
-          void perform(async () => {
-            await request("/me/password", "PUT", {
-              current,
-              next: newPassword,
-            });
-            current = "";
-            newPassword = "";
-            if (sessionOwner) await list(sessionOwner);
-          }, "Password changed. Other sessions were signed out.");
+          void save({ bio });
         }}
       >
+        <h2>Public profile</h2>
+        <div class="account-identity">
+          <Avatar name={account.username} />
+          <div>
+            <small>Permanent username</small>
+            <strong>@{account.username}</strong>
+          </div>
+        </div>
         <label>
-          Current password <input
-            type="password"
-            autocomplete="current-password"
-            required
-            maxlength="256"
-            bind:value={current}
-          />
-        </label>
-        <label>
-          New password <input
-            type="password"
-            autocomplete="new-password"
-            required
-            minlength="20"
-            maxlength="256"
-            bind:value={newPassword}
-          />
+          Bio <textarea rows="3" maxlength="160" bind:value={bio}></textarea>
         </label>
         <button class="button primary align-left" disabled={busy}>
-          Change password
+          Save bio
         </button>
       </form>
-    </details>
-    <details class="panel">
+      {#key account.id}
+        <ProfileScorePrivacy />
+      {/key}
+    </div>
+    <div class="settings-group account-access">
+      <h2>Account access</h2>
+      <section class="stack" aria-labelledby="active-sessions-heading">
+        <h3
+          id="active-sessions-heading"
+          tabindex="-1"
+          bind:this={sessionsHeading}
+        >
+          Active sessions
+        </h3>
+        {#if !activeSessions || activeSessions.phase === "loading"}
+          <p class="muted" role="status">Loading active sessions…</p>
+        {:else if activeSessions.phase === "error"}
+          <p class="error" role="alert">Couldn’t load your active sessions.</p>
+        {:else}
+          {#each activeSessions.sessions as item (item.id)}
+            <div class="session-row">
+              <span>
+                {item.current ? "This session" : "Another session"}
+                <small>{new Date(item.createdAt).toLocaleString()}</small>
+              </span>
+              <button
+                class="button subtle"
+                disabled={busy}
+                onclick={() =>
+                  perform(async () => {
+                    await request(`/me/sessions/${item.id}`, "DELETE");
+                    if (item.current) signedOut();
+                    else if (sessionOwner) await list(sessionOwner);
+                  }, "Session revoked.")}
+              >
+                Revoke
+              </button>
+            </div>
+          {:else}<p class="muted">No active sessions to show.</p>{/each}
+        {/if}
+        {#if activeSessions?.phase === "error" || (activeSessions?.phase === "loading" && activeSessions.retrying)}
+          <button
+            class="button subtle align-left"
+            type="button"
+            bind:this={sessionsRetry}
+            aria-disabled={busy || activeSessions.phase === "loading"}
+            onclick={retrySessions}
+          >
+            Try again
+          </button>
+        {/if}
+      </section>
+      <details class="panel">
+        <summary>Change password</summary>
+        <form
+          class="stack settings-form"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void perform(async () => {
+              await request("/me/password", "PUT", {
+                current,
+                next: newPassword,
+              });
+              current = "";
+              newPassword = "";
+              if (sessionOwner) await list(sessionOwner);
+            }, "Password changed. Other sessions were signed out.");
+          }}
+        >
+          <label>
+            Current password <input
+              type="password"
+              autocomplete="current-password"
+              required
+              maxlength="256"
+              bind:value={current}
+            />
+          </label>
+          <label>
+            New password <input
+              type="password"
+              autocomplete="new-password"
+              required
+              minlength="20"
+              maxlength="256"
+              bind:value={newPassword}
+            />
+          </label>
+          <button class="button primary align-left" disabled={busy}>
+            Change password
+          </button>
+        </form>
+      </details>
+      <button
+        class="button subtle align-left"
+        disabled={busy}
+        onclick={() =>
+          perform(async () => {
+            await request("/auth/logout", "POST");
+            signedOut();
+          })}
+      >
+        <LogOut size={17} /> Sign out
+      </button>
+    </div>
+    <details class="panel settings-delete">
       <summary>Delete identity</summary>
       <form
         class="stack settings-form"
@@ -299,16 +325,5 @@
         </button>
       </form>
     </details>
-    <button
-      class="button subtle align-left"
-      disabled={busy}
-      onclick={() =>
-        perform(async () => {
-          await request("/auth/logout", "POST");
-          signedOut();
-        })}
-    >
-      <LogOut size={17} /> Sign out
-    </button>
   {/if}
 </div>

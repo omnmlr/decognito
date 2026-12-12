@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 test.use({ hasTouch: true });
-async function fixture(page: Page) {
+async function fixture(page: Page, additionalChannels: string[] = []) {
   await page.route("**/api/v1/**", (r) => {
     const p = new URL(r.request().url()).pathname.slice(7);
     if (p === "/me")
@@ -18,9 +18,9 @@ async function fixture(page: Page) {
     if (p === "/channels")
       return r.fulfill({
         json: {
-          channels: ["art", "music"].map((slug) => ({
+          channels: ["art", ...additionalChannels, "music"].map((slug) => ({
             slug,
-            name: slug === "art" ? "Art" : "Music",
+            name: slug.charAt(0).toUpperCase() + slug.slice(1),
             description: "Synthetic channel",
             posts: 1,
             subscribed: slug === "art",
@@ -109,7 +109,26 @@ for (const { width, height } of [
       page,
     }, info) => {
       await page.setViewportSize({ width, height });
-      await fixture(page);
+      // A compact two-column grid needs enough real rows for Music to scroll
+      // to the lower edge of even the tallest phone in this test.
+      await fixture(page, [
+        "science",
+        "life",
+        "design",
+        "gaming",
+        "sports",
+        "culture",
+        "technology",
+        "education",
+        "money",
+        "food",
+        "business",
+        "career",
+        "health",
+        "environment",
+        "literature",
+        "philosophy",
+      ]);
       await page
         .getByRole("textbox", { name: "Bio", exact: true })
         .fill("Independent unsaved bio");

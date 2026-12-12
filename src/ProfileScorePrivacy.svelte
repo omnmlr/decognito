@@ -112,11 +112,7 @@
 </script>
 
 <section class="panel stack" aria-labelledby="profile-score-privacy-heading">
-  <h2 id="profile-score-privacy-heading">Profile score</h2>
-  <p class="muted" id="profile-score-privacy-note">
-    This controls whether people can see the score on your profile and in
-    discovery. It does not change your public posts or their scores.
-  </p>
+  <h3 id="profile-score-privacy-heading">Profile score</h3>
   {#if privacy.phase === "loading"}
     <p class="muted" role="status">Loading your profile score setting…</p>
   {:else if privacy.phase === "unavailable"}
@@ -147,5 +143,9 @@
       Hide my profile score
     </label>
   {/if}
+  <p class="muted" id="profile-score-privacy-note">
+    This controls whether people can see the score on your profile and in
+    discovery. It does not change your public posts or their scores.
+  </p>
   <p role="status" class={report ? "muted" : "sr-only"}>{report}</p>
 </section>

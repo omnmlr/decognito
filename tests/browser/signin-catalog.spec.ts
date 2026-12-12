@@ -119,7 +119,7 @@ test("moving from sign-in to join loads the catalog before registration; first-r
     await page.getByLabel("Confirm your password").fill(pw);
     await page.getByRole("checkbox", { name: /username is permanent/ }).check();
     await page
-      .getByRole("button", { name: "Go decognito", exact: true })
+      .getByRole("button", { name: "Create identity", exact: true })
       .click();
     await refreshing.promise;
     await page.getByRole("button", { name: "Set up your profile" }).click();
