@@ -78,11 +78,22 @@ export function fixture(seed: number, supply: number, extra: boolean) {
   return rows;
 }
 
+export type Sensitivity = { irregular: boolean; secondLook: boolean };
+
+export function visitTimes(seed: number, irregular: boolean) {
+  return Array.from({ length: design.hours * 4 }, (_, visit) => {
+    const withinHour = irregular
+      ? u(seed, visit, 0, 40)
+      : ((visit % 4) + 0.5) / 4;
+    return NOW + Math.floor(visit / 4) * HOUR + Math.floor(withinHour * HOUR);
+  }).sort((a, b) => a - b);
+}
+
 export function replay(
   seed: number,
   scenario: Scenario,
   policy: Policy,
-  attempts = true,
+  options: Partial<Sensitivity> & { noReplies?: boolean } = {},
 ) {
   const rows = fixture(seed, scenario.supply, scenario.extra);
   const grades = new Map(rows.map((r) => [r.post.id, r.grade]));
@@ -118,12 +129,15 @@ export function replay(
     ageHours: 0,
     replies: 0,
   };
-  const history = new Map<number, Set<string>>();
+  // A true entry permits one more examination draw after a missed first look.
+  const history = new Map<number, Map<string, boolean>>();
   let end = 0;
-  for (let visit = 0; visit < design.hours * 4; visit++) {
-    const now = NOW + ((visit + 0.5) * HOUR) / 4;
+  for (const [visit, now] of visitTimes(
+    seed,
+    options.irregular ?? false,
+  ).entries()) {
     const reader = scenario.returning ? visit % 2 : visit;
-    const seen = history.get(reader) ?? new Set<string>();
+    const seen = history.get(reader) ?? new Map<string, boolean>();
     history.set(reader, seen);
     while (end < posts.length && posts[end]!.created <= now) end++;
     const pool = candidates(
@@ -143,17 +157,24 @@ export function replay(
       stats.displays++;
       stats.ageHours += age;
       stats.extra += Number(grade.extra);
-      if (seen.has(p.id)) {
+      const repeat = seen.has(p.id);
+      if (repeat) {
         stats.repeats++;
-        continue;
+        if (!seen.get(p.id)) continue;
       }
-      seen.add(p.id);
-      if (!attempts || answered || p.kind !== "Question" || p.solved) continue;
       const id = Number(p.id);
+      const examined =
+        u(seed, reader, id, repeat ? 30 : 20) < 0.82 / Math.sqrt(1 + 0.35 * i);
+      seen.set(p.id, Boolean(options.secondLook) && !repeat && !examined);
       if (
-        u(seed, reader, id, 20) >= 0.82 / Math.sqrt(1 + 0.35 * i) ||
-        u(seed, reader, id, 23) >= (p.tags[0] === topic ? 0.19 : 0.09)
+        !examined ||
+        options.noReplies ||
+        answered ||
+        p.kind !== "Question" ||
+        p.solved
       )
+        continue;
+      if (u(seed, reader, id, 23) >= (p.tags[0] === topic ? 0.19 : 0.09))
         continue;
       answered = true;
       stats.replies++;

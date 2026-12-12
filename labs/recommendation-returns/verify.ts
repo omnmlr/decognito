@@ -8,7 +8,7 @@ import { feed, opportunityFeed } from "../../server/social.ts";
 import { design, seeds } from "../recommendation-feedback/model.ts";
 import { candidates, HOUR, K, type Post } from "../recommendation/ranking.ts";
 import { NOW } from "../recommendation/simulation.ts";
-import { fixture, order, policies, replay } from "./model.ts";
+import { fixture, order, policies, replay, visitTimes } from "./model.ts";
 
 const context = { now: NOW, interests: new Set(["technology"]) };
 const post = (
@@ -165,13 +165,10 @@ test("one-time and returning visitors share inventory and capacity, never histor
     Object.keys(base[0]!.post).sort(),
     Object.keys(post("fixture", 1)).sort(),
   );
-  const repeat = replay(seeds[1], scenario, "rotate", false);
-  const once = replay(
-    seeds[1],
-    { ...scenario, returning: false },
-    "rotate",
-    false,
-  );
+  const repeat = replay(seeds[1], scenario, "rotate", { noReplies: true });
+  const once = replay(seeds[1], { ...scenario, returning: false }, "rotate", {
+    noReplies: true,
+  });
   assert.ok(repeat.repeats > 0 && once.repeats === 0);
   assert.deepEqual({ ...repeat, repeats: 0 }, once);
   assert.equal(repeat.replies, 0);
@@ -191,10 +188,48 @@ test("one-time and returning visitors share inventory and capacity, never histor
     assert.deepEqual(run, replay(seeds[1], scenario, policy));
   }
 });
-test("the complete paired comparison reproduces the frozen table", () => {
-  const path = fileURLToPath(new URL("./run.ts", import.meta.url));
-  assert.equal(
-    execFileSync(process.execPath, [path], { encoding: "utf8" }),
-    readFileSync(new URL("./reference.tsv", import.meta.url), "utf8"),
+test("visit timing preserves capacity and only a return can confer a second chance", () => {
+  const seed = 88001;
+  const regular = visitTimes(seed, false);
+  const varied = visitTimes(seed, true);
+  assert.deepEqual(
+    regular,
+    Array.from({ length: 160 }, (_, i) => NOW + ((i + 0.5) * HOUR) / 4),
   );
+  assert.notDeepEqual(varied, regular);
+  assert.deepEqual(varied, visitTimes(seed, true));
+  assert.equal(varied.length, regular.length);
+  for (const [i, t] of varied.entries()) {
+    assert.ok(i === 0 || varied[i - 1]! <= t);
+    assert.equal(Math.floor((t - NOW) / HOUR), Math.floor(i / 4));
+  }
+  const scenario = { supply: 12, returning: false, extra: false };
+  for (const irregular of [false, true]) {
+    const first = replay(seed, scenario, "rotate", { irregular });
+    assert.deepEqual(
+      first,
+      replay(seed, scenario, "rotate", { irregular, secondLook: true }),
+    );
+    const returning = { ...scenario, returning: true };
+    const base = replay(seed, returning, "ordinary", { irregular });
+    const retry = replay(seed, returning, "ordinary", {
+      irregular,
+      secondLook: true,
+    });
+    assert.equal(base.repeats, retry.repeats);
+    assert.equal(base.reached, retry.reached);
+    assert.ok(retry.replies > base.replies);
+  }
+});
+
+test("both paired comparisons reproduce their frozen tables", () => {
+  const path = fileURLToPath(new URL("./run.ts", import.meta.url));
+  for (const [file, args] of [
+    ["reference.tsv", []],
+    ["sensitivity.tsv", ["--sensitivity"]],
+  ] as const)
+    assert.equal(
+      execFileSync(process.execPath, [path, ...args], { encoding: "utf8" }),
+      readFileSync(new URL(file, import.meta.url), "utf8"),
+    );
 });
