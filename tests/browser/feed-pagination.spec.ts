@@ -434,3 +434,123 @@ for (const width of [320, 1280]) {
     }
   });
 }
+
+for (const mode of [
+  "keyboard",
+  "pointer",
+  "moved focus",
+  "blurred again",
+  "skip fragment",
+  "shorter viewport",
+  "wheel",
+  "gone",
+] as const) {
+  test(`Latest Back returns to the activated title only while owned: ${mode}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const cards = Array.from({ length: 12 }, (_, i) =>
+      post("story-" + i, "Question"),
+    );
+    const target = cards[9]!;
+    const release = Promise.withResolvers<void>();
+    const reads: string[] = [];
+    await page.route("**/api/v1/me", (route) =>
+      route.fulfill({
+        json: {
+          account: {
+            id: "reader",
+            username: "reader",
+            bio: "",
+            feedEnabled: true,
+          },
+        },
+      }),
+    );
+    await page.route("**/api/v1/posts?**", async (route) => {
+      reads.push(new URL(route.request().url()).search);
+      if (reads.length > 1) await release.promise;
+      // A different discussion now occupies the original slot.
+      const posts =
+        reads.length === 1
+          ? cards
+          : [
+              post("fresh", "Question"),
+              ...cards.filter((row) => mode !== "gone" || row.id !== target.id),
+            ];
+      await route.fulfill({ json: { posts, next: true } });
+    });
+    await page.route("**/api/v1/posts/story-9", (route) =>
+      route.fulfill({ json: { post: target } }),
+    );
+    await page.route("**/api/v1/posts/story-9/replies?*", (route) =>
+      route.fulfill({ json: { replies: [], next: false } }),
+    );
+    const title = page.getByRole("link", { name: target.title, exact: true });
+    await page.goto("/?view=latest");
+    if (mode === "skip fragment") {
+      await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+      await expect(page.locator("#main")).toBeFocused();
+    }
+    await title.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.evaluate(() => document.fonts.ready);
+    const top = (await title.boundingBox())!.y;
+    const state = await page.evaluate(() => history.state);
+    if (mode === "pointer") await title.click();
+    else await title.press("Enter");
+    await expect(page.locator("#discussion-title")).toBeFocused();
+    const filter = page.getByRole("button", { name: "Filter posts" });
+    if (mode === "shorter viewport")
+      await page.setViewportSize({ width: 360, height: 370 });
+    try {
+      await page.goBack();
+      await expect.poll(() => reads.length).toBe(2);
+      if (mode === "moved focus") await filter.focus();
+      if (mode === "blurred again") {
+        await filter.focus();
+        await filter.blur();
+      }
+      if (mode === "wheel") await page.mouse.wheel(0, 80);
+      release.resolve();
+      await expect(
+        page.getByRole("link", { name: "fresh", exact: true }),
+      ).toBeVisible();
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      if (mode === "shorter viewport") {
+        await expect(title).toBeFocused();
+        const rect = (await title.boundingBox())!;
+        expect(rect.y).toBeGreaterThan(0);
+        expect(rect.y + rect.height).toBeLessThanOrEqual(
+          (await page.locator(".bottom-navigation").boundingBox())!.y,
+        );
+      } else if (mode === "keyboard" || mode === "pointer") {
+        expect(Math.abs((await title.boundingBox())!.y - top)).toBeLessThan(3);
+        if (mode === "keyboard") await expect(title).toBeFocused();
+        else await expect(title).not.toBeFocused();
+      } else {
+        if (mode === "moved focus") await expect(filter).toBeFocused();
+        if (mode === "gone") {
+          await expect(title).toHaveCount(0);
+          await expect(
+            page.getByRole("button", { name: "Load more" }),
+          ).toBeVisible();
+        } else {
+          await expect(title).not.toBeInViewport();
+          await expect(title).not.toBeFocused();
+        }
+      }
+      // Leaving a native skip entry already snapshots the phase-one filters.
+      if (mode === "skip fragment")
+        await expect(page).toHaveURL("/?view=latest#main");
+      else expect(await page.evaluate(() => history.state)).toEqual(state);
+      expect(reads).toEqual(["?view=latest", "?view=latest"]);
+    } finally {
+      release.resolve();
+    }
+  });
+}
