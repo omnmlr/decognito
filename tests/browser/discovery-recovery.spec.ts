@@ -73,6 +73,47 @@ async function discovery(page: Page, failFirst = true) {
   };
 }
 
+test("People results show the entire handle, including a distinguishing suffix", async ({
+  page,
+}) => {
+  const usernames = [
+    "woodwork-museum-member-1",
+    "woodwork-museum-member-2",
+    "woodwork" + "w".repeat(16),
+  ];
+  await discovery(page, false);
+  await page.route("**/api/v1/people?*", (route) =>
+    route.fulfill({
+      json: {
+        people: usernames.map((username) => ({ username, channels: ["art"] })),
+      },
+    }),
+  );
+  await page.goto("/discover?q=woodwork");
+  const rows = page.locator(".person-row");
+  await expect(rows).toHaveCount(usernames.length);
+  for (const [index, username] of usernames.entries()) {
+    await expect(rows.nth(index)).toHaveAttribute("href", "/@" + username);
+    await expect(rows.nth(index).locator("strong")).toHaveText("@" + username);
+  }
+
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    // A full accessible name and a page that fits can still hide the suffix.
+    const clipped = await rows
+      .locator("strong")
+      .evaluateAll((handles) =>
+        handles
+          .filter((handle) => handle.scrollWidth > handle.clientWidth + 1)
+          .map((handle) => handle.textContent),
+      );
+    expect.soft(clipped, `clipped handles at ${width}px`).toEqual([]);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+});
+
 test("people and discussions overlap but keep one ordered failure and retry", async ({
   page,
 }) => {
