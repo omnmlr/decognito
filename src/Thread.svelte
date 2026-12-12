@@ -66,6 +66,13 @@
   let busy = $state(false);
   let ready = $state(false);
   let loadingReplies = $state(false);
+  const confirmations = {
+    posted: "Reply posted.",
+    edited: "Changes saved.",
+    deleted: "Reply deleted.",
+  };
+  type Change = keyof typeof confirmations | null;
+  let readFailure = $state<{ page: number; confirmed: Change } | null>(null);
   let error = $state("");
   let editor = $state<HTMLTextAreaElement>();
   const ordered = $derived.by(() => {
@@ -108,12 +115,20 @@
     return () => controller.abort();
   });
 
+  // Updating the post's reply count also updates its Svelte props. It is
+  // not a new thread or permission scope, nor a reason to replay the read.
+  let scope: { post: string; viewer: string | undefined } | undefined;
   $effect(() => {
     const current = id;
     const viewer = account?.id;
+    if (scope?.post === current && scope.viewer === viewer) return;
+    scope = { post: current, viewer };
     replies = [];
     ready = false;
-    void viewer;
+    page = 1;
+    next = false;
+    readFailure = null;
+    error = "";
     void untrack(() => {
       if (!draftOwner) byline = "named";
       return load(current, 1);
@@ -121,17 +136,28 @@
   });
 
   let loadVersion = 0;
-  async function load(post: string, target: number) {
+  async function load(
+    post: string,
+    target: number,
+    confirmed: Change = null,
+    retry?: HTMLButtonElement,
+  ) {
     const version = ++loadVersion;
     const viewer = account?.id;
+    const current = () =>
+      active &&
+      id === post &&
+      account?.id === viewer &&
+      version === loadVersion;
     loadingReplies = true;
-    error = "";
     try {
       const result = await request<{ replies: Reply[]; next: boolean }>(
         `/posts/${post}/replies?page=${target}`,
       );
-      if (id !== post || account?.id !== viewer || version !== loadVersion)
-        return;
+      if (!current()) return;
+      if (!Array.isArray(result.replies) || typeof result.next !== "boolean")
+        throw new Error("Invalid reply page.");
+      const ownedFocus = document.activeElement === retry;
       const existing = new Set(
         target === 1 ? [] : replies.map((reply) => reply.id),
       );
@@ -144,19 +170,43 @@
             ];
       next = result.next;
       page = target;
+      ready = true;
+      readFailure = null;
       await tick();
-      if (location.hash.startsWith("#reply-"))
+      if (!current()) return;
+      if (retry) {
+        if (ownedFocus && document.activeElement === document.body)
+          document.getElementById("replies")?.focus();
+      } else if (location.hash.startsWith("#reply-"))
         document
           .getElementById(location.hash.slice(1))
           ?.scrollIntoView({ block: "nearest" });
     } catch (cause) {
-      if (version === loadVersion) error = message(cause);
-    } finally {
-      if (version === loadVersion) {
-        ready = true;
-        loadingReplies = false;
+      if (!current()) return;
+      // Never offer old owner controls after access was denied, or show a
+      // confirmed edit/deletion as unchanged while its read is unavailable.
+      const stale =
+        confirmed === "edited" ||
+        confirmed === "deleted" ||
+        (cause instanceof ApiError && [401, 403, 404].includes(cause.status));
+      if (stale) {
+        replies = [];
+        next = false;
       }
+      readFailure = { page: stale ? 1 : target, confirmed };
+    } finally {
+      if (current()) loadingReplies = false;
     }
+  }
+
+  function reloadReplies(event: MouseEvent) {
+    if (!readFailure || loadingReplies || busy) return;
+    void load(
+      id,
+      readFailure.page,
+      readFailure.confirmed,
+      event.currentTarget as HTMLButtonElement,
+    );
   }
 
   async function refreshInteractions(replyId: string) {
@@ -205,6 +255,7 @@
     claimDraft();
     busy = true;
     error = "";
+    if (readFailure) readFailure.confirmed = null;
     const previous = editing ? beforeEdit : null;
     const viewer = account.id;
     const post = id;
@@ -297,8 +348,8 @@
       byline = previous?.byline ?? byline;
       beforeEdit = null;
       if (!draft && !parent) draftOwner = null;
-      await load(post, 1);
-      changed();
+      await load(post, 1, dispatched ? "posted" : "edited");
+      if (active && id === post && account?.id === viewer) changed();
     } catch (cause) {
       if (!active || account?.id !== viewer || id !== post) return;
       if (
@@ -337,12 +388,18 @@
     )
       return;
     busy = true;
+    const viewer = account?.id;
+    const post = id;
+    error = "";
+    if (readFailure) readFailure.confirmed = null;
     try {
-      await request(`/posts/${id}/replies/${item.id}`, "DELETE");
-      await load(id, 1);
-      changed();
+      await request(`/posts/${post}/replies/${item.id}`, "DELETE");
+      if (!active || id !== post || account?.id !== viewer) return;
+      await load(post, 1, "deleted");
+      if (active && id === post && account?.id === viewer) changed();
     } catch (cause) {
-      error = message(cause);
+      if (active && id === post && account?.id === viewer)
+        error = message(cause);
     } finally {
       busy = false;
     }
@@ -434,9 +491,23 @@
     this draft.
   </p>
 {/if}
-{#if loadingReplies && !ready}<p class="loading" role="status">
-    Loading replies…
-  </p>{/if}
+{#if readFailure?.page === 1}
+  <p class="error" role="alert">
+    {readFailure.confirmed
+      ? `${confirmations[readFailure.confirmed]} Couldn’t refresh replies.`
+      : "Couldn’t load replies."}
+  </p>
+  <button
+    class="button subtle align-left"
+    aria-disabled={busy || loadingReplies}
+    aria-busy={loadingReplies}
+    onclick={reloadReplies}
+  >
+    Reload replies
+  </button>
+{:else if loadingReplies && !ready}
+  <p class="loading" role="status">Loading replies…</p>
+{/if}
 {#each ordered as { item, depth } (item.id)}
   <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
     <header>
@@ -513,9 +584,14 @@
     {/if}
   </article>
 {:else}
-  {#if ready}<p class="muted">No replies yet.</p>{/if}
+  {#if ready && !readFailure && !loadingReplies}<p class="muted">
+      No replies yet.
+    </p>{/if}
 {/each}
-{#if next}<button
+{#if readFailure && readFailure.page > 1}
+  <p class="error" role="alert">Couldn’t load more replies.</p>
+{/if}
+{#if next && readFailure?.page !== 1}<button
     class="button subtle align-left"
     disabled={busy || loadingReplies}
     onclick={() => load(id, page + 1)}

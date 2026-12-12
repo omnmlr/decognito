@@ -322,3 +322,155 @@ test("named retry checks receipt expiry again after the session lookup", async (
   await expect(editor).toHaveValue("Keep this until I leave");
   await expect(editor).toHaveAttribute("readonly", "");
 });
+
+test("a failed reply list is not empty and its read-only retry respects the current focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const api = await fixture(page);
+  let reads = 0;
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/posts/one/replies?*", async (route) => {
+    reads++;
+    if (reads === 1) return route.abort("internetdisconnected");
+    await release.promise;
+    return route.fulfill({ json: { replies: [], next: false } });
+  });
+  try {
+    await page.goto("/p/one");
+    await expect(page.getByRole("alert")).toContainText(
+      "Couldn’t load replies",
+    );
+    await expect(page.getByText("No replies yet.")).toHaveCount(0);
+    const editor = page.getByRole("textbox", { name: "Your reply" });
+    await editor.fill("Still thinking about this");
+    const retry = page.getByRole("button", { name: "Reload replies" });
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(retry).toHaveAttribute("aria-disabled", "true");
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    await editor.focus();
+    release.resolve();
+    await expect(page.getByText("No replies yet.")).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue("Still thinking about this");
+    expect(reads).toBe(2);
+    expect(api.submitted).toHaveLength(0);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("a confirmed publication and a failed list refresh are separate outcomes", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  let fails = false;
+  await page.route("**/api/v1/posts/one/replies?*", (route) =>
+    fails ? route.abort("internetdisconnected") : route.fallback(),
+  );
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const target = page.getByRole("button", { name: "Reply", exact: true });
+  await expect(target).toBeVisible();
+  fails = true;
+  await editor.fill("Published once");
+  await page.getByRole("button", { name: "Post reply" }).click();
+  await expect(page.getByRole("alert")).toContainText("Reply posted.");
+  await expect(editor).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Retry reply" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("No replies yet.")).toHaveCount(0);
+  await target.click();
+  await editor.fill("New draft");
+  const retry = page.getByRole("button", { name: "Reload replies" });
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(retry).toHaveAttribute("aria-disabled", "false");
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("Reply posted.");
+  fails = false;
+  await page.keyboard.press("Enter");
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator("#replies")).toBeFocused();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(editor).toHaveValue("New draft");
+  await expect(page.getByText("Replying to @draft-reader")).toBeVisible();
+  expect(api.submitted).toHaveLength(1);
+});
+
+test("list recovery can't clear an uncertain publication or write its contents again", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  await page.route(
+    "**/api/v1/posts/one/replies?*",
+    (route) => route.abort("internetdisconnected"),
+    { times: 1 },
+  );
+  await page.goto("/p/one");
+  const reload = page.getByRole("button", { name: "Reload replies" });
+  await expect(reload).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  api.fail(true);
+  await editor.fill("Do not re-send");
+  await page.getByRole("button", { name: "Post reply" }).click();
+  const retry = page.getByRole("button", { name: "Retry reply", exact: true });
+  await expect(retry).toBeVisible();
+  await reload.click();
+  await expect(reload).toHaveCount(0);
+  await expect(editor).toHaveValue("Do not re-send");
+  await expect(editor).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("alert")).toContainText("couldn’t confirm");
+  expect(api.submitted).toHaveLength(1);
+  api.fail(false);
+  await retry.click();
+  await expect(editor).toHaveValue("");
+  expect(api.submitted).toEqual([api.submitted[0], api.submitted[0]]);
+});
+
+test("access denied on a later page clears stale controls and restarts recovery at page one", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  const pages: string[] = [];
+  await page.route("**/api/v1/posts/one/replies?*", async (route) => {
+    const current = new URL(route.request().url()).searchParams.get("page")!;
+    pages.push(current);
+    if (current === "2")
+      return route.fulfill({ status: 404, json: { error: "Unavailable." } });
+    if (pages.length > 1) return route.fallback();
+    return route.fulfill({
+      json: {
+        replies: [
+          {
+            id: "known",
+            author: "draft-reader",
+            authorKind: "named",
+            parent: null,
+            createdAt: Date.now(),
+            editedAt: null,
+            canManage: true,
+            body: "My reply",
+          },
+        ],
+        next: true,
+      },
+    });
+  });
+  await page.goto("/p/one");
+  const edit = page.getByRole("button", { name: "Edit", exact: true });
+  await expect(edit).toBeVisible();
+  await page.getByRole("button", { name: "More replies" }).click();
+  const reload = page.getByRole("button", { name: "Reload replies" });
+  await expect(reload).toBeVisible();
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByText("No replies yet.")).toHaveCount(0);
+  await reload.click();
+  await expect(edit).toBeVisible();
+  expect(pages).toEqual(["1", "2", "1"]);
+  expect(api.submitted).toHaveLength(0);
+});
