@@ -162,7 +162,7 @@
 
 <article class="post-card" class:full aria-busy={pending}>
   {#if full}
-    <h1 id="discussion-title" tabindex="-1">{post.title}</h1>
+    <h1 id="discussion-title" dir="auto" tabindex="-1">{post.title}</h1>
   {:else}
     <h2 dir="auto">
       <a href={`/p/${post.id}`}>{post.title}</a>
@@ -187,7 +187,7 @@
       {#if post.editedAt}<span class="edited"> Edited </span>{/if}
     </span>
   </div>
-  <p class="post-body" dir={full ? undefined : "auto"}>
+  <p class="post-body" dir="auto">
     {full ? post.body : postPreview(post.body)}
   </p>
   {#if post.context}
@@ -199,7 +199,7 @@
       >
         <ChevronDown size={15} class={showContext ? "turned" : ""} /> From the author
       </button>
-      {#if showContext}<p>{post.context}</p>{/if}
+      {#if showContext}<p dir="auto">{post.context}</p>{/if}
     </div>
   {/if}
   {#if post.poll.length}

@@ -1171,6 +1171,7 @@
     color: var(--text);
   }
   .reply > p {
+    unicode-bidi: plaintext;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: 1rem;
