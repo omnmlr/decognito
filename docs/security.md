@@ -40,6 +40,8 @@ Primary sources. [Signal specifications](https://signal.org/docs/) · [libsignal
 
 ### Validation gates
 
+[December 12 device-admission review](engineering/messaging-admission.md): the Matrix lab is not a production candidate under its tested sharing policies. The additional MLS and delivery references do not satisfy the remaining gates.
+
 Select the full encryption and device model before implementing a relay. Exercise independent verified enrollment, key substitution and device revocation, loss of old-device access, bounded out-of-order delivery, replay and ciphertext tampering, block while queued, key rotation and intermittent network reconnects. Establish an exact multi-device deletion policy. A device acknowledgement should follow durable authorized local storage, never viewing a message. Keep states for sending, accepted by relay, delivered, failed and expired. With a seven-day provisional expiry, separately validate deletion from active storage, recovery snapshots and provider backups. Rate-limit queue growth and recheck block and request consent at dequeue.
 
 Mutual Restore requires a verified newly enrolled device and explicit approval by a participant who still has local history. A stolen account password alone must not authorize the transfer. A design exercise must cover recipient verification, sender/device attribution, older message provenance, authenticated consent, revocation before transfer, partial transfers, deleted/expired exclusions and clearly marked imported copies. No production API or automatic history transfer has been included.
