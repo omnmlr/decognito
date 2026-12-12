@@ -60,11 +60,21 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(auth.getByLabel("Confirm your password")).toHaveValue(secret);
   await page.unroute("**/api/v1/auth/register");
   await auth.getByRole("button", { name: "Retry creating identity" }).click();
-  await expect(auth.getByRole("heading", { name: "You’re in!" })).toBeVisible();
-  await auth.getByRole("button", { name: "Set up your profile" }).click();
-  await auth.getByRole("button", { name: "Technology" }).click();
+  await expect(
+    auth.getByRole("heading", { name: "Your profile" }),
+  ).toBeFocused();
+  await auth.getByRole("textbox", { name: "Bio" }).fill("Fixing old phones.");
   await auth.getByRole("button", { name: "Save and continue" }).click();
+  await expect(
+    auth.getByRole("heading", { name: "Your interests" }),
+  ).toBeFocused();
+  await auth.getByRole("button", { name: "Technology" }).click();
+  await auth.getByRole("button", { name: "Enter Decognito" }).click();
   await expect(page).toHaveURL(/\/$/);
+  const profile = await page.request.get("/api/v1/me");
+  const interests = await page.request.get("/api/v1/me/interests");
+  expect((await profile.json()).account.bio).toBe("Fixing old phones.");
+  expect((await interests.json()).interests).toEqual(["technology"]);
   const dialog = page.getByRole("dialog");
   await page
     .getByRole("button", { name: "New post", exact: true })

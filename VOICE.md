@@ -62,7 +62,7 @@ Use the approved language in the Svelte app where the corresponding interaction 
 | Password tools                   | **Show password** / **Hide password**. Let the browser or the user’s password manager generate and save passwords.                                                                  |
 | Acknowledgement and confirmation | “I’ve saved my password somewhere safe.” / **Confirm password** / “The passwords don’t match.”                                                                                      |
 | Sign-in failure                  | “That username and password didn’t match.” Use one response for either credential so it reveals no additional account information.                                                  |
-| Optional setup                   | “You’re in!” / “Your bio is public. You can add it later.” / “Your interests help you find discussions. Other people can’t see the interests you select here.” / **Skip for now**   |
+| Optional setup                   | “Your bio is public. Leave it blank to skip.” / “Choose channels for your Interests feed. Other people can’t see your choices.” / **Skip for now** / **Enter Decognito**            |
 | Delete identity                  | “This permanently removes your profile and posts and retires @username. Copies other people saved may remain.” / **Permanently delete identity** / **Cancel**                       |
 
 Prefer short inline requirements before entry and precise errors after validation. Support typing, pasting and password managers. Associate each field with its instruction or error and move focus to the first invalid field at submission. A return from an optional setup step should preserve the distinction between an identity already created and a setup choice still pending.

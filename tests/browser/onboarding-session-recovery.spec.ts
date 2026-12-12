@@ -101,7 +101,7 @@ for (const kind of [
       await expect(page.getByLabel("Profile and settings")).toBeVisible();
     }
     await expect(
-      page.getByRole("button", { name: "Set up your profile" }),
+      page.getByRole("heading", { name: /^Your (profile|interests)$/ }),
     ).toHaveCount(0);
     expect(writes).toEqual(["/auth/register"]);
   });
