@@ -73,6 +73,95 @@ async function discovery(page: Page, failFirst = true) {
   };
 }
 
+test("people and discussions overlap but keep one ordered failure and retry", async ({
+  page,
+}) => {
+  const fixture = await discovery(page, false);
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  let reads = 0;
+  await page.route("**/api/v1/posts?*", (route) =>
+    ++reads <= 2
+      ? route.fulfill({
+          status: 503,
+          json: { error: "Discussions are unavailable." },
+        })
+      : route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/discover?q=river");
+  await expect.poll(fixture.attempts).toBe(1);
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.getByRole("status")).toHaveText("Loading results…");
+  fixture.failNext();
+  fixture.release();
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText(
+    "Search is still unavailable. Please try again.",
+  );
+
+  const retry = page.getByRole("button", { name: "Try again" });
+  await retry.click();
+  await expect.poll(fixture.attempts).toBe(2);
+  await expect.poll(() => reads).toBe(2);
+  fixture.release();
+  await expect(alert).toHaveText("Discussions are unavailable.");
+  await expect(page.locator('a[href="/@river"]')).toHaveCount(0);
+
+  await retry.click();
+  await expect.poll(fixture.attempts).toBe(3);
+  fixture.release();
+  await expect(page.locator('a[href="/@river"]')).toBeVisible();
+  expect(reads).toBe(3);
+  expect(errors).toEqual([]);
+});
+
+test("Search overlaps only eligible reads and snapshots the submitted filters", async ({
+  page,
+}) => {
+  const fixture = await discovery(page, false);
+  const queries: Record<string, string>[] = [];
+  await page.route("**/api/v1/posts?*", (route) => {
+    queries.push(
+      Object.fromEntries(new URL(route.request().url()).searchParams),
+    );
+    return route.fulfill({ json: { posts: [], next: false } });
+  });
+  await page.goto("/discover");
+  await expect.poll(fixture.attempts).toBe(1);
+  fixture.release();
+  const search = page.getByRole("searchbox", { name: "Search Decognito" });
+  await search.fill("@river");
+  expect(queries).toEqual([]);
+  expect(fixture.attempts()).toBe(1);
+  await search.press("Enter");
+  await expect.poll(fixture.attempts).toBe(2);
+  await expect.poll(() => queries).toEqual([{ view: "latest", q: "@river" }]);
+  fixture.release();
+  await expect(page.locator('a[href="/@river"]')).toBeVisible();
+
+  await page.getByRole("button", { name: "Filter discussions" }).click();
+  await search.fill("unfinished draft");
+  await page.getByLabel("Post type").selectOption("Question");
+  await expect.poll(fixture.attempts).toBe(3);
+  await expect
+    .poll(() => queries[1])
+    .toEqual({
+      view: "latest",
+      q: "@river",
+      type: "Question",
+    });
+  await search.press("Enter");
+  await expect(page.getByRole("heading", { name: "No results" })).toBeVisible();
+  fixture.release(3);
+  await expect(page.locator('a[href="/@river"]')).toHaveCount(0);
+  expect(queries[2]).toEqual({
+    view: "latest",
+    q: "unfinished draft",
+    type: "Question",
+  });
+  expect(fixture.attempts()).toBe(3);
+});
+
 test("narrow-phone retry preserves focus, query and URL through failure and success", async ({
   page,
 }, testInfo) => {
