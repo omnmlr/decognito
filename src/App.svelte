@@ -734,6 +734,19 @@
     if (modal === "delete" || modal === "report") close();
   }
 
+  function cancelPetition(event: MouseEvent) {
+    const trigger = document.activeElement;
+    // Match Escape for keyboard Cancel: let the browser restore this dialog's
+    // opener before the dialog unmounts. Never schedule a later focus move.
+    if (
+      modal === "report" &&
+      event.detail === 0 &&
+      trigger === event.currentTarget
+    )
+      trigger?.closest("dialog")?.close();
+    closePetition();
+  }
+
   function gate(next: "compose" | "report", post: Post | null = null) {
     open(account ? next : "signin", post);
   }
@@ -1854,7 +1867,7 @@
         </label>{/if}
       {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
       <div class="button-row align-right">
-        <button type="button" class="button subtle" onclick={close}>
+        <button type="button" class="button subtle" onclick={cancelPetition}>
           Cancel
         </button>
         <button

@@ -229,3 +229,55 @@ for (const kind of ["report", "delete"] as const)
     ).toHaveCount(0);
     expect(writes).toHaveLength(1);
   });
+
+for (const key of ["Enter", "Space"]) {
+  test(`keyboard Report Cancel returns to the invoking discussion options (${key})`, async ({
+    page,
+  }) => {
+    const { dialog, writes } = await fixture(page);
+    await page.goto(key === "Enter" ? "/" : "/p/other");
+    const post = page
+      .locator("article.post-card")
+      .filter({ hasText: "A different discussion" });
+    const trigger = post.getByLabel("Discussion options");
+    await trigger.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(
+      post.getByRole("button", { name: "Report post" }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Cancel", exact: true })
+      .press(key);
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(
+      post.getByRole("button", { name: "Report post" }),
+    ).toBeHidden();
+    expect(writes).toEqual([]);
+  });
+}
+
+test("Back while Cancel is held leaves the next editor in control", async ({
+  page,
+}) => {
+  const { open, dialog, writes } = await fixture(page);
+  await page.goto("/");
+  await page.getByRole("link", { name: "A different discussion" }).click();
+  await expect(page).toHaveURL("/p/other");
+  await open("report");
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.down("Space");
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "New post", exact: true }).click();
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await title.fill("An unrelated draft");
+  await page.keyboard.up("Space");
+  await page.keyboard.type("!");
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("An unrelated draft!");
+  expect(writes).toEqual([]);
+});
