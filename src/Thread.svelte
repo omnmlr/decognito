@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick, untrack } from "svelte";
+  import { flushSync, onDestroy, tick, untrack } from "svelte";
   import { Reply as ReplyIcon } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
   import ReplyActions from "./ReplyActions.svelte";
@@ -88,6 +88,31 @@
   );
   let error = $state("");
   let editor = $state<HTMLTextAreaElement>();
+
+  function focusEditor() {
+    // Expose the new description before focus, still within the tap or key
+    // that selected it. Focusing an already active field won't scroll it.
+    flushSync();
+    const field = editor;
+    if (!active || !ownsDraft || !field?.isConnected) return;
+    field.focus({ preventScroll: true });
+    if (document.activeElement !== field) return;
+    const form = field.form;
+    const start = form?.getBoundingClientRect().top;
+    const box = field.getBoundingClientRect();
+    // On a short screen, nearest can align the bottom of the form and
+    // clip the addressee above it. Leave an already visible editor alone.
+    if (
+      form &&
+      start !== undefined &&
+      start < 0 &&
+      box.bottom - start <= innerHeight
+    )
+      form.scrollIntoView({ block: "start", behavior: "instant" });
+    else if (box.top < 0 || box.bottom > innerHeight)
+      field.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+
   const ordered = $derived.by(() => {
     const byParent = new Map<string | null, Reply[]>();
     const loaded = new Set(replies.map((reply) => reply.id));
@@ -485,8 +510,10 @@
 {:else if account}
   <form class="reply-editor" onsubmit={submit} oninput={claimDraft}>
     {#if parent || editing}<div class="reply-target">
-        <small>
-          {editing ? "Editing your reply" : `Replying to @${parent?.author}`}
+        <small id="reply-target">
+          {editing
+            ? "Editing your reply"
+            : `Replying to @${parent?.authorKind === "anonymous" ? "nobody" : parent?.author}`}
         </small>
         <button
           class="text-button"
@@ -500,7 +527,7 @@
             }
             editing = null;
             beforeEdit = null;
-            editor?.focus();
+            focusEditor();
           }}
         >
           Cancel
@@ -535,6 +562,7 @@
     <div class="reply-surface">
       <textarea
         aria-label="Your reply"
+        aria-describedby={parent || editing ? "reply-target" : undefined}
         placeholder="Add to the discussion…"
         bind:this={editor}
         bind:value={draft}
@@ -654,7 +682,7 @@
               parent = item;
               editing = null;
               beforeEdit = null;
-              editor?.focus();
+              focusEditor();
             }
           }}
         >
@@ -672,7 +700,7 @@
                 editing = item;
                 parent = null;
                 draft = item.body;
-                editor?.focus();
+                focusEditor();
               }}
             >
               Edit
@@ -710,6 +738,12 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
+  }
+  /* Narrow pages already reserve the top safe area. */
+  @media (min-width: 800px) {
+    .reply-editor {
+      scroll-margin-block-start: 8px;
+    }
   }
   .reply-target,
   .reply-publish {
