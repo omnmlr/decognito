@@ -212,3 +212,55 @@ for (const direct of [true, false]) {
     await expect(filter).toHaveAttribute("aria-expanded", "false");
   });
 }
+
+for (const [read, action] of [
+  ["session", "filter"],
+  ["session", "back"],
+  ["feed", "return"],
+  ["feed", "untouched"],
+] as const) {
+  test(`Latest respects ${action} focus while waiting for the ${read}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await feed(page);
+    const release = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const held = read === "session" ? "me" : "posts?view=latest";
+    await page.route(`**/api/v1/${held}`, async (route) => {
+      started.resolve();
+      await release.promise;
+      await route.fallback();
+    });
+    const latest = page.getByRole("link", { name: "Latest", exact: true });
+    const filter = page.getByRole("button", { name: "Filter posts" });
+    const heading = page.getByRole("heading", {
+      name: "Discussions",
+      exact: true,
+    });
+    try {
+      await page.goto("/discussions");
+      await latest.press("Enter");
+      await started.promise;
+      if (action === "back") {
+        await page.goBack();
+        await expect(page).toHaveURL("/discussions");
+        await filter.focus();
+      } else if (action !== "untouched") {
+        await page.keyboard.press("Tab");
+        await expect(filter).toBeFocused();
+        if (action === "return") {
+          await page.keyboard.press("Shift+Tab");
+          await expect(latest).toBeFocused();
+        }
+      }
+    } finally {
+      release.resolve();
+    }
+    await expect(
+      page.getByRole("heading", { name: "It’s a little quiet around here." }),
+    ).toBeVisible();
+    if (action === "untouched") await expect(heading).toBeFocused();
+    else await expect(action === "return" ? latest : filter).toBeFocused();
+  });
+}
