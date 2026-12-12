@@ -39,3 +39,18 @@ These small, conditional differences are descriptive. No estimated human benefit
 ### Sensitivity plan after milestone 1
 
 Before interpreting the 48 posts/hour comparison, test the returning-reader cell without added supply on 12 fresh seeds (88001–88012). Cross regular visits with four independently timed visits per hour, and one chance to examine an item with one extra chance on the second display if the first went unexamined. Keep skill, effort and usefulness draws fixed. Compare the direction of the paired useful-answer counts and exposure changes. This checks the fragility of a one-answer difference. It cannot overrule the earlier pressure-test failure.
+
+### Milestone 2, December 12
+
+Sensitivity plan `38d2b18`, implementation `fc17136940c18b9130ec696ed8d22b5cf51426b4`. Reproduce [sensitivity.tsv](sensitivity.tsv) with `node labs/recommendation-returns/run.ts --sensitivity`. Add `--rows` to inspect individual synthetic runs. Visits are timed by four sorted uniform draws within each hour when irregular. On the optional second display, draw examination again at that position only if the first display was missed. An examined post cannot elicit another attempt from that reader. Five tests passed, including exact reproduction of both tables and timing and one-time reader checks. Strict TypeScript passed.
+
+| Visit times | Second chance | Ordinary | Oldest | Rotation | Rotation wins / losses vs oldest |
+| ----------- | ------------- | -------: | -----: | -------: | -------------------------------: |
+| Regular     | No            |       78 |     78 |       79 |                            2 / 1 |
+| Regular     | Yes           |      113 |    116 |      115 |                            2 / 2 |
+| Irregular   | No            |       79 |     80 |       80 |                            1 / 1 |
+| Irregular   | Yes           |      110 |    115 |      114 |                            3 / 4 |
+
+Each row follows the same 887 synthetic questions. Counts are questions receiving at least one modeled useful answer. Rotation reached more in all four settings, but its useful-answer difference versus oldest ranged from −1 to +1. Under regular visits, allowing a second examination chance changed oldest by 38. The original one-answer difference reversed sign on fresh seeds. Reader assumptions deserve more scrutiny than slot timing.
+
+Stop this candidate here. For a future comparison, vary the mix of returning and one-time readers and their declared topics, keeping each world's distinct reader capacity explicit. Retain both controls and the extra-supply counterexample. No shipping recommendation or new data collection follows.
