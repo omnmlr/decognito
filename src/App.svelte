@@ -943,6 +943,12 @@
     }
   }
 
+  // Public bios are one paragraph. WebKit can force a new line for
+  // these separators even when ordinary whitespace collapses.
+  function displayBio(bio: string) {
+    return bio.replace(/[\u2028\u2029]+/gu, " ");
+  }
+
   function socialPending(kind: "channel" | "friend", target: string) {
     return pendingSocial.has(`${kind}:${account?.id}:${target}`);
   }
@@ -1240,7 +1246,7 @@
     <span>
       <strong>@{person.username}</strong>
       {#if person.bio}<small dir="auto">
-          {person.bio}
+          {displayBio(person.bio)}
         </small>{:else if person.channels.length}<small>
           #{person.channels[0]}
         </small>{/if}
@@ -1623,7 +1629,7 @@
                 </div>
               </div>
               {#if profile.bio}<p class="profile-bio" dir="auto">
-                  {profile.bio}
+                  {displayBio(profile.bio)}
                 </p>{/if}
               <div class="profile-stats">
                 <span>

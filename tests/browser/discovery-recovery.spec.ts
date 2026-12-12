@@ -657,3 +657,40 @@ test("collapsing discussion filters keeps the applied criteria visible and descr
   );
   await expect(page.getByText(summary)).toHaveCount(0);
 });
+
+test("People and profile pages show pasted bio lines as one paragraph", async ({
+  page,
+}) => {
+  const person = {
+    username: "river",
+    bio: "I bind books.\u2028I draw maps.\u2029I like tea.",
+    joined: 0,
+    posts: 0,
+    friends: 0,
+    upvotes: null,
+    added: false,
+    blocked: false,
+    mutual: false,
+    channels: [],
+  };
+  const paragraph = "I bind books. I draw maps. I like tea.";
+  await discovery(page, false);
+  await page.route("**/api/v1/people?*", (route) =>
+    route.fulfill({ json: { people: [person] } }),
+  );
+  await page.route("**/api/v1/people/river", (route) =>
+    route.fulfill({ json: { person } }),
+  );
+  await page.goto("/discover?q=river");
+  const result = page.locator(".person-row");
+  await expect(result).toHaveAccessibleName("@river " + paragraph);
+  await expect(result.locator("small")).toHaveJSProperty(
+    "textContent",
+    paragraph,
+  );
+  await result.press("Enter");
+  await expect(page.locator(".profile-bio")).toHaveJSProperty(
+    "textContent",
+    paragraph,
+  );
+});
