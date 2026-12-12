@@ -104,7 +104,7 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
-  let pendingSearchFocus: { from: Element | null } | null = channelDestination()
+  let pendingListFocus: { from: Element | null } | null = channelDestination()
     ? { from: document.activeElement }
     : null;
   let focusAuthHeading = $state(false);
@@ -410,14 +410,14 @@
             if (!sameDiscussion) revealFragment();
           } else if (shouldFocus) {
             if (
-              !pendingSearchFocus ||
-              document.activeElement === pendingSearchFocus.from ||
+              !pendingListFocus ||
+              document.activeElement === pendingListFocus.from ||
               (document.activeElement === document.body &&
-                !pendingSearchFocus.from?.isConnected)
+                !pendingListFocus.from?.isConnected)
             )
               mainHeading?.focus();
             shouldFocus = false;
-            pendingSearchFocus = null;
+            pendingListFocus = null;
           }
         }
       }
@@ -614,10 +614,10 @@
         !heading.isConnected ||
         loading ||
         !channelDestination() ||
-        !pendingSearchFocus
+        !pendingListFocus
       )
         return;
-      pendingSearchFocus = null;
+      pendingListFocus = null;
       heading.focus({ preventScroll: true });
       heading.scrollIntoView();
     });
@@ -636,7 +636,7 @@
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
       if (channelDestination()) {
-        pendingSearchFocus = { from: document.activeElement };
+        pendingListFocus = { from: document.activeElement };
         revealFragment();
       }
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
@@ -660,8 +660,12 @@
       ? { href: location.href, from }
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
-    pendingSearchFocus =
-      (shouldFocus && location.pathname === "/discover") || channelDestination()
+    // Feed tabs, like Search, can stay interactive while a route read is
+    // pending. Only finish the heading move if the reader hasn't moved on.
+    pendingListFocus =
+      (shouldFocus &&
+        ["/", "/discussions", "/discover"].includes(location.pathname)) ||
+      channelDestination()
         ? { from }
         : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
@@ -688,6 +692,8 @@
       !(event.target instanceof Element)
     )
       return;
+    // A tap need not focus a button in every browser.
+    if (homeFeed) cancelListFocus();
     const field =
       event.target.closest("input, textarea, select, button") ??
       event.target.closest("label")?.control;
@@ -1067,10 +1073,9 @@
     }
   }
 
-  function cancelSearchFocus() {
-    if (!pendingSearchFocus) return;
-    // Editing, including an uncommitted IME candidate, owns the field.
-    pendingSearchFocus = null;
+  function cancelListFocus() {
+    if (!pendingListFocus) return;
+    pendingListFocus = null;
     shouldFocus = false;
   }
 
@@ -1082,7 +1087,7 @@
       event.key === "End" ||
       ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")
     )
-      cancelSearchFocus();
+      cancelListFocus();
   }
 
   function search(event: SubmitEvent) {
@@ -1124,12 +1129,12 @@
     // A reader may move away and back before results arrive. Remember the
     // transfer; comparing only the final active element would lose that intent.
     if (
-      pendingSearchFocus &&
+      pendingListFocus &&
       event.target instanceof HTMLElement &&
       event.target !== document.body &&
-      event.target !== pendingSearchFocus.from
+      event.target !== pendingListFocus.from
     )
-      cancelSearchFocus();
+      cancelListFocus();
   }}
   onpopstate={() => {
     const origin = latestOrigin;
@@ -1137,7 +1142,7 @@
     cancelReturn();
     const returning = origin && path === origin.path && thread?.id === postId;
     const wasLatest = home && view === "latest";
-    cancelSearchFocus();
+    cancelListFocus();
     pendingDiscussionFocus = null;
     updateLocation();
     // Fragment-only traversal within Latest should only move browser focus.
@@ -1176,7 +1181,7 @@
       if (!discover) navigate("/discover");
       // The shortcut starts typing, unlike a link to the Search page.
       // Focus as soon as the field mounts, without waiting for results.
-      cancelSearchFocus();
+      cancelListFocus();
       void tick().then(() => {
         searchBox?.removeAttribute("data-pointer-focus");
         searchBox?.focus();
@@ -1456,9 +1461,9 @@
               placeholder="Try @username"
               bind:this={searchBox}
               onkeydown={onSearchKey}
-              onpointerdown={cancelSearchFocus}
-              oninput={cancelSearchFocus}
-              oncompositionstart={cancelSearchFocus}
+              onpointerdown={cancelListFocus}
+              oninput={cancelListFocus}
+              oncompositionstart={cancelListFocus}
               bind:value={searchValue}
               maxlength="100"
             /><button
