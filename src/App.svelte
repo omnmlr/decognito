@@ -279,6 +279,7 @@
     error = "";
     page = 1;
     more = false;
+    let sameDiscussion = false;
     try {
       if (state.path.startsWith("/p/")) {
         const detail = request<{ post: Post }>(
@@ -298,7 +299,10 @@
           void module.catch(() => {});
         }
         const result = await detail;
-        if (!signal.aborted) thread = viewedPost(result.post, state.viewer);
+        if (!signal.aborted) {
+          sameDiscussion = thread?.id === result.post.id;
+          thread = viewedPost(result.post, state.viewer);
+        }
       } else if (state.feedOn) {
         if (state.path.startsWith("/@")) {
           if (!usernamePattern.test(state.path.slice(2))) {
@@ -378,9 +382,11 @@
           !signal.aborted &&
           !focusDiscussion(error ? "discussion-error" : undefined)
         ) {
-          if (location.hash)
-            document.getElementById(location.hash.slice(1))?.scrollIntoView();
-          else if (shouldFocus) {
+          if (location.hash) {
+            // A count refresh is not a new visit to an old reply link.
+            if (!sameDiscussion)
+              document.getElementById(location.hash.slice(1))?.scrollIntoView();
+          } else if (shouldFocus) {
             if (
               !pendingSearchFocus ||
               document.activeElement === pendingSearchFocus.from ||
