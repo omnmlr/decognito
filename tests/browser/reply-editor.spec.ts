@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Account, Post, ReplyPageItem as Reply } from "../../src/model";
 
+const receipt = { id: "a690efa8-e443-46a1-9916-1c88225284a8" };
+
 async function fixture(page: Page, feedEnabled = true) {
   let account: Account | null = {
     id: "draft-owner",
@@ -79,7 +81,11 @@ async function fixture(page: Page, feedEnabled = true) {
         submitted.push(route.request().postDataJSON());
         return route.fulfill({
           status: fail ? 503 : 200,
-          json: fail ? { error: "Temporary test interruption" } : { ok: true },
+          json: fail
+            ? { error: "Temporary test interruption" }
+            : method === "POST"
+              ? receipt
+              : { ok: true },
         });
       }
       return route.fulfill({ json: { replies, next: false } });
@@ -152,7 +158,7 @@ test("pending reply submission retains keyboard focus and prevents mode changes"
     mutations++;
     requested.resolve();
     await release.promise;
-    await route.fulfill({ json: { ok: true } });
+    await route.fulfill({ json: receipt });
   });
   try {
     await page.goto("/p/one");
@@ -182,3 +188,531 @@ test("pending reply submission retains keyboard focus and prevents mode changes"
     release.resolve();
   }
 });
+
+test("canceling a reply target keeps the draft and never submits it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const api = await fixture(page);
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const reply = page.getByRole("button", { name: "Reply", exact: true });
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  const target = page.getByText("Replying to @draft-reader");
+  await expect(reply).toBeVisible();
+  await editor.fill("Starter draft");
+  for (
+    let i = 0;
+    i < 12 && !(await reply.evaluate((el) => el.matches(":focus")));
+    i++
+  )
+    await page.keyboard.press("Tab");
+  await expect(reply).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(target).toBeVisible();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("Starter draft");
+  await page.keyboard.press("Shift+Tab");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(target).toHaveCount(0);
+  await expect(editor).toHaveValue("Starter draft");
+  expect(api.submitted).toEqual([]);
+
+  await reply.click();
+  await editor.fill("Updated while replying");
+  await cancel.click();
+  await expect(editor).toHaveValue("Updated while replying");
+  expect(api.submitted).toEqual([]);
+  await page.getByRole("button", { name: "Post reply", exact: true }).click();
+  await expect(editor).toHaveValue("");
+  expect(api.submitted).toEqual([
+    { requestId: expect.any(String), body: "Updated while replying" },
+  ]);
+});
+
+test("a missing named receipt stays bound to the same viewer, thread, parent, body and byline through later rejections", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/api/v1/status", (route) =>
+    route.fulfill({ json: { anonymousPublishing: true } }),
+  );
+  const writes: unknown[] = [];
+  await page.route("**/api/v1/**/replies", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    writes.push({
+      path: new URL(route.request().url()).pathname,
+      payload: route.request().postDataJSON(),
+    });
+    if (writes.length === 1) return route.fulfill({ json: { ok: true } });
+    if (writes.length === 2)
+      return route.fulfill({
+        status: 422,
+        json: { error: "That reply is unavailable." },
+      });
+    return route.fulfill({ json: receipt });
+  });
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await editor.fill("  Keep my named reply  ");
+  await editor.press("Tab");
+  await page.keyboard.press("Enter");
+  const retry = page.getByRole("button", { name: "Retry reply" });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("couldn’t confirm");
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("radio", { name: "@nobody" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeDisabled();
+  await expect(editor).toHaveAttribute("readonly", "");
+  await page.route(
+    "**/api/v1/me",
+    (route) => route.fulfill({ json: { account: { id: "different" } } }),
+    { times: 1 },
+  );
+  await retry.click();
+  await expect(alert).toContainText("Your sign-in changed");
+  expect(writes).toHaveLength(1);
+  await retry.click();
+  await expect(alert).toContainText("couldn’t confirm");
+  await expect(editor).toHaveValue("  Keep my named reply  ");
+  await expect(editor).toHaveAttribute("readonly", "");
+  await retry.click();
+  await expect(editor).toHaveValue("");
+  expect(writes[0]).toEqual({
+    path: "/api/v1/posts/one/replies",
+    payload: {
+      requestId: expect.any(String),
+      body: "  Keep my named reply  ",
+      parent: "existing-reply",
+    },
+  });
+  expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});
+
+test("named retry checks receipt expiry again after the session lookup", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const api = await fixture(page);
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  await editor.fill("Keep this until I leave");
+  api.fail(true);
+  await page.getByRole("button", { name: "Post reply", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("couldn’t confirm");
+  await page.route(
+    "**/api/v1/me",
+    async (route) => {
+      await page.clock.fastForward(86_400_001);
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Retry reply" }).click();
+  await expect(page.getByRole("alert")).toContainText("retry window has ended");
+  expect(api.submitted).toHaveLength(1);
+  await expect(editor).toHaveValue("Keep this until I leave");
+  await expect(editor).toHaveAttribute("readonly", "");
+});
+
+test("a failed reply list is not empty and its read-only retry respects the current focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const api = await fixture(page);
+  let reads = 0;
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/posts/one/replies?*", async (route) => {
+    reads++;
+    if (reads === 1) return route.abort("internetdisconnected");
+    await release.promise;
+    return route.fulfill({ json: { replies: [], next: false } });
+  });
+  try {
+    await page.goto("/p/one");
+    await expect(page.getByRole("alert")).toContainText(
+      "Couldn’t load replies",
+    );
+    await expect(page.getByText("No replies yet.")).toHaveCount(0);
+    const editor = page.getByRole("textbox", { name: "Your reply" });
+    await editor.fill("Still thinking about this");
+    const retry = page.getByRole("button", { name: "Reload replies" });
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(retry).toHaveAttribute("aria-disabled", "true");
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    await editor.focus();
+    release.resolve();
+    await expect(page.getByText("No replies yet.")).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue("Still thinking about this");
+    expect(reads).toBe(2);
+    expect(api.submitted).toHaveLength(0);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("a confirmed publication and a failed list refresh are separate outcomes", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  let fails = false;
+  await page.route("**/api/v1/posts/one/replies?*", (route) =>
+    fails ? route.abort("internetdisconnected") : route.fallback(),
+  );
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const target = page.getByRole("button", { name: "Reply", exact: true });
+  await expect(target).toBeVisible();
+  fails = true;
+  await editor.fill("Published once");
+  await page.getByRole("button", { name: "Post reply" }).click();
+  await expect(page.getByRole("alert")).toContainText("Reply posted.");
+  await expect(editor).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Retry reply" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("No replies yet.")).toHaveCount(0);
+  await target.click();
+  await editor.fill("New draft");
+  const retry = page.getByRole("button", { name: "Reload replies" });
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(retry).toHaveAttribute("aria-disabled", "false");
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("Reply posted.");
+  fails = false;
+  await page.keyboard.press("Enter");
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator("#replies")).toBeFocused();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(editor).toHaveValue("New draft");
+  await expect(page.getByText("Replying to @draft-reader")).toBeVisible();
+  expect(api.submitted).toHaveLength(1);
+});
+
+test("list recovery can't clear an uncertain publication or write its contents again", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  await page.route(
+    "**/api/v1/posts/one/replies?*",
+    (route) => route.abort("internetdisconnected"),
+    { times: 1 },
+  );
+  await page.goto("/p/one");
+  const reload = page.getByRole("button", { name: "Reload replies" });
+  await expect(reload).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  api.fail(true);
+  await editor.fill("Do not re-send");
+  await page.getByRole("button", { name: "Post reply" }).click();
+  const retry = page.getByRole("button", { name: "Retry reply", exact: true });
+  await expect(retry).toBeVisible();
+  await reload.click();
+  await expect(reload).toHaveCount(0);
+  await expect(editor).toHaveValue("Do not re-send");
+  await expect(editor).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("alert")).toContainText("couldn’t confirm");
+  expect(api.submitted).toHaveLength(1);
+  api.fail(false);
+  await retry.click();
+  await expect(editor).toHaveValue("");
+  expect(api.submitted).toEqual([api.submitted[0], api.submitted[0]]);
+});
+
+test("access denied on a later page clears stale controls and restarts recovery at page one", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  const pages: string[] = [];
+  await page.route("**/api/v1/posts/one/replies?*", async (route) => {
+    const current = new URL(route.request().url()).searchParams.get("page")!;
+    pages.push(current);
+    if (current === "2")
+      return route.fulfill({ status: 404, json: { error: "Unavailable." } });
+    if (pages.length > 1) return route.fallback();
+    return route.fulfill({
+      json: {
+        replies: [
+          {
+            id: "known",
+            author: "draft-reader",
+            authorKind: "named",
+            parent: null,
+            createdAt: Date.now(),
+            editedAt: null,
+            canManage: true,
+            body: "My reply",
+          },
+        ],
+        next: true,
+      },
+    });
+  });
+  await page.goto("/p/one");
+  const edit = page.getByRole("button", { name: "Edit", exact: true });
+  await expect(edit).toBeVisible();
+  await page.getByRole("button", { name: "More replies" }).click();
+  const reload = page.getByRole("button", { name: "Reload replies" });
+  await expect(reload).toBeVisible();
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByText("No replies yet.")).toHaveCount(0);
+  await reload.click();
+  await expect(edit).toBeVisible();
+  expect(pages).toEqual(["1", "2", "1"]);
+  expect(api.submitted).toHaveLength(0);
+});
+
+async function pagedThread(page: Page, pages: number) {
+  const api = await fixture(page);
+  const reads: number[] = [];
+  const row = (n: number): Reply => ({
+    id: `part-${n}`,
+    author: "draft-reader",
+    authorKind: "named",
+    parent: null,
+    createdAt: Date.now(),
+    editedAt: null,
+    canManage: true,
+    body: `Part ${n}`,
+  });
+  await page.route("**/api/v1/posts/one/replies?*", (route) => {
+    const n = Number(new URL(route.request().url()).searchParams.get("page"));
+    reads.push(n);
+    const replies = Array.from({ length: n === 1 ? 50 : 1 }, (_, i) =>
+      row(n === 1 ? i + 1 : 49 + n),
+    );
+    if (api.submitted.length) {
+      // Offset pages may overlap. Never render a duplicate keyed row.
+      if (n === 2) replies.unshift(row(50));
+      if (n === pages)
+        replies.push({
+          ...row(99),
+          ...receipt,
+          parent: (api.submitted[0] as { parent: string }).parent,
+          body: "A nested reply",
+        });
+    }
+    return route.fulfill({ json: { replies, next: n < pages } });
+  });
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const submit = page.getByRole("button", { name: "Post reply", exact: true });
+  const more = page.getByRole("button", { name: "More replies", exact: true });
+  const view = page.getByRole("button", { name: "View reply" });
+  const child = page.locator(`#reply-${receipt.id}.depth-1`);
+  async function publish(loaded = pages) {
+    await page.goto(`/p/one#reply-part-${49 + loaded}`);
+    for (let i = 1; i < loaded; i++) await more.click();
+    const target = page.locator(`#reply-part-${49 + loaded}`);
+    await expect(target).toBeInViewport();
+    await target.getByRole("button", { name: "Reply", exact: true }).click();
+    await editor.fill("A nested reply");
+    await editor.press("Tab");
+    await expect(submit).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(editor).toHaveValue("");
+    await expect(submit).toHaveAttribute("aria-disabled", "false");
+    expect(api.submitted).toEqual([
+      {
+        body: "A nested reply",
+        parent: `part-${49 + loaded}`,
+        requestId: expect.any(String),
+      },
+    ]);
+  }
+  return { ...api, reads, publish, editor, submit, more, view, child };
+}
+
+test("a paged reply stays nested and the reader chooses when to revisit its deep link", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const { reads, publish, submit, editor, view, child } = await pagedThread(
+    page,
+    2,
+  );
+  await publish();
+  await expect(page.locator("article.reply")).toHaveCount(52);
+  expect(reads).toEqual([1, 2, 1, 2]);
+  await expect(page.getByText("Reply posted.", { exact: true })).toBeVisible();
+  await expect(child).toContainText("A nested reply");
+  await expect(submit).toBeFocused();
+  await expect(submit).toBeInViewport();
+  await expect(child).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(view).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(child).toBeFocused();
+  await expect(child).toBeInViewport();
+  await editor.fill("New draft");
+  await expect(view).toHaveCount(0);
+  await expect(page.getByText("Reply posted.", { exact: true })).toHaveCount(0);
+});
+
+for (const loaded of [1, 4])
+  test(`automatic post refresh is bounded (${loaded} pages opened)`, async ({
+    page,
+  }) => {
+    const { reads, publish, view, submit, child } = await pagedThread(page, 4);
+    await publish(loaded);
+    expect(reads).toEqual(loaded === 1 ? [1, 1] : [1, 2, 3, 4, 1, 2, 3]);
+    await expect(
+      page.getByText("Reply posted.", { exact: true }),
+    ).toBeVisible();
+    await expect(submit).toBeFocused();
+    await expect(view).toHaveCount(0);
+    await expect(child).toHaveCount(0);
+    if (loaded === 4) {
+      await page
+        .getByRole("button", { name: "Load more replies", exact: true })
+        .click();
+      await expect(view).toBeVisible();
+      await expect(child).toHaveCount(1);
+      expect(reads).toEqual([1, 2, 3, 4, 1, 2, 3, 4]);
+    }
+  });
+
+for (const denied of [false, true])
+  test(`partial post refresh: ${denied ? "denial clears old controls" : "read retry resumes the failed page"} without resending`, async ({
+    page,
+  }) => {
+    const { reads, publish, editor, view, submitted, child } =
+      await pagedThread(page, 2);
+    let failed = false;
+    await page.route("**/api/v1/posts/one/replies?page=2", (route) => {
+      if (reads.length !== 3 || failed) return route.fallback();
+      failed = true;
+      if (denied)
+        return route.fulfill({ status: 403, json: { error: "Unavailable." } });
+      return route.abort("internetdisconnected");
+    });
+    await publish();
+    await expect(page.getByRole("alert")).toContainText(
+      "Reply posted. Couldn’t refresh replies.",
+    );
+    await expect(view).toHaveCount(0);
+    await expect(page.locator("article.reply")).toHaveCount(denied ? 0 : 50);
+    await expect(page.getByText("No replies yet.")).toHaveCount(0);
+    if (!denied)
+      await page
+        .locator("#reply-part-1")
+        .getByRole("button", { name: "Reply", exact: true })
+        .click();
+    await editor.fill("Keep this draft");
+    await page.getByRole("button", { name: "Reload replies" }).click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(editor).toHaveValue("Keep this draft");
+    await expect(view).toHaveCount(0);
+    expect(reads).toEqual([1, 2, 1, denied ? 1 : 2]);
+    expect(submitted).toHaveLength(1);
+    if (!denied) {
+      await expect(page.getByText("Replying to @draft-reader")).toBeVisible();
+      await expect(child).toHaveCount(1);
+    }
+  });
+
+test("leaving during a paged refresh stops further reads and keeps the new discussion untouched", async ({
+  page,
+}) => {
+  const { reads, editor, submit, more, view, submitted } = await pagedThread(
+    page,
+    2,
+  );
+  const pending = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/posts/one/replies?page=1", async (route) => {
+    if (submitted.length) {
+      pending.resolve();
+      await release.promise;
+    }
+    await route.fallback();
+  });
+  try {
+    await page.goto("/p/one");
+    await more.click();
+    await expect(page.locator("#reply-part-51")).toBeVisible();
+    await editor.fill("First discussion");
+    await submit.click();
+    await pending.promise;
+    await expect(
+      page.getByText("Reply posted.", { exact: true }),
+    ).toBeVisible();
+    await expect(view).toHaveCount(0);
+    await page.getByRole("link", { name: "Back to discussions" }).click();
+    await page
+      .getByRole("link", { name: "Draft discussion two", exact: true })
+      .click();
+    await editor.fill("Different discussion");
+    release.resolve();
+    await page.waitForLoadState("networkidle");
+    await expect(editor).toHaveValue("Different discussion");
+    await expect(editor).toBeFocused();
+    await expect(page.getByText("Reply posted.", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(view).toHaveCount(0);
+    expect(submitted).toHaveLength(1);
+    expect(reads).toEqual([1, 2, 1]);
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const included of [true, false])
+  test(`a paged receipt survives a shorter returned list ${included ? "with" : "without"} its target`, async ({
+    page,
+  }) => {
+    const { reads, publish, submitted, submit, view, more, child } =
+      await pagedThread(page, 2);
+    await page.route("**/api/v1/posts/one/replies?page=1", async (route) => {
+      if (!submitted.length) return route.fallback();
+      const parent: Reply = {
+        id: "part-51",
+        author: "reader",
+        authorKind: "named",
+        parent: null,
+        body: "Part 51",
+        createdAt: Date.now(),
+        editedAt: null,
+        canManage: false,
+      };
+      const current = {
+        ...parent,
+        ...receipt,
+        parent: parent.id,
+        body: "A nested reply",
+        canManage: true,
+        author: "draft-reader",
+      };
+      reads.push(1);
+      return route.fulfill({
+        json: { replies: included ? [parent, current] : [parent], next: false },
+      });
+    });
+    await publish();
+    expect(reads).toEqual([1, 2, 1]);
+    await expect(submit).toBeFocused();
+    await expect(
+      page.getByText("Reply posted.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("article.reply")).toHaveCount(included ? 2 : 1);
+    await expect(page.locator("#reply-part-50")).toHaveCount(0);
+    await expect(view).toHaveCount(included ? 1 : 0);
+    await expect(child).toHaveCount(included ? 1 : 0);
+    await expect(more).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Load more replies" }),
+    ).toHaveCount(0);
+  });

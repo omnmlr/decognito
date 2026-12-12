@@ -24,7 +24,9 @@ async function submitRegistration(page: Page, fromLanding = false) {
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Confirm your password").fill(passphrase);
   await page.getByRole("checkbox", { name: /username is permanent/ }).check();
-  await page.getByRole("button", { name: "Go decognito", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Create identity", exact: true })
+    .click();
 }
 
 for (const kind of [
@@ -80,9 +82,15 @@ for (const kind of [
       await expect(
         page.getByRole("link", { name: "Try signing in" }),
       ).toBeVisible();
-      await expect(page.getByLabel("Confirm your password")).toHaveValue(
-        passphrase,
+      const confirm = page.getByLabel("Confirm your password");
+      await expect(confirm).toHaveValue(passphrase);
+      await confirm.fill("editing after a lost response");
+      await expect(page.getByRole("alert")).toContainText(
+        "couldn’t confirm whether your identity was created",
       );
+      await expect(
+        page.getByRole("button", { name: "Retry creating identity" }),
+      ).toBeVisible();
     } else {
       await expect(page).toHaveURL(/\/$/);
       await expect(

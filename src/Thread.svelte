@@ -31,12 +31,14 @@
       (draftOwner.viewer === account?.id && draftOwner.post === id),
   );
   function claimDraft() {
+    posted = null;
     if (account) draftOwner ??= { viewer: account.id, post: id };
   }
   type Byline = "named" | "anonymous";
   type Attempt = {
     post: string;
     viewer: string;
+    byline: Byline;
     requestId: string;
     body: string;
     parent?: string;
@@ -65,6 +67,25 @@
   let busy = $state(false);
   let ready = $state(false);
   let loadingReplies = $state(false);
+  const confirmations = {
+    posted: "Reply posted.",
+    edited: "Changes saved.",
+    deleted: "Reply deleted.",
+  };
+  type Change = keyof typeof confirmations | null;
+  let readFailure = $state<{
+    page: number;
+    through: number;
+    confirmed: Change;
+  } | null>(null);
+  const retryAtEditor = $derived(
+    readFailure && (readFailure.page === 1 || readFailure.confirmed !== null),
+  );
+  let posted = $state<{ id: string; paged: boolean } | null>(null);
+  const postedId = $derived(posted?.id);
+  const canView = $derived(
+    postedId && replies.some((item) => item.id === postedId && item.author),
+  );
   let error = $state("");
   let editor = $state<HTMLTextAreaElement>();
   const ordered = $derived.by(() => {
@@ -107,12 +128,21 @@
     return () => controller.abort();
   });
 
+  // Updating the post's reply count also updates its Svelte props. It is
+  // not a new thread or permission scope, nor a reason to replay the read.
+  let scope: { post: string; viewer: string | undefined } | undefined;
   $effect(() => {
     const current = id;
     const viewer = account?.id;
+    if (scope?.post === current && scope.viewer === viewer) return;
+    scope = { post: current, viewer };
     replies = [];
     ready = false;
-    void viewer;
+    page = 1;
+    next = false;
+    readFailure = null;
+    posted = null;
+    error = "";
     void untrack(() => {
       if (!draftOwner) byline = "named";
       return load(current, 1);
@@ -120,42 +150,112 @@
   });
 
   let loadVersion = 0;
-  async function load(post: string, target: number) {
+  async function load(
+    post: string,
+    target: number,
+    confirmed: Change = null,
+    retry?: HTMLButtonElement,
+    // Only refresh an already opened prefix. Never walk to the last page
+    // to find a receipt, even on a discussion with thousands of replies.
+    through = confirmed === "posted" && target === 1
+      ? Math.min(page, 3)
+      : target,
+  ) {
     const version = ++loadVersion;
     const viewer = account?.id;
+    const current = () =>
+      active &&
+      id === post &&
+      account?.id === viewer &&
+      version === loadVersion;
     loadingReplies = true;
-    error = "";
+    const received: Reply[] = [];
+    function applyPages() {
+      // Offset pages can overlap. Merge with any interaction changes that
+      // arrived while a reader-requested next page was in flight.
+      const rows = new Map<string, Reply>();
+      if (target > 1) for (const item of replies) rows.set(item.id, item);
+      for (const item of received) rows.set(item.id, item);
+      replies = [...rows.values()];
+    }
+    let requested = target;
     try {
-      const result = await request<{ replies: Reply[]; next: boolean }>(
-        `/posts/${post}/replies?page=${target}`,
-      );
-      if (id !== post || account?.id !== viewer || version !== loadVersion)
-        return;
-      const existing = new Set(
-        target === 1 ? [] : replies.map((reply) => reply.id),
-      );
-      replies =
-        target === 1
-          ? result.replies
-          : [
-              ...replies,
-              ...result.replies.filter((reply) => !existing.has(reply.id)),
-            ];
-      next = result.next;
-      page = target;
+      while (true) {
+        const result = await request<{ replies: Reply[]; next: boolean }>(
+          `/posts/${post}/replies?page=${requested}`,
+        );
+        if (!current()) return;
+        if (!Array.isArray(result.replies) || typeof result.next !== "boolean")
+          throw new Error("Invalid reply page.");
+        received.push(...result.replies);
+        if (!result.next || requested >= through) {
+          next = result.next;
+          break;
+        }
+        requested++;
+      }
+      const ownedFocus = document.activeElement === retry;
+      applyPages();
+      page = requested;
+      ready = true;
+      readFailure = null;
       await tick();
-      if (location.hash.startsWith("#reply-"))
+      if (!current()) return;
+      if (retry) {
+        if (ownedFocus && document.activeElement === document.body)
+          document.getElementById("replies")?.focus();
+      } else if (!confirmed && !postedId && location.hash.startsWith("#reply-"))
         document
           .getElementById(location.hash.slice(1))
           ?.scrollIntoView({ block: "nearest" });
     } catch (cause) {
-      if (version === loadVersion) error = message(cause);
-    } finally {
-      if (version === loadVersion) {
-        ready = true;
-        loadingReplies = false;
+      if (!current()) return;
+      // Never offer old owner controls after access was denied, or show a
+      // confirmed edit/deletion as unchanged while its read is unavailable.
+      const stale =
+        confirmed === "edited" ||
+        confirmed === "deleted" ||
+        (cause instanceof ApiError && [401, 403, 404].includes(cause.status));
+      if (stale) {
+        replies = [];
+        next = false;
+        page = 1;
+        posted = null;
+      } else if (requested > target) {
+        // Keep the fresh prefix, not the superseded tail. Explicit recovery
+        // resumes at the failed read without repeating the publication.
+        applyPages();
+        page = requested - 1;
+        next = true;
       }
+      readFailure = stale
+        ? { page: 1, through: 1, confirmed }
+        : { page: requested, through, confirmed };
+    } finally {
+      if (current()) loadingReplies = false;
     }
+  }
+
+  function reloadReplies(event: MouseEvent) {
+    if (!readFailure || loadingReplies || busy) return;
+    void load(
+      id,
+      readFailure.page,
+      readFailure.confirmed,
+      event.currentTarget as HTMLButtonElement,
+      readFailure.through,
+    );
+  }
+
+  function followPublication() {
+    if (busy || loadingReplies || !postedId) return;
+    if (!canView) {
+      if (next) void load(id, page + 1, "posted");
+      return;
+    }
+    const row = document.getElementById(`reply-${postedId}`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
   }
 
   async function refreshInteractions(replyId: string) {
@@ -204,18 +304,25 @@
     claimDraft();
     busy = true;
     error = "";
+    if (readFailure) readFailure.confirmed = null;
     const previous = editing ? beforeEdit : null;
     const viewer = account.id;
     const post = id;
-    let sentAnonymous = false;
+    let dispatched = false;
+    let receiptId = "";
     try {
       if (editing) {
         if (!editing.canManage) return;
         await request(`/posts/${post}/replies/${editing.id}`, "PUT", {
           body: draft,
         });
-      } else if (byline === "anonymous") {
-        if (attempt && (attempt.viewer !== viewer || attempt.post !== post)) {
+      } else {
+        if (
+          attempt &&
+          (attempt.viewer !== viewer ||
+            attempt.post !== post ||
+            attempt.byline !== byline)
+        ) {
           error =
             "This reply belongs to a different sign-in or discussion. Return there to retry.";
           return;
@@ -225,15 +332,17 @@
             "This reply’s retry window has ended. Check the discussion before starting another reply.";
           return;
         }
-        const status = await request<{ anonymousPublishing?: boolean }>(
-          "/status",
-        );
-        anonymousAvailable = status.anonymousPublishing === true;
-        if (!active || account?.id !== viewer || id !== post) return;
-        if (!anonymousAvailable) {
-          error =
-            "Posting as @nobody isn’t available. Your reply and byline are unchanged.";
-          return;
+        if (byline === "anonymous") {
+          const status = await request<{ anonymousPublishing?: boolean }>(
+            "/status",
+          );
+          anonymousAvailable = status.anonymousPublishing === true;
+          if (!active || account?.id !== viewer || id !== post) return;
+          if (!anonymousAvailable) {
+            error =
+              "Posting as @nobody isn’t available. Your reply and byline are unchanged.";
+            return;
+          }
         }
         const session = await request<{ account: Account | null }>("/me");
         if (!active || account?.id !== viewer || id !== post) return;
@@ -248,9 +357,12 @@
             "This reply’s retry window has ended. Check the discussion before starting another reply.";
           return;
         }
+        // Named and anonymous creates both use actor-scoped, 24-hour receipts.
+        // Keep the original request only in this editor until confirmed.
         attempt ??= {
           post,
           viewer,
+          byline,
           requestId: crypto.randomUUID(),
           body: draft,
           ...(parent ? { parent: parent.id } : {}),
@@ -258,9 +370,10 @@
           startedMonotonic: performance.now(),
         };
         const { requestId, body, parent: parentId } = attempt;
-        sentAnonymous = true;
+        const prefix = attempt.byline === "anonymous" ? "/anonymous" : "";
+        dispatched = true;
         const created = await request<{ id?: unknown }>(
-          `/anonymous/posts/${post}/replies`,
+          `${prefix}/posts/${attempt.post}/replies`,
           "POST",
           {
             requestId,
@@ -275,13 +388,12 @@
           )
         )
           throw new Error("The publication receipt was not confirmed.");
-      } else {
-        await request(`/posts/${post}/replies`, "POST", {
-          body: draft,
-          ...(parent ? { parent: parent.id } : {}),
-        });
+        receiptId = created.id;
       }
       if (!active || account?.id !== viewer || id !== post) return;
+      // A fresh read may now fit on one page. Keep the confirmation, not
+      // the old rows: only offer View if this receipt actually came back.
+      posted = receiptId ? { id: receiptId, paged: page > 1 || next } : null;
       attempt = null;
       uncertain = false;
       parent = previous?.parent ?? null;
@@ -290,27 +402,32 @@
       byline = previous?.byline ?? byline;
       beforeEdit = null;
       if (!draft && !parent) draftOwner = null;
-      await load(post, 1);
-      changed();
+      await load(post, 1, dispatched ? "posted" : "edited");
+      if (active && id === post && account?.id === viewer) changed();
     } catch (cause) {
       if (!active || account?.id !== viewer || id !== post) return;
       if (
-        sentAnonymous &&
+        dispatched &&
         (uncertain ||
           !(cause instanceof ApiError) ||
           cause.status >= 500 ||
           cause.status < 400 ||
-          cause.status === 408)
+          cause.status === 408 ||
+          cause.status === 409)
       ) {
+        // A later rejection (e.g. a removed parent) cannot disprove a
+        // previous commit. Never unlock or replace an uncertain request.
         uncertain = true;
-        error =
-          "We couldn’t confirm whether your reply was posted. Retry sends the same reply as @nobody, not a new one. Your draft is kept here until you leave.";
+        if (cause instanceof ApiError && [404, 409, 422].includes(cause.status))
+          error =
+            "We couldn’t confirm your original reply. Check the discussion before posting again. Leaving clears this draft.";
       } else {
-        if (sentAnonymous) attempt = null;
+        if (dispatched) attempt = null;
         error = message(cause);
       }
     } finally {
-      if (sentAnonymous && attempt && account?.id !== viewer) uncertain = true;
+      if (dispatched && attempt && (account?.id !== viewer || id !== post))
+        uncertain = true;
       busy = false;
     }
   }
@@ -325,12 +442,19 @@
     )
       return;
     busy = true;
+    const viewer = account?.id;
+    const post = id;
+    posted = null;
+    error = "";
+    if (readFailure) readFailure.confirmed = null;
     try {
-      await request(`/posts/${id}/replies/${item.id}`, "DELETE");
-      await load(id, 1);
-      changed();
+      await request(`/posts/${post}/replies/${item.id}`, "DELETE");
+      if (!active || id !== post || account?.id !== viewer) return;
+      await load(post, 1, "deleted");
+      if (active && id === post && account?.id === viewer) changed();
     } catch (cause) {
-      error = message(cause);
+      if (active && id === post && account?.id === viewer)
+        error = message(cause);
     } finally {
       busy = false;
     }
@@ -354,8 +478,10 @@
           disabled={busy || uncertain}
           onclick={() => {
             parent = editing ? (beforeEdit?.parent ?? null) : null;
-            draft = editing ? (beforeEdit?.body ?? "") : "";
-            byline = editing ? (beforeEdit?.byline ?? byline) : byline;
+            if (editing) {
+              draft = beforeEdit?.body ?? "";
+              byline = beforeEdit?.byline ?? byline;
+            }
             editing = null;
             beforeEdit = null;
             editor?.focus();
@@ -411,12 +537,53 @@
     Sign in to reply
   </button>
 {/if}
-{#if error}<p class="error" role="alert">{error}</p>{/if}
-{#if loadingReplies && !ready}<p class="loading" role="status">
-    Loading replies…
-  </p>{/if}
+{#if error}
+  <p class="error" role="alert">{error}</p>
+{:else if uncertain && account && ownsDraft && !busy}
+  <p class="error" role="alert">
+    We couldn’t confirm whether your reply was posted. Retry keeps the same text
+    and {byline === "anonymous" ? "@nobody" : "your username"}. Leaving clears
+    this draft.
+  </p>
+{/if}
+{#if posted && !readFailure && (posted.paged || page > 1 || next)}
+  <div class="button-row">
+    <small class="muted" role="status">Reply posted.</small>
+    {#if !busy && (canView || next)}
+      <button
+        class="text-button"
+        aria-disabled={loadingReplies}
+        aria-busy={loadingReplies}
+        onclick={followPublication}
+      >
+        {canView ? "View reply" : "Load more replies"}
+      </button>
+    {/if}
+  </div>
+{/if}
+{#if readFailure && retryAtEditor}
+  <p class="error" role="alert">
+    {readFailure.confirmed
+      ? `${confirmations[readFailure.confirmed]} Couldn’t refresh replies.`
+      : "Couldn’t load replies."}
+  </p>
+  <button
+    class="button subtle align-left"
+    aria-disabled={busy || loadingReplies}
+    aria-busy={loadingReplies}
+    onclick={reloadReplies}
+  >
+    Reload replies
+  </button>
+{:else if loadingReplies && !ready}
+  <p class="loading" role="status">Loading replies…</p>
+{/if}
 {#each ordered as { item, depth } (item.id)}
-  <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
+  <article
+    id={`reply-${item.id}`}
+    tabindex="-1"
+    class="reply depth-{Math.min(depth, 3)}"
+  >
     <header>
       {#if item.authorKind === "anonymous"}<span class="post-author">
           <span class="avatar neutral-author" aria-hidden="true">n</span> @nobody
@@ -479,7 +646,11 @@
           >
             Edit
           </button>
-          <button class="text-button" onclick={() => remove(item)}>
+          <button
+            class="text-button"
+            disabled={busy || uncertain || loadingReplies}
+            onclick={() => remove(item)}
+          >
             Delete
           </button>
         {/if}
@@ -487,9 +658,14 @@
     {/if}
   </article>
 {:else}
-  {#if ready}<p class="muted">No replies yet.</p>{/if}
+  {#if ready && !readFailure && !loadingReplies}<p class="muted">
+      No replies yet.
+    </p>{/if}
 {/each}
-{#if next}<button
+{#if readFailure && !retryAtEditor}
+  <p class="error" role="alert">Couldn’t load more replies.</p>
+{/if}
+{#if next && !retryAtEditor}<button
     class="button subtle align-left"
     disabled={busy || loadingReplies}
     onclick={() => load(id, page + 1)}

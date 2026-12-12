@@ -1,14 +1,12 @@
 <script lang="ts">
+  import "./settings.css";
   import { onMount, tick } from "svelte";
   import {
     ArrowLeft,
-    ArrowRight,
-    ArrowUpRight,
     Bookmark,
     ChevronDown,
     ChevronRight,
     CircleHelp,
-    Globe2,
     Hash,
     House,
     MessageCircle,
@@ -16,7 +14,6 @@
     Search,
     SlidersHorizontal,
     UserRoundPlus,
-    Users,
   } from "@lucide/svelte";
   import Landing from "./Landing.svelte";
   import Avatar from "./Avatar.svelte";
@@ -89,7 +86,14 @@
   let selectedPost = $state<Post | null>(null);
   let reportReason = $state("");
   let actionError = $state("");
-  let actionBusy = $state(false);
+  let modalVersion = 0;
+  let pendingPetitions = $state(new Set<string>());
+  const petitionKey = $derived(
+    account && selectedPost && (modal === "delete" || modal === "report")
+      ? `${account.id}:${modal}:${selectedPost.id}`
+      : "",
+  );
+  const actionBusy = $derived(pendingPetitions.has(petitionKey));
   let pendingPosts = $state(new Set<string>());
   let pendingSocial = $state(new Set<string>());
   let paging = $state(false);
@@ -100,6 +104,9 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
+  let pendingSearchFocus: { from: Element | null } | null = channelDestination()
+    ? { from: document.activeElement }
+    : null;
   let focusAuthHeading = $state(false);
   let pendingDiscussionFocus: { href: string; from: Element | null } | null =
     null;
@@ -149,6 +156,19 @@
           .toLowerCase()
           .includes(query.toLowerCase()),
     ),
+  );
+  const discussionOptions = $derived(
+    [
+      type,
+      status === "solved"
+        ? "Solved"
+        : status === "unanswered"
+          ? "Unanswered"
+          : "",
+      sort === "recent" ? "Newest" : sort === "popular" ? "Most votes" : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
   );
   const tabs = [
     { key: "interests", label: "Interests" },
@@ -267,10 +287,20 @@
     },
     signal: AbortSignal,
   ) {
+    const anchor = pendingReturn;
+    if (anchor)
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (pendingReturn === anchor) cancelReturn();
+        },
+        { once: true },
+      );
     loading = true;
     error = "";
     page = 1;
     more = false;
+    let sameDiscussion = false;
     try {
       if (state.path.startsWith("/p/")) {
         const detail = request<{ post: Post }>(
@@ -290,7 +320,10 @@
           void module.catch(() => {});
         }
         const result = await detail;
-        if (!signal.aborted) thread = viewedPost(result.post, state.viewer);
+        if (!signal.aborted) {
+          sameDiscussion = thread?.id === result.post.id;
+          thread = viewedPost(result.post, state.viewer);
+        }
       } else if (state.feedOn) {
         if (state.path.startsWith("/@")) {
           if (!usernamePattern.test(state.path.slice(2))) {
@@ -306,18 +339,18 @@
           );
           if (!signal.aborted) profile = result.person;
         }
+        let people: Promise<{ people: Person[] }> | undefined;
         if (state.path === "/discover") {
           const name = state.query.replace(/^@/, "");
-          const result = usernamePrefixPattern.test(name)
-            ? await request<{ people: Person[] }>(
-                `/people?${params({ q: name })}`,
-                "GET",
-                undefined,
-                signal,
-              )
-            : { people: [] };
-          if (!signal.aborted) matches = result.people;
+          if (usernamePrefixPattern.test(name))
+            people = request(
+              `/people?${params({ q: name })}`,
+              "GET",
+              undefined,
+              signal,
+            );
         }
+        let discussions: Promise<{ posts: Post[]; next: boolean }> | undefined;
         const shouldLoad =
           (state.path === "/" && Boolean(state.viewer)) ||
           ["/discussions", "/saved"].includes(state.path) ||
@@ -332,12 +365,23 @@
                 view === "friends"
               )))
         ) {
-          const result = await request<{ posts: Post[]; next: boolean }>(
+          discussions = request(
             `/posts?${params(currentFeed())}`,
             "GET",
             undefined,
             signal,
           );
+        }
+        if (state.path === "/discover") {
+          // Both reads are independent. Observe an early discussion failure,
+          // but preserve the people lookup's error priority and atomic results.
+          void discussions?.catch(() => {});
+          const result = await people;
+          if (signal.aborted) return;
+          matches = result?.people ?? [];
+        }
+        if (discussions) {
+          const result = await discussions;
           if (!signal.aborted) {
             posts = result.posts.map((post) => viewedPost(post, state.viewer));
             more = result.next;
@@ -355,22 +399,98 @@
       if (!signal.aborted) {
         loading = false;
         await tick();
+        if (anchor && !signal.aborted)
+          requestAnimationFrame(() => restoreTitle(anchor, signal));
         if (
           !signal.aborted &&
           !focusDiscussion(error ? "discussion-error" : undefined)
         ) {
-          if (location.hash)
-            document.getElementById(location.hash.slice(1))?.scrollIntoView();
-          else if (shouldFocus) {
-            mainHeading?.focus();
+          if (location.hash) {
+            // A count refresh is not a new visit to an old reply link.
+            if (!sameDiscussion) revealFragment();
+          } else if (shouldFocus) {
+            if (
+              !pendingSearchFocus ||
+              document.activeElement === pendingSearchFocus.from ||
+              (document.activeElement === document.body &&
+                !pendingSearchFocus.from?.isConnected)
+            )
+              mainHeading?.focus();
             shouldFocus = false;
+            pendingSearchFocus = null;
           }
         }
       }
     }
   }
 
+  // History holds an opaque handle, never a viewer or filter values.
+  // Reloads and entries outside the last 16 edited use the defaults.
+  const latestEntries = new Map<
+    string,
+    { type: string; status: string; sort: string; open: boolean }
+  >();
+  let latestOwner: string | undefined;
+  let latestRevision = 0;
+
+  function syncLatestOwner() {
+    const viewer = account?.feedEnabled ? account.id : undefined;
+    if (viewer !== latestOwner || latestRevision !== sessionRevision) {
+      latestEntries.clear();
+      latestOwner = viewer;
+      latestRevision = sessionRevision;
+    }
+    return viewer;
+  }
+
+  // Forget old entries even away from Latest. Check again synchronously on
+  // access: a navigation can precede the effect after a session transition.
+  $effect(() => {
+    syncLatestOwner();
+  });
+
+  function rememberLatestFilters() {
+    if (!syncLatestOwner() || !home || view !== "latest") return;
+    try {
+      const entry = history.state;
+      if (entry != null && Object.getPrototypeOf(entry) !== Object.prototype)
+        return;
+      let key = entry?.latestEntry;
+      if (!latestEntries.has(key)) {
+        key = crypto.randomUUID();
+        history.replaceState({ ...entry, latestEntry: key }, "");
+      }
+      latestEntries.delete(key);
+      latestEntries.set(key, { type, status, sort, open: filtersOpen });
+      if (latestEntries.size > 16) {
+        const oldest = latestEntries.keys().next().value;
+        if (oldest) latestEntries.delete(oldest);
+      }
+    } catch {
+      // Filtering still works if the browser declines a history update.
+    }
+  }
+
+  // Restore only view intent before the ordinary page-one request. Never
+  // replay cards, viewer permissions or a previous pagination depth.
+  function restoreLatestFilters() {
+    if (!syncLatestOwner() || !home || view !== "latest") return;
+    let saved;
+    try {
+      saved = latestEntries.get(history.state?.latestEntry);
+    } catch {
+      // Use the default filters when history is unavailable.
+    }
+    type = saved?.type ?? "";
+    status = saved?.status ?? "";
+    sort = saved?.sort ?? "";
+    filtersOpen = saved?.open ?? false;
+  }
+
   function updateLocation(fromCard = false) {
+    // Browser Back can change the route without firing the dialog's Cancel.
+    // Invalidate this confirmation even if Forward returns to the same URL.
+    closePetition();
     let nextPath = location.pathname;
     if (nextPath.startsWith("/@") && usernamePattern.test(nextPath.slice(2))) {
       nextPath = nextPath.toLowerCase();
@@ -410,6 +530,59 @@
     if (accountMenu) accountMenu.open = false;
   }
 
+  // A single same-document round trip, never a stored position or card.
+  type LatestAnchor = {
+    path: string;
+    top: number;
+    keyboard: boolean;
+    session: number;
+    filters: string;
+  };
+  let latestOrigin: LatestAnchor | undefined;
+  let pendingReturn: LatestAnchor | undefined;
+
+  function latestIntent() {
+    return home &&
+      location.search === "?view=latest" &&
+      !location.hash &&
+      account?.feedEnabled
+      ? JSON.stringify([type, status, sort, filtersOpen])
+      : "";
+  }
+
+  function cancelReturn() {
+    pendingReturn = undefined;
+  }
+
+  function restoreTitle(anchor: LatestAnchor, signal: AbortSignal) {
+    if (pendingReturn !== anchor) return;
+    cancelReturn();
+    if (
+      signal.aborted ||
+      error ||
+      document.hidden ||
+      page !== 1 ||
+      anchor.session !== sessionRevision ||
+      latestIntent() !== anchor.filters ||
+      document.activeElement !== document.body
+    )
+      return;
+    const title = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>("article.post-card h2 a"),
+    ).find((link) => link.pathname === anchor.path);
+    if (!title) return;
+    const rect = title.getBoundingClientRect();
+    const padding = getComputedStyle(document.documentElement);
+    const min = parseFloat(padding.scrollPaddingTop) || 8;
+    const max =
+      innerHeight -
+      (parseFloat(padding.scrollPaddingBottom) || 8) -
+      rect.height;
+    const top = Math.max(min, Math.min(max, anchor.top));
+    window.scrollBy(0, rect.top - top);
+    if (anchor.keyboard) title.focus({ preventScroll: true });
+  }
+
   function focusDiscussion(fallback?: string) {
     const pending = pendingDiscussionFocus;
     if (!pending || pending.href !== location.href) return false;
@@ -427,14 +600,58 @@
     return true;
   }
 
+  function channelDestination() {
+    return location.pathname === "/discover" && location.hash === "#channels";
+  }
+
+  // The catalog and people load independently. Honor a Channels visit once,
+  // when the heading mounts or an existing list is selected, unless the
+  // reader has since taken over Search (including caret or IME activity).
+  function focusChannels(heading: HTMLElement) {
+    // A cached catalog can mount briefly before the people read starts.
+    void tick().then(() => {
+      if (
+        !heading.isConnected ||
+        loading ||
+        !channelDestination() ||
+        !pendingSearchFocus
+      )
+        return;
+      pendingSearchFocus = null;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    });
+  }
+
+  function revealFragment() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    if (channelDestination()) focusChannels(target);
+    else target.scrollIntoView();
+  }
+
   function navigate(url: string, fromCard = false) {
+    latestOrigin = undefined;
+    cancelReturn();
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
+      if (channelDestination()) {
+        pendingSearchFocus = { from: document.activeElement };
+        revealFragment();
+      }
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
         document.getElementById("replies")?.focus();
       return;
     }
     const from = document.activeElement;
+    // A native skip link creates an entry without copying our view intent.
+    // Snapshot it only when actually leaving the filtered view.
+    if (
+      location.hash === "#main" &&
+      url !== location.pathname + location.search &&
+      history.state === null
+    )
+      rememberLatestFilters();
     history.pushState({}, "", url);
     const discussionNavigation =
       location.pathname.startsWith("/p/") &&
@@ -443,13 +660,21 @@
       ? { href: location.href, from }
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
+    pendingSearchFocus =
+      (shouldFocus && location.pathname === "/discover") || channelDestination()
+        ? { from }
+        : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
+    // Home tabs share live filters. Latest can inherit a selection without
+    // the reader ever touching a control on that entry.
+    const fromOtherTab = home && view !== "latest";
     updateLocation(fromCard);
+    if (fromOtherTab && (type || status || sort || filtersOpen))
+      rememberLatestFilters();
     if (!location.hash) window.scrollTo(0, 0);
     if (discussionNavigation || location.hash)
       void tick().then(() => {
-        if (!focusDiscussion() && location.hash)
-          document.getElementById(location.hash.slice(1))?.scrollIntoView();
+        if (!focusDiscussion() && location.hash) revealFragment();
       });
   }
 
@@ -481,10 +706,30 @@
     )
       return;
     event.preventDefault();
+    const filters = latestIntent();
+    const origin =
+      filters &&
+      !loading &&
+      !link.hash &&
+      !link.search &&
+      link.matches("article.post-card h2 a") &&
+      link.pathname.startsWith("/p/")
+        ? {
+            path: link.pathname,
+            top: link.getBoundingClientRect().top,
+            // Firefox reports detail=1 on Enter, with an empty pointer type.
+            keyboard:
+              event.detail === 0 ||
+              ("pointerType" in event && event.pointerType === ""),
+            session: sessionRevision,
+            filters,
+          }
+        : undefined;
     navigate(
       link.pathname + link.search + link.hash,
       Boolean(link.closest("article.post-card")),
     );
+    latestOrigin = origin;
   }
 
   function setTheme(next: string) {
@@ -515,18 +760,37 @@
       navigate(next === "join" ? "/join" : "/sign-in");
       return;
     }
+    const version = ++modalVersion;
     selectedPost = post;
     modal = null;
     actionError = "";
     reportReason = "";
     void tick().then(() => {
-      modal = next;
+      if (modalVersion === version) modal = next;
     });
   }
 
   function close() {
+    modalVersion++;
     modal = null;
     selectedPost = null;
+  }
+
+  function closePetition() {
+    if (modal === "delete" || modal === "report") close();
+  }
+
+  function cancelPetition(event: MouseEvent) {
+    const trigger = document.activeElement;
+    // Match Escape for keyboard Cancel: let the browser restore this dialog's
+    // opener before the dialog unmounts. Never schedule a later focus move.
+    if (
+      modal === "report" &&
+      event.detail === 0 &&
+      trigger === event.currentTarget
+    )
+      trigger?.closest("dialog")?.close();
+    closePetition();
   }
 
   function gate(next: "compose" | "report", post: Post | null = null) {
@@ -534,6 +798,7 @@
   }
 
   function acceptAccount(next: Account) {
+    closePetition();
     sessionRevision++;
     sessionError = "";
     account = next;
@@ -552,6 +817,7 @@
   }
 
   function signedOut() {
+    closePetition();
     sessionRevision++;
     sessionError = "";
     ready = true;
@@ -597,26 +863,51 @@
 
   async function petition(event: SubmitEvent) {
     event.preventDefault();
-    if (actionBusy || !selectedPost) return;
-    actionBusy = true;
+    if (!petitionKey || actionBusy || !account || !selectedPost) return;
+    const key = petitionKey;
+    const post = selectedPost.id;
+    const deleting = modal === "delete";
+    const viewer = account.id;
+    const session = sessionRevision;
+    const version = modalVersion;
+    const route = location.href;
+    const sameViewer = () =>
+      sessionRevision === session && account?.id === viewer;
+    const stillOpen = () =>
+      sameViewer() &&
+      version === modalVersion &&
+      key === petitionKey &&
+      route === location.href;
+
+    pendingPetitions = new Set(pendingPetitions).add(key);
     actionError = "";
     try {
-      if (modal === "delete") {
-        await request(`/posts/${selectedPost.id}`, "DELETE");
-        if (postId) navigate("/");
-        announce("Discussion deleted.");
-      } else {
-        await request(`/posts/${selectedPost.id}/reports`, "POST", {
+      if (deleting) await request(`/posts/${post}`, "DELETE");
+      else
+        await request(`/posts/${post}/reports`, "POST", {
           reason: reportReason,
         });
-        announce("Report recorded.");
+      if (!sameViewer()) return;
+      if (!stillOpen()) {
+        // Dismissing the dialog does not undo a submitted write. Reconcile
+        // only the removed discussion, never a newer editor or route.
+        if (deleting) {
+          if (postId === post && thread?.id === post) refresh++;
+          else if (posts.some((item) => item.id === post))
+            posts = posts.filter((item) => item.id !== post);
+        }
+        return;
       }
       close();
+      if (deleting && postId === post) navigate("/");
+      announce(deleting ? "Discussion deleted." : "Report recorded.");
       refresh++;
     } catch (cause) {
-      actionError = message(cause);
+      if (stillOpen()) actionError = message(cause);
     } finally {
-      actionBusy = false;
+      const remaining = new Set(pendingPetitions);
+      remaining.delete(key);
+      pendingPetitions = remaining;
     }
   }
 
@@ -750,6 +1041,24 @@
     }
   }
 
+  function cancelSearchFocus() {
+    if (!pendingSearchFocus) return;
+    // Editing, including an uncommitted IME candidate, owns the field.
+    pendingSearchFocus = null;
+    shouldFocus = false;
+  }
+
+  function onSearchKey(event: KeyboardEvent) {
+    // Moving the caret or selecting text need not fire an input event.
+    if (
+      event.key.startsWith("Arrow") ||
+      event.key === "Home" ||
+      event.key === "End" ||
+      ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")
+    )
+      cancelSearchFocus();
+  }
+
   function search(event: SubmitEvent) {
     event.preventDefault();
     const value = searchValue.trim();
@@ -776,14 +1085,42 @@
 </svelte:head>
 <svelte:window
   onclick={intercept}
+  onpointerdown={cancelReturn}
+  onwheel={cancelReturn}
+  onpagehide={() => {
+    latestOrigin = undefined;
+    cancelReturn();
+  }}
+  onfocusin={(event) => {
+    if (event.target !== document.body) cancelReturn();
+    // A reader may move away and back before results arrive. Remember the
+    // transfer; comparing only the final active element would lose that intent.
+    if (
+      pendingSearchFocus &&
+      event.target instanceof HTMLElement &&
+      event.target !== document.body &&
+      event.target !== pendingSearchFocus.from
+    )
+      cancelSearchFocus();
+  }}
   onpopstate={() => {
+    const origin = latestOrigin;
+    latestOrigin = undefined;
+    cancelReturn();
+    const returning = origin && path === origin.path && thread?.id === postId;
+    const wasLatest = home && view === "latest";
+    cancelSearchFocus();
     pendingDiscussionFocus = null;
     updateLocation();
+    // Fragment-only traversal within Latest should only move browser focus.
+    if (!wasLatest) restoreLatestFilters();
+    if (returning && latestIntent() === origin.filters) pendingReturn = origin;
   }}
   onkeydown={(event) => {
+    cancelReturn();
     if (event.key === "Escape") {
       const activeMenu = document.activeElement?.closest<HTMLDetailsElement>(
-        "details[data-dismissable][open]",
+        "details[data-dismissable][open], details.inline-discovery[open]",
       );
       const menu = activeMenu ?? (accountMenu?.open ? accountMenu : null);
       if (menu) {
@@ -792,14 +1129,21 @@
       }
     }
     if (
-      (event.ctrlKey || event.metaKey) &&
       event.key.toLowerCase() === "k" &&
+      event.ctrlKey !== event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.isComposing &&
+      !event.defaultPrevented &&
       feedOn &&
       !modal
     ) {
       event.preventDefault();
-      if (discover) searchBox?.focus();
-      else navigate("/discover");
+      if (!discover) navigate("/discover");
+      // The shortcut starts typing, unlike a link to the Search page.
+      // Focus as soon as the field mounts, without waiting for results.
+      cancelSearchFocus();
+      void tick().then(() => searchBox?.focus());
     }
   }}
 />
@@ -820,25 +1164,19 @@
 
 {#snippet findPeople()}
   <div class="find-people">
-    <a href="/messages">
-      <Globe2 size={20} /><span>
-        <strong>Meet someone</strong><small>
-          Matchmaking is in development.
-        </small>
+    <a href="/discover">
+      <UserRoundPlus size={19} /><span>
+        <strong>Find a friend</strong><small>Look up a username.</small>
       </span><ChevronRight size={16} />
     </a>
     <a href="/discover#channels">
-      <Users size={20} /><span>
-        <strong>Shared interests</strong><small>
-          Find something in common.
-        </small>
+      <Hash size={19} /><span>
+        <strong>Shared interests</strong><small>Browse public channels.</small>
       </span><ChevronRight size={16} />
     </a>
-    <a href="/discover">
-      <UserRoundPlus size={20} /><span>
-        <strong>Find a friend</strong><small>
-          Already know their username?
-        </small>
+    <a href="/messages">
+      <MessageCircle size={19} /><span>
+        <strong>Matchmaking</strong><small>Not available yet.</small>
       </span><ChevronRight size={16} />
     </a>
   </div>
@@ -857,13 +1195,15 @@
 {#snippet personRow(person: Person)}
   <a class="person-row" href={`/@${person.username}`}>
     <Avatar name={person.username} />
-    <span class="person-detail">
+    <span>
       <strong>@{person.username}</strong>
-      {#if person.channels.length}<small>
+      {#if person.bio}<small dir="auto">
+          {person.bio}
+        </small>{:else if person.channels.length}<small>
           #{person.channels[0]}
-        </small>{:else if person.bio}<small>{person.bio}</small>{/if}
+        </small>{/if}
     </span>
-    <ArrowUpRight size={15} />
+    <ChevronRight size={16} />
   </a>
 {/snippet}
 
@@ -874,6 +1214,7 @@
         post={item}
         permissionViewer={item.permissionViewer}
         pending={pendingPosts.has(item.id)}
+        keepBookmarkFocus={home}
         {account}
         {mutate}
         edit={(item) => open("edit", item)}
@@ -897,7 +1238,7 @@
 
 {#snippet filters()}
   {#if filtersOpen}
-    <div class="filter-panel">
+    <div class="filter-panel" onchange={rememberLatestFilters}>
       <label>
         Post type <select bind:value={type}>
           <option value="">All types</option>{#each postTypes as item}<option>
@@ -1037,66 +1378,97 @@
                 </a>
               {/each}
             </nav>
-            <button
-              class="icon-button filter-button"
-              aria-label="Filter posts"
-              title="Filter posts"
-              aria-expanded={filtersOpen}
-              onclick={() => (filtersOpen = !filtersOpen)}
-            >
-              <SlidersHorizontal size={18} />
-            </button>
-          </div>
-          <div class="feed-secondary">
-            {#if posts.length}<details class="inline-discovery">
-                <summary>Find people</summary>{@render findPeople()}
-              </details>{/if}
-            <a class="text-button" href="/saved">
-              <Bookmark size={17} /> Saved
-            </a>
+            <div class="feed-secondary">
+              <button
+                class="icon-button filter-button"
+                aria-label="Filter posts"
+                title="Filter posts"
+                aria-expanded={filtersOpen}
+                onclick={() => {
+                  filtersOpen = !filtersOpen;
+                  rememberLatestFilters();
+                }}
+              >
+                <SlidersHorizontal size={18} />
+              </button>
+              {#if posts.length}<details class="inline-discovery">
+                  <summary>
+                    <ChevronRight size={16} aria-hidden="true" />Find people
+                  </summary>{@render findPeople()}
+                </details>{/if}
+              <a class="text-button" href="/saved">
+                <Bookmark size={17} /> Saved
+              </a>
+            </div>
           </div>
           {@render filters()}
         {:else if discover && feedOn}
-          <div class="page-heading">
+          <div class="page-heading discovery-heading">
             <div>
               <h1 tabindex="-1" bind:this={mainHeading}>Search</h1>
-              <p>Find people, channels and public discussions.</p>
+              <p id="search-scope">People, channels and public discussions.</p>
             </div>
           </div>
-          <form class="search-form discover-search" onsubmit={search}>
-            <Search size={18} /><input
+          <form class="search-form" role="search" onsubmit={search}>
+            <input
               type="search"
               aria-label="Search Decognito"
-              placeholder="Search discussions or @username"
+              aria-describedby="search-scope"
+              placeholder="Try @username"
               bind:this={searchBox}
+              onkeydown={onSearchKey}
+              onpointerdown={cancelSearchFocus}
+              oninput={cancelSearchFocus}
+              oncompositionstart={cancelSearchFocus}
               bind:value={searchValue}
               maxlength="100"
-            /><button type="submit" class="button primary">Search</button>
-          </form>
-          {#if query}<button
-              class="button subtle align-left discovery-filter"
-              aria-expanded={filtersOpen}
-              onclick={() => (filtersOpen = !filtersOpen)}
+            /><button
+              type="submit"
+              class="button primary"
+              aria-label="Search"
+              title="Search"
             >
-              <SlidersHorizontal size={17} /> Filter discussions
-            </button>{@render filters()}{/if}
+              <Search size={20} />
+            </button>
+          </form>
+          {#if query}
+            <div class="discussion-tools">
+              <button
+                class="text-button discovery-filter"
+                aria-expanded={filtersOpen}
+                aria-describedby={!filtersOpen && discussionOptions
+                  ? "active-options"
+                  : undefined}
+                onclick={() => (filtersOpen = !filtersOpen)}
+              >
+                <SlidersHorizontal size={17} /> Filter discussions
+              </button>
+              {#if !filtersOpen && discussionOptions}
+                <span id="active-options">{discussionOptions}</span>
+              {/if}
+            </div>
+            {@render filters()}
+          {/if}
         {:else if messages}
-          <div class="page-heading">
+          <div class="page-heading discovery-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Chats</h1></div>
           </div>
-          <div class="empty panel">
+          <div class="discovery-notice">
             <h2>Private messaging is in development</h2>
             <p>
-              Encrypted delivery and device verification are still being tested.
+              Matchmaking isn’t available yet.
+              {feedOn
+                ? "You can look up a public profile by username."
+                : "Your public feed is off."}
             </p>
-            {#if feedOn}<a href="/discover" class="button subtle">
+            {#if feedOn}<a href="/discover" class="button primary">
                 Find a friend
               </a>{:else}<a href="/settings" class="button subtle">
                 Settings
               </a>{/if}
           </div>
         {:else if settings}
-          <div class="page-heading">
+          <div class="page-heading settings-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Settings</h1></div>
           </div>
           <LazyPanel load={() => import("./Settings.svelte")} label="settings">
@@ -1112,7 +1484,7 @@
             {/snippet}
           </LazyPanel>
         {:else if saved && feedOn}
-          <div class="page-heading">
+          <div class="page-heading discovery-heading">
             <div>
               <h1 tabindex="-1" bind:this={mainHeading}>Saved</h1>
               <p>Discussions you’d like to come back to.</p>
@@ -1120,14 +1492,18 @@
           </div>
         {:else if channelSlug && feedOn}
           {#if channel}
-            <div class="page-heading">
+            <div class="page-heading discovery-heading channel-heading">
               <div>
-                <p class="eyebrow">Channel</p>
                 <h1 tabindex="-1" bind:this={mainHeading}>#{channel.slug}</h1>
                 <p>{channel.description}</p>
               </div>
-              <button class="button primary" onclick={() => gate("compose")}>
-                <Plus size={18} /> New post
+              <button
+                class="button primary"
+                aria-label="New post"
+                title="New post"
+                onclick={() => gate("compose")}
+              >
+                <Plus size={18} /> <span>New post</span>
               </button>
             </div>
             <div class="button-row channel-controls">
@@ -1164,47 +1540,62 @@
               </button>
               <button
                 class="button subtle"
+                aria-label="Filter"
+                title="Filter"
                 aria-expanded={filtersOpen}
                 onclick={() => (filtersOpen = !filtersOpen)}
               >
-                <SlidersHorizontal size={16} /> Filter
+                <SlidersHorizontal size={17} /> <span>Filter</span>
               </button>
             </div>
             {@render filters()}
-          {:else if ready && channels.length}<div class="empty panel">
-              <Hash size={28} />
-              <h1>Channel unavailable</h1>
-            </div>{/if}
+          {:else if ready && channels.length}
+            <div class="page-heading discovery-heading">
+              <div>
+                <h1 tabindex="-1" bind:this={mainHeading}>
+                  Channel unavailable
+                </h1>
+              </div>
+            </div>
+            <a class="button subtle" href="/discover#channels">
+              Browse channels
+            </a>
+          {/if}
         {:else if profileName && feedOn}
           {#if profile}
-            <div class="profile panel">
-              <Avatar name={profile.username} large />
-              <div>
-                <p class="eyebrow">Public profile</p>
-                <h1 tabindex="-1" bind:this={mainHeading}>
-                  @{profile.username}
-                </h1>
-                <p>{profile.bio}</p>
-                <small>
-                  Joined {new Date(profile.joined).toLocaleDateString(
-                    undefined,
-                    {
-                      month: "long",
-                      year: "numeric",
-                      timeZone: "UTC",
-                    },
-                  )}
-                </small>
+            <div class="profile">
+              <div class="account-identity">
+                <Avatar name={profile.username} />
+                <div>
+                  <h1 tabindex="-1" bind:this={mainHeading}>
+                    @{profile.username}
+                  </h1>
+                  <small>
+                    Joined {new Date(profile.joined).toLocaleDateString(
+                      undefined,
+                      { month: "long", year: "numeric", timeZone: "UTC" },
+                    )}
+                  </small>
+                </div>
               </div>
+              {#if profile.bio}<p class="profile-bio">{profile.bio}</p>{/if}
               <div class="profile-stats">
-                <span><strong>{profile.friends}</strong> friends</span><span>
-                  <strong>{profile.posts}</strong> posts
+                <span>
+                  Added by {profile.friends}
+                  {profile.friends === 1 ? "person" : "people"}
                 </span>
+                {#if profile.blocked}
+                  <span>
+                    {profile.posts}
+                    {profile.posts === 1 ? "post" : "posts"}
+                  </span>{/if}
                 {#if typeof profile.upvotes === "number"}
-                  <span><strong>{profile.upvotes}</strong> upvotes</span>
+                  <span>Profile score {profile.upvotes}</span>
                 {/if}
-                {#if profile.mutual}<span>Mutual friends</span>{/if}
               </div>
+              {#if profile.mutual}<p class="relationship">
+                  You added each other
+                </p>{/if}
               {#if account?.username !== profile.username}
                 <div class="button-row profile-actions">
                   {#if !profile.blocked}<button
@@ -1228,7 +1619,7 @@
                     </span>
                   {/if}
                   <button
-                    class="button subtle"
+                    class="button profile-safety"
                     onclick={() =>
                       personAction(
                         profile!.username,
@@ -1241,6 +1632,11 @@
                 </div>
               {/if}
             </div>
+            {#if !profile.blocked}
+              <h2 class="profile-posts">
+                Public posts <span>{profile.posts}</span>
+              </h2>
+            {/if}
           {/if}
         {:else if postId}
           <a
@@ -1416,6 +1812,8 @@
               Loading discussions…
             </p>
           {:else if posts.length}{@render postCards()}
+          {:else if profileName}
+            <p class="profile-empty">No public posts to show.</p>
           {:else}
             <div class="empty panel">
               {#if saved}<Bookmark size={27} />{:else}<MessageCircle
@@ -1469,22 +1867,22 @@
             />
           {/key}
           {#if !loading && !error}
-            {#if matches.length}<section class="panel discovery-section">
+            {#if matches.length}<section class="discovery-section">
                 <h2>People</h2>
                 {#each matches as person (person.username)}{@render personRow(
                     person,
                   )}{/each}
               </section>{/if}
             {#if visibleChannels.length}
-              <section class="panel discovery-section" id="channels">
-                <h2>Channels</h2>
+              <section class="discovery-section">
+                <h2 id="channels" tabindex="-1" use:focusChannels>Channels</h2>
                 {#each [...visibleChannels].sort((a, b) => Number(b.pinned) - Number(a.pinned)) as item (item.slug)}
                   <a class="channel-result" href={`/c/${item.slug}`}>
-                    <span class="channel-icon"><Hash size={17} /></span><span>
+                    <Hash size={18} /><span>
                       <strong>{item.name}</strong><small>
                         {item.description}
                       </small>
-                    </span><ArrowRight size={16} />
+                    </span><ChevronRight size={16} />
                   </a>
                 {/each}
               </section>
@@ -1492,11 +1890,18 @@
             {#if posts.length}<h2 class="section-title">Discussions</h2>
               {@render postCards()}{/if}
             {#if query && !matches.length && !visibleChannels.length && !posts.length}<div
-                class="empty panel"
+                class="discovery-notice"
               >
-                <Search size={26} />
                 <h2>No results</h2>
-                <p>Try a different word or an exact username.</p>
+                <p>
+                  {#if type || status}
+                    Try another word or change the discussion filters.
+                  {:else if query.startsWith("@")}
+                    Check the username or try the first few letters.
+                  {:else}
+                    Try a different word or a username.
+                  {/if}
+                </p>
               </div>{/if}
           {/if}
         {:else if loading && postId}
@@ -1561,7 +1966,7 @@
         </label>{/if}
       {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
       <div class="button-row align-right">
-        <button type="button" class="button subtle" onclick={close}>
+        <button type="button" class="button subtle" onclick={cancelPetition}>
           Cancel
         </button>
         <button

@@ -42,7 +42,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await auth
     .getByLabel("Confirm your password")
     .fill("Something other than the selected password");
-  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await auth.getByRole("button", { name: "Create identity" }).click();
   await expect(auth.getByRole("alert")).toHaveText(
     "The passwords don’t match.",
   );
@@ -50,7 +50,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await page.route("**/api/v1/auth/register", (route) =>
     route.abort("internetdisconnected"),
   );
-  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await auth.getByRole("button", { name: "Create identity" }).click();
   await expect(auth.getByRole("alert")).toContainText(
     "We couldn’t confirm whether your identity was created.",
   );
@@ -122,7 +122,9 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
-  await expect(visitor.getByText("1 upvotes", { exact: true })).toBeVisible();
+  await expect(
+    visitor.getByText("Profile score 1", { exact: true }),
+  ).toBeVisible();
   const origin = new URL(url).origin;
   const privacy = await page.request.put(
     origin + "/api/v1/me/profile-privacy",
@@ -137,7 +139,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
   await expect(
-    visitor.locator(".profile-stats").getByText(/upvotes/),
+    visitor.locator(".profile-stats").getByText(/Profile score|upvotes/),
   ).toHaveCount(0);
   await visitor.close();
   await page.goto("/settings");
@@ -184,7 +186,7 @@ test("sign in after registration succeeds without a usable browser response", as
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Confirm your password").fill(password);
   await page.getByRole("checkbox", { name: /username is permanent/ }).check();
-  await page.getByRole("button", { name: "Go decognito" }).click();
+  await page.getByRole("button", { name: "Create identity" }).click();
   await expect(page.getByRole("alert")).toContainText(
     "We couldn’t confirm whether your identity was created.",
   );
@@ -353,13 +355,47 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
     .locator(".reply")
     .filter({ hasText: "The buses going quiet." });
   await original.getByRole("button", { name: "Reply", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "Your reply" })
-    .fill("And the streetlights clicking on.");
-  await page.getByRole("button", { name: "Post reply" }).click();
-  await expect(page.locator(".reply.depth-1")).toContainText(
-    "And the streetlights clicking on.",
-  );
+  await test.step("retry after losing a committed named reply returns the original receipt", async () => {
+    const attempts: { status: number; id: string; payload: unknown }[] = [];
+    await page.route(
+      `**/api/v1/posts/${id}/replies`,
+      async (route) => {
+        // Forward the real write with the current browser session, then lose
+        // only the response. Do not simulate either commit or deduplication.
+        const response = await route.fetch();
+        attempts.push({
+          status: response.status(),
+          id: (await response.json()).id,
+          payload: route.request().postDataJSON(),
+        });
+        if (attempts.length === 1) return route.abort("connectionclosed");
+        return route.fulfill({ response });
+      },
+      { times: 2 },
+    );
+    const editor = page.getByRole("textbox", { name: "Your reply" });
+    const text = "And the streetlights clicking on.";
+    await editor.fill(text);
+    await page.getByRole("button", { name: "Post reply" }).click();
+    await expect(page.getByRole("alert")).toContainText("couldn’t confirm");
+    await expect(editor).toHaveValue(text);
+    await expect(editor).toHaveAttribute("readonly", "");
+    expect(attempts).toEqual([
+      {
+        status: 201,
+        id: expect.any(String),
+        payload: {
+          requestId: expect.any(String),
+          body: text,
+          parent: expect.any(String),
+        },
+      },
+    ]);
+    await page.getByRole("button", { name: "Retry reply" }).click();
+    await expect(page.locator(".reply.depth-1")).toContainText(text);
+    await expect(editor).toHaveValue("");
+    expect(attempts[1]).toEqual({ ...attempts[0], status: 200 });
+  });
   const { post: savedPost } = await (
     await page.request.get(`/api/v1/posts/${id}`)
   ).json();
@@ -433,10 +469,10 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
     await page.goto("/@journey-author");
     const add = page.getByRole("button", { name: "Add friend", exact: true });
     await add.click();
-    const mutual = page.getByText("Mutual friends", { exact: true });
+    const mutual = page.getByText("You added each other", { exact: true });
     await expect(mutual).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Mutual friends" }),
+      page.getByRole("button", { name: "You added each other" }),
     ).toHaveCount(0);
     const remove = page.getByRole("button", {
       name: "Remove friend",

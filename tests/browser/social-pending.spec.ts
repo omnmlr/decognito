@@ -176,7 +176,9 @@ test("friendship changes retain focus, suppress repeats and recover after failur
   });
   await expect(remove).toHaveAttribute("aria-busy", "false");
   await expect(remove).toBeFocused();
-  await expect(page.getByText("Mutual friends", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("You added each other", { exact: true }),
+  ).toBeVisible();
   await page.unroute("**/api/v1/people/friend-pending-target/friend");
   await page.route("**/api/v1/people/friend-pending-target/friend", (route) =>
     route.fulfill({
@@ -206,9 +208,9 @@ test("friendship changes retain focus, suppress repeats and recover after failur
   });
   await remove.click();
   await expect(add).toHaveAttribute("aria-busy", "false");
-  await expect(page.getByText("Mutual friends", { exact: true })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByText("You added each other", { exact: true }),
+  ).toHaveCount(0);
   releaseProfile();
   await expect(
     page.getByText("Profile refresh interrupted.", { exact: true }),
