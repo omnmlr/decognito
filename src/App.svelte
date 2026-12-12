@@ -1622,7 +1622,9 @@
                   </small>
                 </div>
               </div>
-              {#if profile.bio}<p class="profile-bio">{profile.bio}</p>{/if}
+              {#if profile.bio}<p class="profile-bio" dir="auto">
+                  {profile.bio}
+                </p>{/if}
               <div class="profile-stats">
                 <span>
                   Added by {profile.friends}

@@ -839,6 +839,11 @@ svg {
 .post-card h1 {
   font-size: clamp(24px, 3vw, 41px);
 }
+/* A writer can switch languages between paragraphs without changing the controls. */
+.post-body,
+.context p {
+  unicode-bidi: plaintext;
+}
 .post-body {
   margin-top: 1px;
   color: var(--muted);
@@ -878,7 +883,6 @@ svg {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;
   overflow: hidden;
-  unicode-bidi: plaintext;
 }
 .post-card.full .post-body {
   color: var(--text);

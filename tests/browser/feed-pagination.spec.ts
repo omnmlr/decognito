@@ -783,3 +783,100 @@ for (const fallback of [false, true]) {
     ).toBeGreaterThan(6);
   });
 }
+
+test("opening a bilingual post keeps paragraph punctuation and profile actions in reach", async ({
+  page,
+}) => {
+  const bio = "א" + "\n".repeat(158) + "ב";
+  const rightFirst = "שלום.\nHello.";
+  const leftFirst = "Hello.\nשלום.";
+  const topic = {
+    ...post("reading", "Question"),
+    title: "2026: מה קוראים השנה?",
+    body: rightFirst,
+    context: leftFirst,
+    replies: 1,
+  };
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [topic], next: false } }),
+  );
+  await page.route("**/api/v1/posts/reading", (route) =>
+    route.fulfill({ json: { post: topic } }),
+  );
+  await page.route("**/api/v1/posts/reading/replies**", (route) =>
+    route.fulfill({
+      json: {
+        replies: [
+          {
+            id: "one",
+            author: topic.author,
+            body: leftFirst,
+            parent: null,
+            createdAt: topic.createdAt,
+            editedAt: null,
+          },
+        ],
+        next: false,
+      },
+    }),
+  );
+  await page.route("**/api/v1/people/page-tester", (route) =>
+    route.fulfill({
+      json: {
+        person: {
+          username: topic.author,
+          bio,
+          joined: 0,
+          posts: 1,
+          friends: 0,
+          upvotes: null,
+          added: false,
+          blocked: false,
+          mutual: false,
+          channels: [],
+        },
+      },
+    }),
+  );
+  const paragraphs = async (selector: string, text: string) => {
+    const block = page.locator(selector);
+    await expect(block).toHaveJSProperty("innerText", text);
+    // The final period sits to the left of the preceding Hebrew letter,
+    // but to the right of the English one, regardless of paragraph order.
+    const leftOfLetter = await block.evaluate((el) => {
+      const node = el.firstChild!;
+      const range = document.createRange();
+      function x(i: number) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        return range.getBoundingClientRect().left;
+      }
+      return Array.from(
+        node.textContent!.matchAll(/\./g),
+        ({ index }) => x(index) < x(index - 1),
+      );
+    });
+    expect(leftOfLetter).toEqual(
+      text === rightFirst ? [true, false] : [false, true],
+    );
+  };
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/discussions?view=latest");
+  await paragraphs(".post-body", rightFirst);
+  await page.getByRole("link", { name: topic.title }).press("Enter");
+  const title = page.getByRole("heading", { name: topic.title, level: 1 });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS("direction", "rtl");
+  await paragraphs(".post-body", rightFirst);
+  await page.getByRole("button", { name: "From the author" }).press("Enter");
+  await paragraphs(".context p", leftFirst);
+  await paragraphs(".reply > p", leftFirst);
+  await page.locator(".post-card .post-author").press("Enter");
+  const profile = page.locator(".profile-bio");
+  await expect(profile).toHaveJSProperty("textContent", bio);
+  await expect(profile).toHaveCSS("direction", "rtl");
+  // Hard breaks must not put the Block control several screens away.
+  await expect(
+    page.getByRole("button", { name: "Block", exact: true }),
+  ).toBeInViewport();
+});
