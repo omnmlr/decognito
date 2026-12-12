@@ -35,7 +35,7 @@ for (const mode of ["fails", "is delayed"] as const) {
       await page.getByRole("link", { name: "Settings", exact: true }).click();
       await expect(page).toHaveURL(/\/settings$/);
       await expect(
-        page.getByRole("heading", { name: "Appearance", exact: true }),
+        page.getByRole("heading", { name: "Preferences", exact: true }),
       ).toBeVisible();
     } finally {
       release.resolve();

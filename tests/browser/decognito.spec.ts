@@ -122,7 +122,9 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await expect(
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
-  await expect(visitor.getByText("1 upvotes", { exact: true })).toBeVisible();
+  await expect(
+    visitor.getByText("Profile score 1", { exact: true }),
+  ).toBeVisible();
   const origin = new URL(url).origin;
   const privacy = await page.request.put(
     origin + "/api/v1/me/profile-privacy",
@@ -137,7 +139,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
     visitor.getByRole("heading", { name: "@7-mobile-tester" }),
   ).toBeVisible();
   await expect(
-    visitor.locator(".profile-stats").getByText(/upvotes/),
+    visitor.locator(".profile-stats").getByText(/Profile score|upvotes/),
   ).toHaveCount(0);
   await visitor.close();
   await page.goto("/settings");
@@ -467,10 +469,10 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
     await page.goto("/@journey-author");
     const add = page.getByRole("button", { name: "Add friend", exact: true });
     await add.click();
-    const mutual = page.getByText("Mutual friends", { exact: true });
+    const mutual = page.getByText("You added each other", { exact: true });
     await expect(mutual).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Mutual friends" }),
+      page.getByRole("button", { name: "You added each other" }),
     ).toHaveCount(0);
     const remove = page.getByRole("button", {
       name: "Remove friend",
