@@ -873,6 +873,40 @@ test("More replies hands keyboard focus to a newly arrived target, never the foo
 
 test.describe("reading another page", () => {
   test.use({ hasTouch: true });
+  for (const input of ["tap", "keyboard"])
+    test(`the receipt keeps the correct cue as Load becomes View by ${input}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 640 });
+      const { publish, view, child, reads } = await pagedThread(page, 2);
+      await publish(1);
+      const load = page.getByRole("button", {
+        name: "Load more replies",
+        exact: true,
+      });
+      await page.keyboard.press("Tab");
+      await expect(load).toBeFocused();
+      await expect(load).toHaveCSS("outline-width", "2px");
+      if (input === "tap") await load.tap();
+      else await page.keyboard.press("Enter");
+      await expect(view).toBeFocused();
+      if (input === "tap") {
+        await expect(view).toHaveCSS("outline-style", "none");
+        await expect(view).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await view.tap();
+      } else {
+        await expect(view).toHaveCSS("outline-width", "2px");
+        await page.keyboard.press("Enter");
+      }
+      await expect(child).toBeFocused();
+      expect(
+        await child.evaluate(
+          (el) => getComputedStyle(el, "::after").content !== "none",
+        ),
+      ).toBe(input === "keyboard");
+      expect(reads).toEqual([1, 1, 2]);
+    });
+
   test("a click or tap on the focused More button does not transfer a keyboard cue", async ({
     page,
   }) => {

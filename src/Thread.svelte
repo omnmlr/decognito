@@ -410,7 +410,14 @@
     );
   }
 
-  function followPublication(event: MouseEvent) {
+  function followPublication(
+    event: MouseEvent & { currentTarget: HTMLButtonElement },
+  ) {
+    // This same button can become View reply when the receipt arrives.
+    event.currentTarget.toggleAttribute(
+      "data-pointer-focus",
+      pointerClick(event),
+    );
     if (busy || loadingReplies || !postedId) return;
     if (!canView) {
       if (next) void load(id, page + 1, "posted");
@@ -744,9 +751,10 @@
     <small class="muted" role="status">Reply posted.</small>
     {#if !busy && (canView || next)}
       <button
-        class="text-button"
+        class="text-button reply-more"
         aria-disabled={loadingReplies}
         aria-busy={loadingReplies}
+        onpointerdown={pointAction}
         onclick={followPublication}
       >
         {canView ? "View reply" : "Load more replies"}
@@ -1108,6 +1116,7 @@
   /* Indicate the action, not the entire quotation or its touch target.
      Leave the regular high-contrast outline intact in forced colors. */
   @media (forced-colors: none) {
+    .text-button.reply-more:hover,
     .branch-toggle:hover,
     .return-reply:hover {
       background: none;
