@@ -304,7 +304,8 @@ svg {
 .site-header-inner {
   min-height: 64px;
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  /* Keep navigation in place while the account slot is unresolved. */
+  grid-template-columns: 1fr auto minmax(44px, auto);
   align-items: center;
   gap: 22px;
 }
