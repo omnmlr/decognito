@@ -2,6 +2,8 @@
 
 Frontend compatibility note for the deployment owner, December 12, 2026. Reviewed against Decognito [40a8c54](https://github.com/omnmlr/decognito/commit/40a8c54c194765985827f51d34fafd05323e6311) and AWS documentation. This is an assessment, not a cloud configuration or deployment test.
 
+**Scope:** This page covers classic Amplify Hosting. For the separate Gen 3 service, see [competition routing, privacy and evidence](aws-amplify-competition.md).
+
 ## Keep the existing frontend
 
 Decognito is a Vite-built Svelte single-page application, not a SvelteKit server. The static artifact is `dist/` from `npm ci` and `npm run build`, using the lockfile and the repository’s Node range (`>=24.22.0 <25` at this revision). No Amplify SDK, authentication migration, database client or provider-specific frontend dependency is required to evaluate that artifact.
