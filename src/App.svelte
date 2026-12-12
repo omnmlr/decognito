@@ -196,6 +196,7 @@
       const viewer = await request<{ account: Account | null }>("/me");
       if (revision !== sessionRevision) return;
       account = viewer.account;
+      restoreLatestFilters();
       signedOutKnown = viewer.account === null;
       ready = true;
     } catch (cause) {
@@ -402,6 +403,43 @@
     }
   }
 
+  function rememberLatestFilters() {
+    if (!home || view !== "latest" || !account?.feedEnabled) return;
+    try {
+      const entry = history.state;
+      if (entry != null && Object.getPrototypeOf(entry) !== Object.prototype)
+        return;
+      history.replaceState(
+        { ...entry, latestFilters: { type, status, sort, open: filtersOpen } },
+        "",
+      );
+    } catch {
+      // Filtering still works if the browser declines a history update.
+    }
+  }
+
+  // Restore only view intent before the ordinary page-one request. Never
+  // replay cards, viewer permissions or a previous pagination depth.
+  function restoreLatestFilters() {
+    if (!home || view !== "latest" || !account?.feedEnabled) return;
+    let saved;
+    try {
+      saved = history.state?.latestFilters;
+    } catch {
+      // Use the default filters when history is unavailable.
+    }
+    const valid =
+      saved &&
+      (saved.type === "" || postTypes.includes(saved.type)) &&
+      ["", "solved", "unanswered"].includes(saved.status) &&
+      ["", "recent", "popular"].includes(saved.sort) &&
+      typeof saved.open === "boolean";
+    type = valid ? saved.type : "";
+    status = valid ? saved.status : "";
+    sort = valid ? saved.sort : "";
+    filtersOpen = valid ? saved.open : false;
+  }
+
   function updateLocation(fromCard = false) {
     // Browser Back can change the route without firing the dialog's Cancel.
     // Invalidate this confirmation even if Forward returns to the same URL.
@@ -470,6 +508,14 @@
       return;
     }
     const from = document.activeElement;
+    // A native skip link creates an entry without copying our view intent.
+    // Snapshot it only when actually leaving the filtered view.
+    if (
+      location.hash === "#main" &&
+      url !== location.pathname + location.search &&
+      history.state === null
+    )
+      rememberLatestFilters();
     history.pushState({}, "", url);
     const discussionNavigation =
       location.pathname.startsWith("/p/") &&
@@ -481,7 +527,12 @@
     pendingSearchFocus =
       shouldFocus && location.pathname === "/discover" ? { from } : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
+    // Home tabs share live filters. Latest can inherit a selection without
+    // the reader ever touching a control on that entry.
+    const fromOtherTab = home && view !== "latest";
     updateLocation(fromCard);
+    if (fromOtherTab && (type || status || sort || filtersOpen))
+      rememberLatestFilters();
     if (!location.hash) window.scrollTo(0, 0);
     if (discussionNavigation || location.hash)
       void tick().then(() => {
@@ -876,9 +927,12 @@
       cancelSearchFocus();
   }}
   onpopstate={() => {
+    const wasLatest = home && view === "latest";
     cancelSearchFocus();
     pendingDiscussionFocus = null;
     updateLocation();
+    // Fragment-only traversal within Latest should only move browser focus.
+    if (!wasLatest) restoreLatestFilters();
   }}
   onkeydown={(event) => {
     if (event.key === "Escape") {
@@ -1005,7 +1059,7 @@
 
 {#snippet filters()}
   {#if filtersOpen}
-    <div class="filter-panel">
+    <div class="filter-panel" onchange={rememberLatestFilters}>
       <label>
         Post type <select bind:value={type}>
           <option value="">All types</option>{#each postTypes as item}<option>
@@ -1150,7 +1204,10 @@
               aria-label="Filter posts"
               title="Filter posts"
               aria-expanded={filtersOpen}
-              onclick={() => (filtersOpen = !filtersOpen)}
+              onclick={() => {
+                filtersOpen = !filtersOpen;
+                rememberLatestFilters();
+              }}
             >
               <SlidersHorizontal size={18} />
             </button>
