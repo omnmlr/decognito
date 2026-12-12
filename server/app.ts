@@ -170,6 +170,19 @@ export function createApp(
     "SELECT 1 FROM posts WHERE id = ? AND author = ?",
   );
 
+  // Both callers hold the authorized write transaction. Detach only the
+  // selected threads so SQLite cascades from each post directly to its replies
+  // without recursing through every generation of the reply tree.
+  function deleteOwnedPosts(owner: string, postId: string | null) {
+    const scope = postId === null ? "author = ?" : "author = ? AND id = ?";
+    const keys = postId === null ? [owner] : [owner, postId];
+    db.prepare(
+      `UPDATE replies SET parent = NULL WHERE parent IS NOT NULL
+       AND post IN (SELECT id FROM posts WHERE ${scope})`,
+    ).run(...keys);
+    db.prepare(`DELETE FROM posts WHERE ${scope}`).run(...keys);
+  }
+
   function activeCredential(identity: string) {
     return row<Credential>(
       db,
@@ -477,7 +490,7 @@ export function createApp(
       db.prepare("DELETE FROM post_requests WHERE author = ?").run(viewer.id);
       db.prepare("DELETE FROM reply_requests WHERE author = ?").run(viewer.id);
       db.prepare("DELETE FROM reports WHERE reporter = ?").run(viewer.id);
-      db.prepare("DELETE FROM posts WHERE author = ?").run(viewer.id);
+      deleteOwnedPosts(viewer.id, null);
       db.prepare(
         "UPDATE replies SET body = '', deleted_at = ? WHERE author = ? AND deleted_at IS NULL",
       ).run(now(), viewer.id);
@@ -750,10 +763,7 @@ export function createApp(
       const match = visiblePost(c, viewer);
       if (!postOwnedBy.get(match.id, viewer.id))
         fail(403, "You can only delete your own posts.");
-      db.prepare("DELETE FROM posts WHERE id = ? AND author = ?").run(
-        match.id,
-        viewer.id,
-      );
+      deleteOwnedPosts(viewer.id, match.id);
       return c.json({ ok: true });
     }),
   );
