@@ -49,7 +49,7 @@ Against parent `84dc08a`, 432 comparisons across 780 synthetic posts, three view
 
 ## Ordinary Interests: deep-page query cost
 
-These are historical measurements for the deep-page change. For the current first-page plan, parent and reproduction commands, see [the separate first-page results](interests-first-page.md). Use the comparison script from the corresponding historical checkout when reproducing the earlier results below.
+These are historical measurements for the deep-page change. The [current continuation comparison](interests-continuation.md) applies the page-one plan to later pages. For the current first-page plan, parent and reproduction commands, see [the separate first-page results](interests-first-page.md). Use the comparison script from the corresponding historical checkout when reproducing the earlier results below.
 
 Ordinary signed-in Interests still uses the same ranking, filters, 600-post candidate pool, tie order, 15-post page and one-post lookahead. Starting on page two, it selects the page's post IDs and ranking values in one SQLite statement before hydrating full post fields. That keeps the reply-count projection and second ballot aggregation out of rows skipped by OFFSET. Selection predicates (including an explicit Unanswered filter) can still require their own reply lookups. The change introduces no cache, schema migration, recommendation signal or collection. It does not stabilize pages across independent requests. Page one, guests, text search, author/channel filters, explicit sorts, other feeds and the preview keep their prior queries.
 

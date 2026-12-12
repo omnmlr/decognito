@@ -61,7 +61,7 @@ try {
     optimizedStatements = 0;
   const prepare = db.prepare.bind(db);
   let seen: string[] = [];
-  // Every DTO must match. Only the signed-in first Interests page SQL may change; check that
+  // Every DTO must match. Only signed-in Interests continuation SQL may change; check that
   // every other executed statement remains identical modulo whitespace.
   db.prepare = (sql: string) => {
     seen.push(sql.replace(/\s+/g, ""));
@@ -94,7 +94,7 @@ try {
             assert.ok(
               viewer &&
                 view === "interests" &&
-                page === 1 &&
+                page > 1 &&
                 !filters.sort &&
                 !filters.author &&
                 !filters.q &&
@@ -103,14 +103,14 @@ try {
             assert.ok(
               idx === 0 &&
                 sql.startsWith("WITHpageAS(") &&
-                before[idx]?.startsWith("SELECTp.id,"),
+                before[idx]?.startsWith("WITHpageASMATERIALIZED("),
             );
             optimizedStatements++;
           }
           comparisons++;
           statements += seen.length;
         }
-  assert.equal(optimizedStatements, 8);
+  assert.equal(optimizedStatements, 24);
   db.prepare = prepare;
   // Keep the original 432-way grid comparable. Separately exercise live
   // changes and clocks at both ends of the window against the same parent.
@@ -142,12 +142,14 @@ try {
           { status: "unanswered" },
           { type: "Question", status: "unanswered" },
         ]) {
-          const filters = feedQuery.parse(extra);
-          assert.deepEqual(
-            feed(db, viewer, filters, now + elapsed),
-            previous(db, viewer, filters, now + elapsed),
-          );
-          edgeComparisons++;
+          for (const page of [1, 2, 3, 10, 20, 40, 50]) {
+            const filters = feedQuery.parse({ ...extra, page });
+            assert.deepEqual(
+              feed(db, viewer, filters, now + elapsed),
+              previous(db, viewer, filters, now + elapsed),
+            );
+            edgeComparisons++;
+          }
         }
   }
   console.log(

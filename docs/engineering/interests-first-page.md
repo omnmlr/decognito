@@ -35,9 +35,11 @@ Reference: `01be96bad378845c6be2d47c80727ac04eb97799`. Linux x64, Node 24.24.0, 
 
 ## Reproduce
 
-Run from the candidate. Use a separate **trusted** parent checkout: the harness imports its code. Install locked dependencies in both and keep the browser preview on loopback only.
+For this historical first-page comparison, run both the application and comparison scripts from `ac5247efead39ac5db8f54ded76ebf46893169a6` (the same #111 runtime and verification blobs). The newer [continuation comparison](interests-continuation.md) checks different statements against a different parent. Use a separate **trusted** parent checkout: the harness imports its code. Install locked dependencies in both and keep the browser preview on loopback only.
 
 ```sh
+git worktree add --detach ../interests-first ac5247efead39ac5db8f54ded76ebf46893169a6
+cd ../interests-first
 git worktree add --detach ../interests-parent 01be96bad378845c6be2d47c80727ac04eb97799
 npm ci --ignore-scripts
 (cd ../interests-parent && npm ci --ignore-scripts)
