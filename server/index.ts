@@ -81,6 +81,9 @@ function makeHttpApp(api: ReturnType<typeof createApp>) {
     // Response that does not inherit headers prepared before dispatch.
     await next();
     const headers = c.res.headers;
+    // Base-path misses outside /api/v1 do not run its cache middleware.
+    if (c.req.path === "/api" || c.req.path.startsWith("/api/"))
+      headers.set("Cache-Control", "no-store");
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("X-Robots-Tag", "noindex, nofollow");
     headers.set("Referrer-Policy", "no-referrer");
@@ -115,6 +118,17 @@ function makeHttpApp(api: ReturnType<typeof createApp>) {
   app.use("/third-party-notices.txt", serveStatic({ root: "./dist" }));
   app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
   app.get("*", (c) => {
+    // Reserved build paths are not SPA routes, even on a browser navigation.
+    if (
+      c.req.path === "/assets" ||
+      c.req.path.startsWith("/assets/") ||
+      c.req.path === "/brand" ||
+      c.req.path.startsWith("/brand/") ||
+      c.req.path === "/third-party-notices.txt"
+    ) {
+      c.header("Cache-Control", "no-store");
+      return c.notFound();
+    }
     if (development || !c.req.header("accept")?.includes("text/html"))
       return c.notFound();
     c.header("Cache-Control", "no-store");
