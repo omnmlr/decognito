@@ -141,6 +141,10 @@ summary {
   outline-offset: -2px;
 }
 @media (forced-colors: none) {
+  :is(input, textarea, select)[data-pointer-focus]:focus-within,
+  .auth-entry:has(input[data-pointer-focus]:focus) {
+    outline: none;
+  }
   :is(.button.subtle, .button.signature, .chip:not(.selected)):focus-visible {
     outline-offset: -1px;
   }

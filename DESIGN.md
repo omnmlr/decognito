@@ -36,7 +36,7 @@ Use a neutral charcoal canvas across the defining dark theme. Keep secondary sur
 
 The reference values come from the design brief. Dark primary text on canvas is 7.9:1, muted on canvas 5.5:1 and control outline on canvas 3.2:1. Treat decorative rules as visual separation only. Pair semantic colours with words or recognizable controls.
 
-Give each focused target one visible cue. Follow native keyboard focus with a 2 px ring, separated from filled actions. Draw over a field’s resting border, including after a tap, or mark only the active writing area within a shared editor. Password reveal owns its own ring instead of lighting up the whole field. Mark a focused heading with a short underline and a status destination with a leading rule. Keep native picker selection, pressed state and validation distinct, and use system colors in forced colors.
+Give each keyboard target one visible cue. Use a 2 px ring, separated from filled actions. Draw over an input’s resting border, or use a 2 px leading rule for the active writing area in a shared editor. Password reveal owns its own ring instead of lighting up the whole field. For a direct click or tap, let the caret and selection indicate the active field without another frame or rule. Apply that restraint only to the targeted field, not the rest of the page. Restore the cue for keyboard navigation, shortcuts and keyboard-initiated focus transfers. Mark a focused heading with a short underline and a status destination with a leading rule. Keep native picker selection, pressed state and validation distinct. In forced colors, keep the focus cue even after a tap and use system colors.
 
 ## Type
 
@@ -103,6 +103,14 @@ Flatten the preview chrome from the visual references. Use neutral charcoal with
 Public reading retains Interests, Friends, World and Latest with Saved as its own view. Put direct vote actions and native reaction chips on both cards and replies. Keep deeper branches readable with a bounded indent and an expandable continuation. Copy the canonical discussion link rather than the current feed address. Keep the same neutral @nobody avatar in posts, replies and author tools.
 
 Desktop Chats can use up to 1760 px with a 248–350 px list and natural bubbles. Short threads start closer to the header on desktop. Remove the global tabs in conversation. Keep the mobile tabs fixed to the browser viewport while scrolling and tuck them away while editing text. Use the browser viewport’s safe-area and keyboard behavior together with the accessible focus order. See the [final review checklist](https://github.com/omnmlr/decognito/blob/2327ec836a4f43d48aa209045b34fb34c3802653/design/exploration/FINAL-REVIEW.md).
+
+## Reading public replies
+
+Keep a root reply’s author, text and actions in place while its branch folds. Use a separate disclosure button, not the prose or the connector, so selection and touch scrolling stay safe. Count live descendants in the pages this viewer has opened, excluding deleted placeholders. Say “loaded” while more pages remain. Do not infer an absent author or the reason an original reply is unavailable.
+
+Connect nearby replies with inset authors and curved joins. Cap the indent after three levels on wide screens and two on phones. For later siblings and deeper replies, show a short excerpt with the public byline and a way to visit that exact parent and return. Use the same reference when choosing a reply target. Keep anonymous bylines unlinked. Reveal the destination’s ancestors for deep links, return actions and confirmed publications without reopening unrelated branches.
+
+Keep keyboard focus on a branch toggle through collapse and expansion. After the reader requests another page, focus the newly arrived target, first new reply or relevant visible disclosure only if the reader still owns the request’s focus. Offer **View reply** only when the confirmed receipt matches a visible reply in the loaded pages. Never scan more pages automatically to find it.
 
 ## Reply editing
 

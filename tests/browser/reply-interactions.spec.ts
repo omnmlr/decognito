@@ -331,3 +331,114 @@ test("reply reactions stay clear of the bottom bar and preserve keyboard focus",
   await expect(choices).toHaveCount(0);
   expect(writes).toEqual([]);
 });
+
+test("guests can fold a branch, follow a public excerpt and return without a write", async ({
+  page,
+}) => {
+  const { replies, writes } = await fixture(page, false);
+  const first = replies[0]!;
+  replies.push(
+    {
+      ...first,
+      id: "branch",
+      parent: first.id,
+      body: "The morning timetable.",
+    },
+    { ...first, id: "child", parent: "branch", body: "The evening timetable." },
+    { ...first, id: "leaf", parent: "child", body: "Friday works for me." },
+    { ...first, id: "sibling", parent: first.id, body: "Only Sundays here." },
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/p/thread");
+  const root = page.locator("#reply-other");
+  const leaf = page.locator("#reply-leaf");
+  const fold = root.getByRole("button", {
+    name: "Hide 4 replies in @river’s thread",
+  });
+  const nested = page.locator("#reply-branch [aria-expanded]");
+  await nested.press("Enter");
+  await expect(nested).toBeFocused();
+  await expect(leaf).toBeHidden();
+  await expect(page.locator("#reply-sibling")).toBeVisible();
+  await fold.press("Enter");
+  const open = root.getByRole("button", {
+    name: "Show 4 replies in @river’s thread",
+  });
+  await expect(open).toBeFocused();
+  await expect(page.locator("#reply-sibling")).toBeHidden();
+  await expect(page.locator("#reply-own")).toBeVisible();
+  await open.press("Space");
+  await expect(fold).toBeFocused();
+  await expect(leaf).toBeHidden();
+  await fold.press("Space");
+  await page.evaluate(() => {
+    location.hash = "reply-leaf";
+  });
+  await expect(leaf).toBeFocused();
+  await expect(leaf).toBeInViewport();
+  await expect(nested).toHaveAttribute("aria-expanded", "true");
+  await leaf
+    .getByRole("button", { name: /In reply to @river The evening timetable/ })
+    .press("Enter");
+  const child = page.locator("#reply-child");
+  await expect(child).toBeFocused();
+  await child.getByRole("button", { name: /Hide 1 reply/ }).press("Enter");
+  await expect(leaf).toBeHidden();
+  await child.getByRole("button", { name: "Back to reply" }).press("Enter");
+  await expect(leaf).toBeFocused();
+  await expect(leaf).toBeInViewport();
+  expect(writes).toEqual([]);
+});
+
+test("long parent excerpts stay short; a small owner's score never displaces editing", async ({
+  page,
+}) => {
+  const { replies } = await fixture(page);
+  const root = replies[0]!,
+    owner = replies[1]!;
+  const long = "Friday at dusk.\n\n" + "🌕".repeat(990);
+  replies.push(
+    { ...root, id: "long", parent: root.id, body: long },
+    { ...owner, id: "mine", parent: "long" },
+    { ...owner, id: "another", parent: "long" },
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/p/thread");
+  const origin = page.locator("#reply-another .reply-origin");
+  await expect(origin).toContainText("Friday at dusk. 🌕");
+  const text = await origin.innerText();
+  expect(text).toContain("…");
+  expect(text).not.toContain("�");
+  expect(Array.from(text).length).toBeLessThan(130);
+  await origin.press("Enter");
+  await expect(page.locator("#reply-long")).toBeFocused();
+  await expect(page.locator("#reply-long header")).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Back to reply" }),
+  ).toBeInViewport();
+  await page
+    .locator("#reply-long")
+    .getByRole("button", { name: "Reply", exact: true })
+    .press("Enter");
+  const preview = page.locator(".target-preview");
+  expect(Array.from(await preview.innerText()).length).toBeLessThan(130);
+  await preview.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Back to draft" }),
+  ).toBeInViewport();
+  await expect(page.locator("#reply-long > p")).toHaveText(long);
+  const tools = page.locator("#reply-mine .reply-tools");
+  await expect(
+    tools.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeVisible();
+  await expect(
+    tools.getByRole("button", { name: "Delete", exact: true }),
+  ).toBeVisible();
+  for (const width of [320, 375, 380, 381, 390, 412, 413, 430]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect(
+      (await tools.boundingBox())?.height,
+      "owner actions at " + width + "px",
+    ).toBeLessThan(50);
+  }
+});
