@@ -16,6 +16,7 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../server/db.ts";
+import { layoutDigest, reviewedLayout } from "./recovery-schema.ts";
 
 const maxBytes = 16 * 1024 * 1024; // Same envelope as the offline rehearsal.
 const finalName = "candidate.sqlite";
@@ -81,15 +82,6 @@ function checkPaths(source: string, dest: string, uid: number) {
   requireCondition(readdirSync(dest).length === 0, inputs);
 }
 
-function schema(db: DatabaseSync) {
-  return JSON.stringify(
-    db
-      .prepare(
-        "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
-      )
-      .all(),
-  );
-}
 function checkShape(db: DatabaseSync, expected: string) {
   const pageSize = db.prepare("PRAGMA page_size").get()?.page_size;
   const count = db.prepare("PRAGMA page_count").get()?.page_count;
@@ -99,7 +91,7 @@ function checkShape(db: DatabaseSync, expected: string) {
       count > 0 &&
       count * pageSize <= maxBytes &&
       db.prepare("PRAGMA user_version").get()?.user_version === 7 &&
-      schema(db) === expected,
+      layoutDigest(db) === expected,
     layout,
   );
   return count * pageSize;
@@ -153,7 +145,8 @@ async function capture(source: string, dest: string, dryRun: boolean) {
     reference.prepare("PRAGMA user_version").get()?.user_version === 7,
     layout,
   );
-  const expected = schema(reference);
+  const expected = reviewedLayout(7);
+  requireCondition(layoutDigest(reference) === expected, layout);
   const stage = join(dest, pendingName);
   const image = join(stage, finalName);
   let ownsStage = false;
