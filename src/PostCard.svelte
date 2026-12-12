@@ -343,6 +343,13 @@
     right: 0;
     translate: min(0px, 100% - 100cqi);
   }
+  @media (forced-colors: active) {
+    .reactions .chip[aria-pressed="true"] {
+      /* Trade padding for the extra border so selection never moves a target. */
+      border: 3px double currentColor;
+      padding: 2px 6px;
+    }
+  }
   .post-reply-count > span {
     font-variant-numeric: tabular-nums;
     text-align: center;
