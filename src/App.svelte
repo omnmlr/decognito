@@ -275,6 +275,15 @@
     },
     signal: AbortSignal,
   ) {
+    const anchor = pendingReturn;
+    if (anchor)
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (pendingReturn === anchor) cancelReturn();
+        },
+        { once: true },
+      );
     loading = true;
     error = "";
     page = 1;
@@ -378,6 +387,8 @@
       if (!signal.aborted) {
         loading = false;
         await tick();
+        if (anchor && !signal.aborted)
+          requestAnimationFrame(() => restoreTitle(anchor, signal));
         if (
           !signal.aborted &&
           !focusDiscussion(error ? "discussion-error" : undefined)
@@ -508,6 +519,59 @@
     if (accountMenu) accountMenu.open = false;
   }
 
+  // A single same-document round trip, never a stored position or card.
+  type LatestAnchor = {
+    path: string;
+    top: number;
+    keyboard: boolean;
+    session: number;
+    filters: string;
+  };
+  let latestOrigin: LatestAnchor | undefined;
+  let pendingReturn: LatestAnchor | undefined;
+
+  function latestIntent() {
+    return home &&
+      location.search === "?view=latest" &&
+      !location.hash &&
+      account?.feedEnabled
+      ? JSON.stringify([type, status, sort, filtersOpen])
+      : "";
+  }
+
+  function cancelReturn() {
+    pendingReturn = undefined;
+  }
+
+  function restoreTitle(anchor: LatestAnchor, signal: AbortSignal) {
+    if (pendingReturn !== anchor) return;
+    cancelReturn();
+    if (
+      signal.aborted ||
+      error ||
+      document.hidden ||
+      page !== 1 ||
+      anchor.session !== sessionRevision ||
+      latestIntent() !== anchor.filters ||
+      document.activeElement !== document.body
+    )
+      return;
+    const title = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>("article.post-card h2 a"),
+    ).find((link) => link.pathname === anchor.path);
+    if (!title) return;
+    const rect = title.getBoundingClientRect();
+    const padding = getComputedStyle(document.documentElement);
+    const min = parseFloat(padding.scrollPaddingTop) || 8;
+    const max =
+      innerHeight -
+      (parseFloat(padding.scrollPaddingBottom) || 8) -
+      rect.height;
+    const top = Math.max(min, Math.min(max, anchor.top));
+    window.scrollBy(0, rect.top - top);
+    if (anchor.keyboard) title.focus({ preventScroll: true });
+  }
+
   function focusDiscussion(fallback?: string) {
     const pending = pendingDiscussionFocus;
     if (!pending || pending.href !== location.href) return false;
@@ -526,6 +590,8 @@
   }
 
   function navigate(url: string, fromCard = false) {
+    latestOrigin = undefined;
+    cancelReturn();
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
@@ -594,10 +660,30 @@
     )
       return;
     event.preventDefault();
+    const filters = latestIntent();
+    const origin =
+      filters &&
+      !loading &&
+      !link.hash &&
+      !link.search &&
+      link.matches("article.post-card h2 a") &&
+      link.pathname.startsWith("/p/")
+        ? {
+            path: link.pathname,
+            top: link.getBoundingClientRect().top,
+            // Firefox reports detail=1 on Enter, with an empty pointer type.
+            keyboard:
+              event.detail === 0 ||
+              ("pointerType" in event && event.pointerType === ""),
+            session: sessionRevision,
+            filters,
+          }
+        : undefined;
     navigate(
       link.pathname + link.search + link.hash,
       Boolean(link.closest("article.post-card")),
     );
+    latestOrigin = origin;
   }
 
   function setTheme(next: string) {
@@ -940,7 +1026,14 @@
 </svelte:head>
 <svelte:window
   onclick={intercept}
+  onpointerdown={cancelReturn}
+  onwheel={cancelReturn}
+  onpagehide={() => {
+    latestOrigin = undefined;
+    cancelReturn();
+  }}
   onfocusin={(event) => {
+    if (event.target !== document.body) cancelReturn();
     // A reader may move away and back before results arrive. Remember the
     // transfer; comparing only the final active element would lose that intent.
     if (
@@ -952,14 +1045,20 @@
       cancelSearchFocus();
   }}
   onpopstate={() => {
+    const origin = latestOrigin;
+    latestOrigin = undefined;
+    cancelReturn();
+    const returning = origin && path === origin.path && thread?.id === postId;
     const wasLatest = home && view === "latest";
     cancelSearchFocus();
     pendingDiscussionFocus = null;
     updateLocation();
     // Fragment-only traversal within Latest should only move browser focus.
     if (!wasLatest) restoreLatestFilters();
+    if (returning && latestIntent() === origin.filters) pendingReturn = origin;
   }}
   onkeydown={(event) => {
+    cancelReturn();
     if (event.key === "Escape") {
       const activeMenu = document.activeElement?.closest<HTMLDetailsElement>(
         "details[data-dismissable][open]",
