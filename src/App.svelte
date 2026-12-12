@@ -678,6 +678,32 @@
       });
   }
 
+  // Editable controls also match :focus-visible after a click or tap.
+  // Mark only the field directly targeted, not every subsequent focus.
+  function pointField(event: PointerEvent) {
+    cancelReturn();
+    if (
+      !event.isPrimary ||
+      event.button !== 0 ||
+      !(event.target instanceof Element)
+    )
+      return;
+    const field =
+      event.target.closest("input, textarea, select, button") ??
+      event.target.closest("label")?.control;
+    if (
+      field?.matches(
+        "textarea, select, input:not([type=checkbox], [type=radio])",
+      )
+    )
+      field.setAttribute("data-pointer-focus", "");
+  }
+
+  function clearPointedField(event: Event) {
+    if (event.target instanceof Element)
+      event.target.removeAttribute("data-pointer-focus");
+  }
+
   function intercept(event: MouseEvent) {
     if (event.target instanceof Element) {
       for (const menu of document.querySelectorAll<HTMLDetailsElement>(
@@ -1085,7 +1111,9 @@
 </svelte:head>
 <svelte:window
   onclick={intercept}
-  onpointerdown={cancelReturn}
+  onpointerdown={pointField}
+  onpointercancel={clearPointedField}
+  onfocusout={clearPointedField}
   onwheel={cancelReturn}
   onpagehide={() => {
     latestOrigin = undefined;
@@ -1118,6 +1146,12 @@
   }}
   onkeydown={(event) => {
     cancelReturn();
+    // Tab can move between native date segments without blurring the input.
+    // It can also follow a cancelled tap on a label.
+    if (event.key === "Tab")
+      document
+        .querySelectorAll("[data-pointer-focus]")
+        .forEach((field) => field.removeAttribute("data-pointer-focus"));
     if (event.key === "Escape") {
       const activeMenu = document.activeElement?.closest<HTMLDetailsElement>(
         "details[data-dismissable][open], details.inline-discovery[open]",
@@ -1143,7 +1177,10 @@
       // The shortcut starts typing, unlike a link to the Search page.
       // Focus as soon as the field mounts, without waiting for results.
       cancelSearchFocus();
-      void tick().then(() => searchBox?.focus());
+      void tick().then(() => {
+        searchBox?.removeAttribute("data-pointer-focus");
+        searchBox?.focus();
+      });
     }
   }}
 />
