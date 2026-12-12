@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function discovery(page: Page) {
+async function discovery(page: Page, failFirst = true) {
   let attempts = 0;
   const pending = new Map<number, () => void>();
   let failNext = false;
@@ -23,7 +23,7 @@ async function discovery(page: Page) {
       return route.fulfill({ json: { channels: [] } });
     if (path.endsWith("/people")) {
       attempts++;
-      if (attempts === 1)
+      if (attempts === 1 && failFirst)
         return route.fulfill({
           status: 503,
           json: { error: "Search is temporarily unavailable." },
@@ -179,3 +179,172 @@ test("a new query replaces pending recovery without revealing the old result", a
   await expect(search).toHaveValue("lake");
   expect(new URL(page.url()).search).toBe("?q=lake");
 });
+
+for (const action of [
+  "unchanged",
+  "typing",
+  "filter",
+  "returning",
+  "composing",
+  "back",
+] as const) {
+  test(`pending ordinary search respects ${action} focus on a narrow screen`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = await discovery(page);
+    await page.goto("/discover?q=first");
+    await expect(page.getByRole("alert")).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search Decognito" });
+    const heading = page.getByRole("heading", { name: "Search", exact: true });
+    const filter = page.getByRole("button", { name: "Filter discussions" });
+    await search.fill("river");
+    await search.press("Enter");
+    await expect.poll(fixture.attempts).toBe(2);
+    if (action === "typing") await search.press("x");
+    if (action === "filter") {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expect(filter).toBeFocused();
+    }
+    let afterReturning = "";
+    if (action === "returning") {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(search).toBeFocused();
+      afterReturning = await search.evaluate(
+        (input: HTMLInputElement) =>
+          input.value.slice(0, input.selectionStart ?? 0) +
+          "y" +
+          input.value.slice(input.selectionEnd ?? input.value.length),
+      );
+    }
+    if (action === "composing")
+      await search.dispatchEvent("compositionstart", { data: "" });
+    if (action === "back") {
+      await page.goBack();
+      await expect.poll(fixture.attempts).toBe(3);
+      await search.fill("unsubmitted after Back");
+      fixture.release(3);
+    }
+    fixture.release(2);
+    await expect(
+      page.getByRole("heading", { name: "People", exact: true }),
+    ).toBeVisible();
+    if (action === "unchanged") await expect(heading).toBeFocused();
+    else if (action === "filter") await expect(filter).toBeFocused();
+    else {
+      await expect(search).toBeFocused();
+      if (action !== "composing") {
+        await page.keyboard.type("y");
+        await expect(search).toHaveValue(
+          action === "typing"
+            ? "riverxy"
+            : action === "returning"
+              ? afterReturning
+              : "unsubmitted after Backy",
+        );
+      }
+    }
+    expect(new URL(page.url()).search).toBe(
+      action === "back" ? "?q=first" : "?q=river",
+    );
+  });
+}
+
+test.describe("touch search", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("a tap to place the caret keeps the field ready for the next character", async ({
+    page,
+  }) => {
+    const fixture = await discovery(page);
+    await page.goto("/discover?q=first");
+    await expect(page.getByRole("alert")).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search Decognito" });
+    await search.fill("river");
+    await page.getByRole("button", { name: "Search", exact: true }).tap();
+    await expect.poll(fixture.attempts).toBe(2);
+    await search.tap();
+    fixture.release(2);
+    await expect(
+      page.getByRole("heading", { name: "People", exact: true }),
+    ).toBeVisible();
+    await expect(search).toBeFocused();
+    const caret = await search.evaluate(
+      (input: HTMLInputElement) => input.selectionStart,
+    );
+    expect(caret).not.toBeNull();
+    await page.keyboard.type("x");
+    await expect(search).toHaveValue(
+      "river".slice(0, caret!) + "x" + "river".slice(caret!),
+    );
+    expect(new URL(page.url()).search).toBe("?q=river");
+  });
+});
+
+for (const edit of [true, false]) {
+  test(`entering Search from Chats ${edit ? "respects typing" : "focuses its heading"} after a slow initial lookup`, async ({
+    page,
+  }) => {
+    const fixture = await discovery(page, false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/messages");
+    const open = page.getByRole("link", { name: "Find a friend" });
+    await open.focus();
+    await open.press("Enter");
+    await expect.poll(fixture.attempts).toBe(1);
+    const search = page.getByRole("searchbox", { name: "Search Decognito" });
+    if (edit) await search.fill("next");
+    fixture.release(1);
+    await expect(
+      page.getByRole("heading", { name: "People", exact: true }),
+    ).toBeVisible();
+    if (!edit)
+      await expect(
+        page.getByRole("heading", { name: "Search", exact: true }),
+      ).toBeFocused();
+    else {
+      await expect(search).toBeFocused();
+      await page.keyboard.type(" query");
+      await expect(search).toHaveValue("next query");
+    }
+    expect(new URL(page.url()).search).toBe("");
+  });
+}
+
+for (const [key, start, end, edited] of [
+  ["ArrowLeft", 4, 4, "rivezr"],
+  ["Shift+ArrowLeft", 4, 5, "rivez"],
+  ["Home", 0, 0, "zriver"],
+  ["ControlOrMeta+a", 0, 5, "z"],
+] as const) {
+  test(`pending search keeps the keyboard selection after ${key}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = await discovery(page);
+    await page.goto("/discover?q=first");
+    await expect(page.getByRole("alert")).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search Decognito" });
+    const selection = () =>
+      search.evaluate((input: HTMLInputElement) => [
+        input.selectionStart,
+        input.selectionEnd,
+      ]);
+    await search.fill("river");
+    await search.press("Enter");
+    await expect.poll(fixture.attempts).toBe(2);
+    await page.keyboard.press(key);
+    expect(await selection()).toEqual([start, end]);
+    fixture.release();
+    await expect(
+      page.getByRole("heading", { name: "People", exact: true }),
+    ).toBeVisible();
+    await expect(search).toBeFocused();
+    expect(await selection()).toEqual([start, end]);
+    await page.keyboard.type("z");
+    await expect(search).toHaveValue(edited);
+    expect(new URL(page.url()).search).toBe("?q=river");
+    expect(fixture.attempts()).toBe(2);
+  });
+}

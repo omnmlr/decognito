@@ -100,6 +100,7 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
+  let pendingSearchFocus: { from: Element | null } | null = null;
   let focusAuthHeading = $state(false);
   let pendingDiscussionFocus: { href: string; from: Element | null } | null =
     null;
@@ -362,8 +363,15 @@
           if (location.hash)
             document.getElementById(location.hash.slice(1))?.scrollIntoView();
           else if (shouldFocus) {
-            mainHeading?.focus();
+            if (
+              !pendingSearchFocus ||
+              document.activeElement === pendingSearchFocus.from ||
+              (document.activeElement === document.body &&
+                !pendingSearchFocus.from?.isConnected)
+            )
+              mainHeading?.focus();
             shouldFocus = false;
+            pendingSearchFocus = null;
           }
         }
       }
@@ -443,6 +451,8 @@
       ? { href: location.href, from }
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
+    pendingSearchFocus =
+      shouldFocus && location.pathname === "/discover" ? { from } : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
     updateLocation(fromCard);
     if (!location.hash) window.scrollTo(0, 0);
@@ -750,6 +760,24 @@
     }
   }
 
+  function cancelSearchFocus() {
+    if (!pendingSearchFocus) return;
+    // Editing, including an uncommitted IME candidate, owns the field.
+    pendingSearchFocus = null;
+    shouldFocus = false;
+  }
+
+  function onSearchKey(event: KeyboardEvent) {
+    // Moving the caret or selecting text need not fire an input event.
+    if (
+      event.key.startsWith("Arrow") ||
+      event.key === "Home" ||
+      event.key === "End" ||
+      ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")
+    )
+      cancelSearchFocus();
+  }
+
   function search(event: SubmitEvent) {
     event.preventDefault();
     const value = searchValue.trim();
@@ -776,7 +804,19 @@
 </svelte:head>
 <svelte:window
   onclick={intercept}
+  onfocusin={(event) => {
+    // A reader may move away and back before results arrive. Remember the
+    // transfer; comparing only the final active element would lose that intent.
+    if (
+      pendingSearchFocus &&
+      event.target instanceof HTMLElement &&
+      event.target !== document.body &&
+      event.target !== pendingSearchFocus.from
+    )
+      cancelSearchFocus();
+  }}
   onpopstate={() => {
+    cancelSearchFocus();
     pendingDiscussionFocus = null;
     updateLocation();
   }}
@@ -1069,6 +1109,10 @@
               aria-label="Search Decognito"
               placeholder="Search discussions or @username"
               bind:this={searchBox}
+              onkeydown={onSearchKey}
+              onpointerdown={cancelSearchFocus}
+              oninput={cancelSearchFocus}
+              oncompositionstart={cancelSearchFocus}
               bind:value={searchValue}
               maxlength="100"
             /><button type="submit" class="button primary">Search</button>

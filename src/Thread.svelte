@@ -354,8 +354,10 @@
           disabled={busy || uncertain}
           onclick={() => {
             parent = editing ? (beforeEdit?.parent ?? null) : null;
-            draft = editing ? (beforeEdit?.body ?? "") : "";
-            byline = editing ? (beforeEdit?.byline ?? byline) : byline;
+            if (editing) {
+              draft = beforeEdit?.body ?? "";
+              byline = beforeEdit?.byline ?? byline;
+            }
             editing = null;
             beforeEdit = null;
             editor?.focus();

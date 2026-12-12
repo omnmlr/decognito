@@ -182,3 +182,44 @@ test("pending reply submission retains keyboard focus and prevents mode changes"
     release.resolve();
   }
 });
+
+test("canceling a reply target keeps the draft and never submits it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const api = await fixture(page);
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const reply = page.getByRole("button", { name: "Reply", exact: true });
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  const target = page.getByText("Replying to @draft-reader");
+  await expect(reply).toBeVisible();
+  await editor.fill("Starter draft");
+  for (
+    let i = 0;
+    i < 12 && !(await reply.evaluate((el) => el.matches(":focus")));
+    i++
+  )
+    await page.keyboard.press("Tab");
+  await expect(reply).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(target).toBeVisible();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("Starter draft");
+  await page.keyboard.press("Shift+Tab");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(target).toHaveCount(0);
+  await expect(editor).toHaveValue("Starter draft");
+  expect(api.submitted).toEqual([]);
+
+  await reply.click();
+  await editor.fill("Updated while replying");
+  await cancel.click();
+  await expect(editor).toHaveValue("Updated while replying");
+  expect(api.submitted).toEqual([]);
+  await page.getByRole("button", { name: "Post reply", exact: true }).click();
+  await expect(editor).toHaveValue("");
+  expect(api.submitted).toEqual([{ body: "Updated while replying" }]);
+});
