@@ -89,7 +89,14 @@
   let selectedPost = $state<Post | null>(null);
   let reportReason = $state("");
   let actionError = $state("");
-  let actionBusy = $state(false);
+  let modalVersion = 0;
+  let pendingPetitions = $state(new Set<string>());
+  const petitionKey = $derived(
+    account && selectedPost && (modal === "delete" || modal === "report")
+      ? `${account.id}:${modal}:${selectedPost.id}`
+      : "",
+  );
+  const actionBusy = $derived(pendingPetitions.has(petitionKey));
   let pendingPosts = $state(new Set<string>());
   let pendingSocial = $state(new Set<string>());
   let paging = $state(false);
@@ -379,6 +386,9 @@
   }
 
   function updateLocation(fromCard = false) {
+    // Browser Back can change the route without firing the dialog's Cancel.
+    // Invalidate this confirmation even if Forward returns to the same URL.
+    closePetition();
     let nextPath = location.pathname;
     if (nextPath.startsWith("/@") && usernamePattern.test(nextPath.slice(2))) {
       nextPath = nextPath.toLowerCase();
@@ -525,18 +535,24 @@
       navigate(next === "join" ? "/join" : "/sign-in");
       return;
     }
+    const version = ++modalVersion;
     selectedPost = post;
     modal = null;
     actionError = "";
     reportReason = "";
     void tick().then(() => {
-      modal = next;
+      if (modalVersion === version) modal = next;
     });
   }
 
   function close() {
+    modalVersion++;
     modal = null;
     selectedPost = null;
+  }
+
+  function closePetition() {
+    if (modal === "delete" || modal === "report") close();
   }
 
   function gate(next: "compose" | "report", post: Post | null = null) {
@@ -544,6 +560,7 @@
   }
 
   function acceptAccount(next: Account) {
+    closePetition();
     sessionRevision++;
     sessionError = "";
     account = next;
@@ -562,6 +579,7 @@
   }
 
   function signedOut() {
+    closePetition();
     sessionRevision++;
     sessionError = "";
     ready = true;
@@ -607,26 +625,51 @@
 
   async function petition(event: SubmitEvent) {
     event.preventDefault();
-    if (actionBusy || !selectedPost) return;
-    actionBusy = true;
+    if (!petitionKey || actionBusy || !account || !selectedPost) return;
+    const key = petitionKey;
+    const post = selectedPost.id;
+    const deleting = modal === "delete";
+    const viewer = account.id;
+    const session = sessionRevision;
+    const version = modalVersion;
+    const route = location.href;
+    const sameViewer = () =>
+      sessionRevision === session && account?.id === viewer;
+    const stillOpen = () =>
+      sameViewer() &&
+      version === modalVersion &&
+      key === petitionKey &&
+      route === location.href;
+
+    pendingPetitions = new Set(pendingPetitions).add(key);
     actionError = "";
     try {
-      if (modal === "delete") {
-        await request(`/posts/${selectedPost.id}`, "DELETE");
-        if (postId) navigate("/");
-        announce("Discussion deleted.");
-      } else {
-        await request(`/posts/${selectedPost.id}/reports`, "POST", {
+      if (deleting) await request(`/posts/${post}`, "DELETE");
+      else
+        await request(`/posts/${post}/reports`, "POST", {
           reason: reportReason,
         });
-        announce("Report recorded.");
+      if (!sameViewer()) return;
+      if (!stillOpen()) {
+        // Dismissing the dialog does not undo a submitted write. Reconcile
+        // only the removed discussion, never a newer editor or route.
+        if (deleting) {
+          if (postId === post && thread?.id === post) refresh++;
+          else if (posts.some((item) => item.id === post))
+            posts = posts.filter((item) => item.id !== post);
+        }
+        return;
       }
       close();
+      if (deleting && postId === post) navigate("/");
+      announce(deleting ? "Discussion deleted." : "Report recorded.");
       refresh++;
     } catch (cause) {
-      actionError = message(cause);
+      if (stillOpen()) actionError = message(cause);
     } finally {
-      actionBusy = false;
+      const remaining = new Set(pendingPetitions);
+      remaining.delete(key);
+      pendingPetitions = remaining;
     }
   }
 
