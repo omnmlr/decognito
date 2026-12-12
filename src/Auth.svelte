@@ -32,6 +32,7 @@
   let password = $state("");
   let confirmation = $state("");
   let policy = $state(false);
+  let chosenUsername = "";
   let permanentUsername = $state(false);
   let savedPassword = $state(false);
   let show = $state(false);
@@ -146,6 +147,8 @@
         const issue = usernameIssue(username);
         if (issue) return fail(issue);
         username = username.toLowerCase();
+        if (username !== chosenUsername) permanentUsername = false;
+        chosenUsername = username;
       }
       if (step === 2) {
         if (Array.from(password).length < 20)
@@ -444,6 +447,7 @@
             maxlength="24"
             required
             bind:value={username}
+            oninput={() => (error = "")}
             aria-describedby="join-name-rules join-name-status"
             aria-invalid={Boolean(formatIssue)}
             placeholder="Choose a username"

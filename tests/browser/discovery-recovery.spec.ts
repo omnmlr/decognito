@@ -348,3 +348,51 @@ for (const [key, start, end, edited] of [
     expect(fixture.attempts()).toBe(2);
   });
 }
+
+for (const [shortcut, width] of [
+  ["Control+k", 320],
+  ["Meta+k", 1280],
+] as const) {
+  test(`${shortcut} accepts typing before the first Search lookup finishes`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const fixture = await discovery(page, false);
+    await page.goto("/messages");
+    await page.getByRole("link", { name: "Find a friend" }).focus();
+    await page.keyboard.press(shortcut);
+    await page.keyboard.type("quiet");
+    const search = page.getByRole("searchbox", { name: "Search Decognito" });
+    await expect.poll(fixture.attempts).toBe(1);
+    await expect(search).toHaveValue("quiet");
+    await expect(search).toBeFocused();
+    fixture.release();
+    await expect(page.getByRole("heading", { name: "People" })).toBeVisible();
+    await expect(search).toBeFocused();
+    await page.keyboard.type(" reading");
+    await expect(search).toHaveValue("quiet reading");
+    expect(fixture.attempts()).toBe(1);
+    await expect(page).toHaveURL("/discover");
+    await page.goBack();
+    await expect(page).toHaveURL("/messages");
+    await expect(page.getByRole("heading", { name: "Chats" })).toBeVisible();
+  });
+}
+
+test("modified chords and an open composer keep their own keyboard context", async ({
+  page,
+}) => {
+  const fixture = await discovery(page, false);
+  await page.goto("/?view=latest");
+  const newPost = page.getByRole("button", { name: "New post" }).first();
+  await newPost.focus();
+  await page.keyboard.press("Control+Shift+k");
+  await expect(newPost).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL("/?view=latest");
+  expect(fixture.attempts()).toBe(0);
+});
