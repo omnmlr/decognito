@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { emojis } from "../../src/model";
 
 test.use({ hasTouch: true });
-async function discussion(page: Page, initial: number) {
+async function discussion(page: Page, initial: number, chips = 0) {
   let count = initial;
   const bodies: string[] = [];
   const releases: (() => void)[] = [];
@@ -22,7 +23,9 @@ async function discussion(page: Page, initial: number) {
     vote: 0,
     saved: false,
     muted: false,
-    reactions: [],
+    reactions: emojis
+      .slice(0, chips)
+      .map((emoji) => ({ emoji, count: 1, active: true })),
     poll: [],
   };
   await page.route("**/api/v1/**", async (route) => {
@@ -193,4 +196,50 @@ for (const width of [280, 320, 390, 1280])
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
+  });
+
+for (const chips of [0, 4, 6])
+  test(`post reaction picker stays by its trigger with ${chips} reactions`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await discussion(page, 0, chips);
+    await page.goto("/p/thread");
+    const row = page.getByRole("group", { name: "Reactions", exact: true });
+    const trigger = row.getByLabel("Add reaction", { exact: true });
+    const picker = row.locator(".emoji-picker");
+    await trigger.press("Enter");
+    await expect(picker.getByRole("button")).toHaveCount(emojis.length);
+    await expect(picker).toBeVisible();
+    for (const width of [390, 320, 430, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      const slot = (await row.boundingBox())!;
+      const anchor = (await trigger.boundingBox())!;
+      const panel = (await picker.boundingBox())!;
+      expect(panel.x).toBeGreaterThanOrEqual(slot.x - 1);
+      expect(panel.x + panel.width).toBeLessThanOrEqual(
+        slot.x + slot.width + 1,
+      );
+      expect(panel.x).toBeLessThanOrEqual(anchor.x + 1);
+      expect(panel.x + panel.width).toBeGreaterThanOrEqual(
+        anchor.x + anchor.width - 1,
+      );
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    }
+    await page.keyboard.press("Tab");
+    await expect(picker.getByRole("button").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await trigger.tap();
+    await expect(picker).toBeVisible();
+    const line = (await row.boundingBox())!;
+    await page.touchscreen.tap(
+      line.x + line.width - 4,
+      line.y + line.height / 2,
+    );
+    await expect(picker).toBeHidden();
   });
