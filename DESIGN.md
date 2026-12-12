@@ -110,6 +110,8 @@ Keep a root reply’s author, text and actions in place while its branch folds. 
 
 Connect nearby replies with inset authors and curved joins. Cap the indent after three levels on wide screens and two on phones. For later siblings and deeper replies, show a short excerpt with the public byline and a way to visit that exact parent and return. Use the same reference when choosing a reply target. Keep anonymous bylines unlinked. Reveal the destination’s ancestors for deep links, return actions and confirmed publications without reopening unrelated branches.
 
+For a branch toggle, reply excerpt or return action, underline the action with a 2 px keyboard cue rather than framing the whole touch target. Clicking or tapping leaves no tile, outline or underline, even after keyboard use. Keep the full system-color focus outline in forced colors.
+
 Keep keyboard focus on a branch toggle through collapse and expansion. After the reader requests another page, focus the newly arrived target, first new reply or relevant visible disclosure only if the reader still owns the request’s focus. Offer **View reply** only when the confirmed receipt matches a visible reply in the loaded pages. Never scan more pages automatically to find it.
 
 ## Reply editing

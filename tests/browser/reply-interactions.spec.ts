@@ -219,6 +219,62 @@ test("ownership, anonymous attribution and deleted placeholders remain correct a
   });
 });
 
+test.describe("reply edit times", () => {
+  test.use({ locale: "en-GB", timezoneId: "America/New_York" });
+
+  test("only live edits show a local clock or an earlier date across midnight", async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date("2026-12-12T05:15:00Z"));
+    await page.setViewportSize({ width: 320, height: 700 });
+    const { replies } = await fixture(page);
+    const created = "2026-12-12T04:00:00.000Z";
+    const earlier = "2026-12-12T04:59:23.000Z";
+    const today = "2026-12-12T05:09:02.000Z";
+    for (const reply of replies) reply.createdAt = Date.parse(created);
+    replies.push({ ...replies[0]!, id: "plain" });
+    replies[0]!.editedAt = Date.parse(earlier);
+    replies[1]!.editedAt = Date.parse(today);
+    replies[2]!.editedAt = Date.parse(earlier);
+    await page.goto("/p/thread");
+
+    const named = page.locator("#reply-other time");
+    const anonymous = page.locator("#reply-own time");
+    await expect(named).toHaveCount(2);
+    await expect(named.first()).toHaveAttribute("datetime", created);
+    await expect(named.last()).toHaveAttribute("datetime", earlier);
+    await expect(named.last().locator("[title]")).toHaveText(
+      /Edited 11\/12\/2026,? 23:59/,
+    );
+    await expect(anonymous).toHaveCount(2);
+    await expect(anonymous.last().locator("[title]")).toHaveText(
+      "Edited 00:09",
+    );
+    await expect(anonymous.last()).toHaveAttribute("datetime", today);
+    expect(await anonymous.last().ariaSnapshot()).toMatch(
+      /Edited 12 December 2026.*00:09:02/,
+    );
+    await expect(page.locator("#reply-plain time")).toHaveCount(1);
+    await expect(page.locator("#reply-deleted time")).toHaveCount(0);
+
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    for (const stamps of [named, anonymous]) {
+      expect(
+        await stamps.last().evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return (
+            rect.left >= 0 &&
+            rect.right <= document.documentElement.clientWidth &&
+            el.scrollWidth <= el.clientWidth
+          );
+        }),
+      ).toBe(true);
+    }
+  });
+});
+
 test("signed-out reply interaction asks for sign in without a write", async ({
   page,
 }) => {
@@ -388,6 +444,78 @@ test("guests can fold a branch, follow a public excerpt and return without a wri
   await expect(leaf).toBeFocused();
   await expect(leaf).toBeInViewport();
   expect(writes).toEqual([]);
+});
+
+test.describe("reply navigation", () => {
+  test.use({ hasTouch: true });
+
+  test("the same control can switch between keyboard, click and tap without a sticky frame", async ({
+    page,
+  }) => {
+    const { replies, writes } = await fixture(page, false);
+    const root = replies[0]!;
+    replies.push(
+      { ...root, id: "first", parent: root.id },
+      { ...root, id: "last", parent: root.id },
+    );
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/p/thread#reply-other");
+    const source = page.locator("#reply-other");
+    const fold = source.locator(".branch-toggle");
+    const last = page.locator("#reply-last");
+    const quote = last.locator(".reply-origin");
+    const line = () =>
+      fold.locator(":scope > span").evaluate((label) => {
+        const style = getComputedStyle(label, "::after");
+        return style.content === "none"
+          ? 0
+          : parseFloat(style.borderBlockEndWidth);
+      });
+    await expect(source).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(fold).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(last).toBeHidden();
+    await expect(fold).toHaveCSS("outline-style", "none");
+    expect(await line()).toBe(2);
+
+    for (const activate of [() => fold.click(), () => fold.tap()]) {
+      await activate();
+      await expect(fold).toBeFocused();
+      await expect(last).toBeVisible();
+      await expect(fold).toHaveCSS("outline-style", "none");
+      await expect(fold).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      expect(await line()).toBe(0);
+      await page.keyboard.press("Space");
+      await expect(last).toBeHidden();
+      expect(await line()).toBe(2);
+    }
+    await page.keyboard.press("Enter");
+    await quote.tap();
+    await expect(source).toBeFocused();
+    expect(
+      await source.evaluate((el) => getComputedStyle(el, "::after").content),
+    ).toBe("none");
+    await source.getByRole("button", { name: "Back to reply" }).click();
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(last.locator("a.post-author")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(quote).toBeFocused();
+    await expect(quote).toHaveCSS("outline-style", "none");
+    await expect(quote.locator("span").first()).toHaveCSS(
+      "text-decoration-line",
+      "underline",
+    );
+    await page.emulateMedia({ forcedColors: "active" });
+    if (
+      await page.evaluate(() => matchMedia("(forced-colors: active)").matches)
+    ) {
+      await expect(quote).toHaveCSS("outline-width", "2px");
+    }
+    expect(writes).toEqual([]);
+  });
 });
 
 test("long parent excerpts stay short; a small owner's score never displaces editing", async ({
