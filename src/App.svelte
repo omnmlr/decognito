@@ -1074,7 +1074,7 @@
     cancelReturn();
     if (event.key === "Escape") {
       const activeMenu = document.activeElement?.closest<HTMLDetailsElement>(
-        "details[data-dismissable][open]",
+        "details[data-dismissable][open], details.inline-discovery[open]",
       );
       const menu = activeMenu ?? (accountMenu?.open ? accountMenu : null);
       if (menu) {
@@ -1336,26 +1336,28 @@
                 </a>
               {/each}
             </nav>
-            <button
-              class="icon-button filter-button"
-              aria-label="Filter posts"
-              title="Filter posts"
-              aria-expanded={filtersOpen}
-              onclick={() => {
-                filtersOpen = !filtersOpen;
-                rememberLatestFilters();
-              }}
-            >
-              <SlidersHorizontal size={18} />
-            </button>
-          </div>
-          <div class="feed-secondary">
-            {#if posts.length}<details class="inline-discovery">
-                <summary>Find people</summary>{@render findPeople()}
-              </details>{/if}
-            <a class="text-button" href="/saved">
-              <Bookmark size={17} /> Saved
-            </a>
+            <div class="feed-secondary">
+              <button
+                class="icon-button filter-button"
+                aria-label="Filter posts"
+                title="Filter posts"
+                aria-expanded={filtersOpen}
+                onclick={() => {
+                  filtersOpen = !filtersOpen;
+                  rememberLatestFilters();
+                }}
+              >
+                <SlidersHorizontal size={18} />
+              </button>
+              {#if posts.length}<details class="inline-discovery">
+                  <summary>
+                    <ChevronRight size={16} aria-hidden="true" />Find people
+                  </summary>{@render findPeople()}
+                </details>{/if}
+              <a class="text-button" href="/saved">
+                <Bookmark size={17} /> Saved
+              </a>
+            </div>
           </div>
           {@render filters()}
         {:else if discover && feedOn}
