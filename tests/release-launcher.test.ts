@@ -1,4 +1,5 @@
 import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -35,6 +36,14 @@ function enrollment(username: string) {
   };
 }
 
+function registeredSession(response: Response) {
+  const cookie = response.headers
+    .getSetCookie()
+    .find((value) => value.startsWith("__Host-decognito="));
+  if (!cookie) throw new Error("Missing synthetic session cookie.");
+  return cookie.split(";")[0]!;
+}
+
 async function enroll(dbPath: string, username: string) {
   const db = openDatabase(dbPath);
   try {
@@ -46,11 +55,7 @@ async function enroll(dbPath: string, username: string) {
       body: JSON.stringify(enrollment(username)),
     });
     expect(response.status).toBe(201);
-    const cookie = response.headers
-      .getSetCookie()
-      .find((value) => value.startsWith("__Host-decognito="));
-    if (!cookie) throw new Error("Missing synthetic session cookie.");
-    return cookie.split(";")[0]!;
+    return registeredSession(response);
   } finally {
     db.close();
   }
@@ -71,9 +76,9 @@ function releaseEnvironment(
 }
 
 type Listener = (path: string, init?: RequestInit) => Promise<Response>;
-async function withListener(
+async function withListener<T>(
   directory: string,
-  run: (at: Listener) => Promise<void>,
+  run: (at: Listener) => Promise<T>,
   overrides: Record<string, string> = {},
 ) {
   const signal = AbortSignal.timeout(7_000);
@@ -111,7 +116,7 @@ async function withListener(
       });
     });
 
-    await run((path, init) =>
+    return await run((path, init) =>
       fetch(`http://${listening}${path}`, { ...init, signal }),
     );
   } finally {
@@ -345,6 +350,110 @@ it("preserves an owner’s session revocation, an unrelated session, its privacy
       expect(signup.status).toBe(403);
       expect(signup.headers.get("Set-Cookie")).toBeNull();
     });
+  });
+}, 15_000);
+
+it("expires only stale post and reply receipts on startup before the first retry", async () => {
+  await withRelease(async (directory, database) => {
+    const origin = "https://localhost";
+    const env = { DECOGNITO_ORIGIN: origin, DECOGNITO_ANONYMOUS_PREVIEW: "0" };
+    const headers = { Origin: origin, "Content-Type": "application/json" };
+    const drafts = (title: string) => ({
+      post: {
+        requestId: randomUUID(),
+        type: "Discussion",
+        title,
+        body: "Field notes.",
+        channels: ["life"],
+      },
+      reply: { requestId: randomUUID(), body: "One observation." },
+    });
+    const publish = async (
+      at: Listener,
+      cookie: string,
+      input: ReturnType<typeof drafts>,
+      status: 201 | 200,
+    ) => {
+      const send = async (path: string, data: object) => {
+        const result = await at(path, {
+          method: "POST",
+          headers: { ...headers, Cookie: cookie },
+          body: JSON.stringify(data),
+        });
+        expect(result.status).toBe(status);
+        const { id } = await result.json();
+        if (typeof id !== "string") throw new Error("Missing publication ID.");
+        return id;
+      };
+      const post = await send("/api/v1/posts", input.post);
+      const reply = await send(
+        "/api/v1/posts/" + post + "/replies",
+        input.reply,
+      );
+      return { post, reply };
+    };
+
+    const current = drafts("Recent notes");
+    const { cookie, older, recent } = await withListener(
+      directory,
+      async (at) => {
+        // The real launcher creates the database. Only this loopback origin can enroll here.
+        const signup = await at("/api/v1/auth/register", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(enrollment("field-writer")),
+        });
+        expect(signup.status).toBe(201);
+        const cookie = registeredSession(signup);
+        const older = await publish(at, cookie, drafts("Older notes"), 201);
+        const recent = await publish(at, cookie, current, 201);
+        return { cookie, older, recent };
+      },
+      env,
+    );
+
+    // Only age one receipt of each kind, with the disposable service stopped.
+    {
+      using fixture = new DatabaseSync(database);
+      expect(
+        fixture
+          .prepare("UPDATE post_requests SET expires_at = 1 WHERE post = ?")
+          .run(older.post).changes,
+      ).toBe(1);
+      expect(
+        fixture
+          .prepare("UPDATE reply_requests SET expires_at = 1 WHERE reply = ?")
+          .run(older.reply).changes,
+      ).toBe(1);
+    }
+
+    await withListener(
+      directory,
+      async (at) => {
+        // A publication also sweeps expired receipts, so inspect before any API write.
+        {
+          using reader = new DatabaseSync(database, { readOnly: true });
+          expect(
+            reader.prepare("SELECT post FROM post_requests").all(),
+          ).toEqual([{ post: recent.post }]);
+          expect(
+            reader.prepare("SELECT reply FROM reply_requests").all(),
+          ).toEqual([{ reply: recent.reply }]);
+        }
+        expect(await publish(at, cookie, current, 200)).toEqual(recent);
+        const feed = await at("/api/v1/posts");
+        expect(feed.status).toBe(200);
+        expect((await feed.json()).posts).toHaveLength(2);
+        for (const { post, reply } of [older, recent]) {
+          const result = await at("/api/v1/posts/" + post + "/replies");
+          expect(result.status).toBe(200);
+          expect((await result.json()).replies).toEqual([
+            expect.objectContaining({ id: reply, body: "One observation." }),
+          ]);
+        }
+      },
+      env,
+    );
   });
 }, 15_000);
 
