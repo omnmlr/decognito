@@ -15,6 +15,8 @@ Use this register to coordinate changes between frontend and backend. Each new d
 
 ## Open boundaries
 
+- **Hosting compatibility:** the [AWS Amplify assessment](../handoffs/aws-amplify-compatibility.md) is a frontend handoff, not a platform decision or tested deployment. The co-served Node shell and API remain the reference.
+
 - **Chats, message requests, Off the Record and Mutual Restore:** gated. No approved production device, delivery, retention or consent contract. Relay acceptance is not delivery. Keep the existing placeholders and do not expose private actions until a reviewed implementation and security decision are linked here. See [security evidence and open gates](../security.md).
 - **Match:** gated. The [unmounted consent core](voluntary-match-core.md) distinguishes entry, introduction and willingness to converse. It does not grant chat or username disclosure. Wait for a reviewed mounted contract and activation authorization.
 - **Recommendation changes:** wait for a reviewed replacement to ordinary ranking and its integration contract. Do not call research routes from the ordinary client or add behavioral collection.
