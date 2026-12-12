@@ -321,6 +321,23 @@
 </article>
 
 <style>
+  .emoji-action {
+    /* Let the trigger's container measure the space left on its own line. */
+    flex: 1 0 40px;
+    container-type: inline-size;
+    /* Empty space after the button must still dismiss an open disclosure. */
+    pointer-events: none;
+  }
+  .emoji-action summary,
+  .emoji-picker {
+    pointer-events: auto;
+  }
+  .emoji-picker {
+    /* Start below the trigger, shifting left only when the panel would spill. */
+    left: auto;
+    right: 0;
+    translate: min(0px, 100% - 100cqi);
+  }
   .post-reply-count > span {
     font-variant-numeric: tabular-nums;
     text-align: center;
