@@ -53,6 +53,41 @@
   let optionsMenu = $state<HTMLDetailsElement>();
   let optionsOpen = $state(false);
   let above = $state(false);
+  let preplaced: HTMLDetailsElement | undefined;
+
+  function placeOptions(
+    menu: HTMLDetailsElement,
+    popup: Element,
+    nav: Element | null,
+  ) {
+    if (!menu.open) return;
+    const { top, bottom } = menu.getBoundingClientRect();
+    const edge = nav?.getBoundingClientRect().top || window.innerHeight;
+    const box = popup.getBoundingClientRect();
+    // Measure the gap as well as the choices on either side of the trigger.
+    const needed = box.bottom <= top ? top - box.top : box.bottom - bottom;
+    // If neither side fits, keep the ordinary, page-scrollable direction.
+    above = edge - bottom < needed && top >= needed;
+  }
+
+  function prepareOptions() {
+    const menu = optionsMenu;
+    if (!menu || menu.open) return;
+    // The native open mutation precedes the queued toggle event.
+    const opening = new MutationObserver(() => {
+      opening.disconnect();
+      cancelAnimationFrame(disconnect);
+      if (!menu.open || !menu.isConnected) return;
+      preplaced = menu;
+      placeOptions(
+        menu,
+        menu.querySelector(".popup")!,
+        document.querySelector(".bottom-navigation"),
+      );
+    });
+    opening.observe(menu, { attributeFilter: ["open"] });
+    const disconnect = requestAnimationFrame(() => opening.disconnect());
+  }
 
   $effect(() => {
     const menu = optionsMenu;
@@ -62,16 +97,10 @@
     let frame = 0;
     const place = () => {
       frame = 0;
-      if (!menu.open) return;
-      const { top, bottom } = menu.getBoundingClientRect();
-      const edge = nav?.getBoundingClientRect().top || window.innerHeight;
-      const box = popup.getBoundingClientRect();
-      // Measure the gap as well as the choices on either side of the trigger.
-      const needed = box.bottom <= top ? top - box.top : box.bottom - bottom;
-      // If neither side fits, keep the ordinary, page-scrollable direction.
-      above = edge - bottom < needed && top >= needed;
+      placeOptions(menu, popup, nav);
     };
-    place();
+    if (preplaced !== menu) place();
+    preplaced = undefined;
     // Text can reflow while the menu is open without a window resize.
     const refresh = () => {
       frame ||= requestAnimationFrame(place);
@@ -323,10 +352,11 @@
         class="icon-button"
         aria-label="Discussion options"
         title="Discussion options"
+        onclick={prepareOptions}
       >
         <Ellipsis size={19} />
       </summary>
-      <div class="popup" class:above hidden={!optionsOpen}>
+      <div class="popup" class:above>
         <button
           disabled={pending}
           onclick={() => {

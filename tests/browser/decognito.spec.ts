@@ -42,7 +42,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await auth
     .getByLabel("Confirm your password")
     .fill("Something other than the selected password");
-  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await auth.getByRole("button", { name: "Create identity" }).click();
   await expect(auth.getByRole("alert")).toHaveText(
     "The passwords don’t match.",
   );
@@ -50,7 +50,7 @@ test("complete mobile onboarding and publishing with persistent sign-in", async 
   await page.route("**/api/v1/auth/register", (route) =>
     route.abort("internetdisconnected"),
   );
-  await auth.getByRole("button", { name: "Go decognito" }).click();
+  await auth.getByRole("button", { name: "Create identity" }).click();
   await expect(auth.getByRole("alert")).toContainText(
     "We couldn’t confirm whether your identity was created.",
   );
@@ -184,7 +184,7 @@ test("sign in after registration succeeds without a usable browser response", as
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Confirm your password").fill(password);
   await page.getByRole("checkbox", { name: /username is permanent/ }).check();
-  await page.getByRole("button", { name: "Go decognito" }).click();
+  await page.getByRole("button", { name: "Create identity" }).click();
   await expect(page.getByRole("alert")).toContainText(
     "We couldn’t confirm whether your identity was created.",
   );
