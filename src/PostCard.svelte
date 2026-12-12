@@ -189,8 +189,10 @@
             active: !reaction.active,
           })}
       >
-        {reaction.emoji}
-        {reaction.count}
+        <span>
+          <span class="reaction-symbol">{reaction.emoji}</span>
+          {reaction.count}
+        </span>
       </button>
     {/each}
     <details class="emoji-action" data-dismissable bind:this={emojiMenu}>
@@ -342,6 +344,12 @@
     left: auto;
     right: 0;
     translate: min(0px, 100% - 100cqi);
+  }
+  .reaction-symbol {
+    /* Forced colors can replace a color emoji with a narrower text glyph. */
+    display: inline-block;
+    inline-size: 1.25em;
+    text-align: center;
   }
   @media (forced-colors: active) {
     .reactions .chip[aria-pressed="true"] {

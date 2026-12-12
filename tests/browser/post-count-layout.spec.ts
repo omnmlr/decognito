@@ -255,11 +255,16 @@ test("selected post reactions keep a distinct edge in forced colors without shif
   const other = row.getByRole("button", { pressed: false });
   await expect(chosen).toHaveCSS("border-top-style", "solid");
   await page.evaluate(() => document.fonts.ready);
+  const add = row.getByLabel("Add reaction", { exact: true });
   const before = await chosen.boundingBox();
+  const otherBefore = await other.boundingBox();
+  const addBefore = await add.boundingBox();
   await page.emulateMedia({ forcedColors: "active" });
   await expect(chosen).toHaveCSS("border-top-style", "double");
   await expect(other).toHaveCSS("border-top-style", "solid");
   expect(await chosen.boundingBox()).toEqual(before);
+  expect(await other.boundingBox()).toEqual(otherBefore);
+  expect(await add.boundingBox()).toEqual(addBefore);
   await chosen.focus();
   await expect(chosen).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Tab");
