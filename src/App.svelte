@@ -402,6 +402,69 @@
     }
   }
 
+  // History holds an opaque handle, never a viewer or filter values.
+  // Reloads and entries outside the last 16 edited use the defaults.
+  const latestEntries = new Map<
+    string,
+    { type: string; status: string; sort: string; open: boolean }
+  >();
+  let latestOwner: string | undefined;
+  let latestRevision = 0;
+
+  function syncLatestOwner() {
+    const viewer = account?.feedEnabled ? account.id : undefined;
+    if (viewer !== latestOwner || latestRevision !== sessionRevision) {
+      latestEntries.clear();
+      latestOwner = viewer;
+      latestRevision = sessionRevision;
+    }
+    return viewer;
+  }
+
+  // Forget old entries even away from Latest. Check again synchronously on
+  // access: a navigation can precede the effect after a session transition.
+  $effect(() => {
+    syncLatestOwner();
+  });
+
+  function rememberLatestFilters() {
+    if (!syncLatestOwner() || !home || view !== "latest") return;
+    try {
+      const entry = history.state;
+      if (entry != null && Object.getPrototypeOf(entry) !== Object.prototype)
+        return;
+      let key = entry?.latestEntry;
+      if (!latestEntries.has(key)) {
+        key = crypto.randomUUID();
+        history.replaceState({ ...entry, latestEntry: key }, "");
+      }
+      latestEntries.delete(key);
+      latestEntries.set(key, { type, status, sort, open: filtersOpen });
+      if (latestEntries.size > 16) {
+        const oldest = latestEntries.keys().next().value;
+        if (oldest) latestEntries.delete(oldest);
+      }
+    } catch {
+      // Filtering still works if the browser declines a history update.
+    }
+  }
+
+  // Restore only view intent before the ordinary page-one request. Never
+  // replay cards, viewer permissions or a previous pagination depth.
+  function restoreLatestFilters() {
+    if (!syncLatestOwner() || !home || view !== "latest") return;
+    let saved;
+    try {
+      saved = latestEntries.get(history.state?.latestEntry);
+    } catch {
+      // Use the default filters when history is unavailable.
+    }
+    type = saved?.type ?? "";
+    status = saved?.status ?? "";
+    sort = saved?.sort ?? "";
+    filtersOpen = saved?.open ?? false;
+  }
+
   function updateLocation(fromCard = false) {
     // Browser Back can change the route without firing the dialog's Cancel.
     // Invalidate this confirmation even if Forward returns to the same URL.
@@ -470,6 +533,14 @@
       return;
     }
     const from = document.activeElement;
+    // A native skip link creates an entry without copying our view intent.
+    // Snapshot it only when actually leaving the filtered view.
+    if (
+      location.hash === "#main" &&
+      url !== location.pathname + location.search &&
+      history.state === null
+    )
+      rememberLatestFilters();
     history.pushState({}, "", url);
     const discussionNavigation =
       location.pathname.startsWith("/p/") &&
@@ -481,7 +552,12 @@
     pendingSearchFocus =
       shouldFocus && location.pathname === "/discover" ? { from } : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
+    // Home tabs share live filters. Latest can inherit a selection without
+    // the reader ever touching a control on that entry.
+    const fromOtherTab = home && view !== "latest";
     updateLocation(fromCard);
+    if (fromOtherTab && (type || status || sort || filtersOpen))
+      rememberLatestFilters();
     if (!location.hash) window.scrollTo(0, 0);
     if (discussionNavigation || location.hash)
       void tick().then(() => {
@@ -876,9 +952,12 @@
       cancelSearchFocus();
   }}
   onpopstate={() => {
+    const wasLatest = home && view === "latest";
     cancelSearchFocus();
     pendingDiscussionFocus = null;
     updateLocation();
+    // Fragment-only traversal within Latest should only move browser focus.
+    if (!wasLatest) restoreLatestFilters();
   }}
   onkeydown={(event) => {
     if (event.key === "Escape") {
@@ -1005,7 +1084,7 @@
 
 {#snippet filters()}
   {#if filtersOpen}
-    <div class="filter-panel">
+    <div class="filter-panel" onchange={rememberLatestFilters}>
       <label>
         Post type <select bind:value={type}>
           <option value="">All types</option>{#each postTypes as item}<option>
@@ -1150,7 +1229,10 @@
               aria-label="Filter posts"
               title="Filter posts"
               aria-expanded={filtersOpen}
-              onclick={() => (filtersOpen = !filtersOpen)}
+              onclick={() => {
+                filtersOpen = !filtersOpen;
+                rememberLatestFilters();
+              }}
             >
               <SlidersHorizontal size={18} />
             </button>
