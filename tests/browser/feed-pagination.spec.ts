@@ -633,3 +633,61 @@ for (const mode of [
     }
   });
 }
+
+test.describe("Inline discovery", () => {
+  test.use({ hasTouch: true });
+  test("Find people expands below stable tools and returns focus on Escape", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/posts?**", (route) =>
+      route.fulfill({
+        json: { posts: [post("club", "Discussion")], next: false },
+      }),
+    );
+    await page.goto("/discussions");
+    const tools = page.locator(".feed-secondary");
+    const trigger = tools.locator("summary");
+    const panel = tools.locator(".find-people");
+    const boxes = () =>
+      tools
+        .locator(".filter-button,summary,a[href='/saved']")
+        .evaluateAll((items) =>
+          items.map((item) => {
+            const { x, y, width, height } = item.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+        );
+    for (const width of [320, 390, 800, 959]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(trigger).toBeVisible();
+      const before = await boxes();
+      const { x, y, width: w, height: h } = (await trigger.boundingBox())!;
+      const tap = () => page.touchscreen.tap(x + w / 2, y + h / 2);
+      await tap();
+      await expect(panel).toBeVisible();
+      expect(await boxes()).toEqual(before);
+      const area = (await panel.boundingBox())!;
+      expect(area.y).toBeGreaterThanOrEqual(
+        Math.max(...before.map((item) => item.y + item.height)),
+      );
+      expect(area.width).toBeCloseTo((await tools.boundingBox())!.width, 0);
+      await tap();
+      await expect(panel).toBeHidden();
+      await tools.getByRole("button", { name: "Filter posts" }).press("Tab");
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(panel).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(panel.getByRole("link").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(trigger).toBeFocused();
+      expect(await boxes()).toEqual(before);
+    }
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await expect(trigger).toBeHidden();
+    await expect(
+      page.getByRole("complementary", { name: "Discovery" }),
+    ).toBeVisible();
+  });
+});

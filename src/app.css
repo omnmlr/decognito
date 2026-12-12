@@ -376,22 +376,34 @@ svg {
 }
 .inline-discovery {
   display: none;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
 }
+/* A fixed chevron keeps the label stationary when native markers change width. */
 .inline-discovery summary {
-  display: list-item;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
   min-height: 44px;
-  line-height: 44px;
   width: fit-content;
   cursor: pointer;
   font-size: 0.94rem;
+}
+.inline-discovery summary::-webkit-details-marker {
+  display: none;
+}
+.inline-discovery[open] summary svg {
+  transform: rotate(90deg);
 }
 .feed-secondary {
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 4px;
+  color: var(--muted);
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .product-footer {
   border-top: 1px solid var(--stroke);
@@ -592,12 +604,9 @@ svg {
 }
 .feed-toolbar {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding-bottom: 11px;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--stroke);
-  margin-bottom: 15px;
-  gap: 8px;
 }
 .view-tabs {
   display: flex;
@@ -670,9 +679,13 @@ svg {
 .post-top {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 31px;
   flex-wrap: wrap;
+  gap: 0 8px;
+  margin-block: 4px;
+  line-height: 1.35;
+  color: var(--muted);
+  /* Wrapped timestamps stay on the handle axis. */
+  padding-inline-start: 30px;
 }
 .post-author {
   display: inline-flex;
@@ -686,11 +699,13 @@ svg {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.post-top time,
-.post-dot,
-.edited {
+.post-top :is(time, .edited) {
   color: var(--faint);
-  font-size: 12px;
+  font-size: 0.8125rem;
+}
+.post-top :is(time, .edited)::before {
+  content: "·";
+  margin-inline-end: 8px;
 }
 .post-more {
   position: relative;
@@ -706,31 +721,26 @@ svg {
   display: none;
 }
 .post-labels {
-  margin: 12px 0 8px;
   display: flex;
-  gap: 7px;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
-.tag,
-.type-label,
-.solved {
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-weight: 580;
-  font-size: 11px;
+.post-labels .tag {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  font-weight: 500;
 }
-.tag {
-  background: var(--raised);
-  color: var(--text);
-}
-.tag:hover {
+.post-labels .tag:hover {
   text-decoration: underline;
 }
 .type-label {
-  color: var(--muted);
-  border: 1px solid var(--stroke);
-  padding: 1px 6px;
+  color: var(--faint);
 }
 .solved {
   display: inline-flex;
@@ -740,17 +750,20 @@ svg {
 }
 .post-card h2 {
   overflow-wrap: anywhere;
-  font-size: clamp(19px, 1.66vw, 24px);
+  font-size: clamp(1.1875rem, 1.6vw, 1.3125rem);
+  font-weight: 650;
   line-height: 1.24;
+  text-wrap: balance;
 }
 .post-card h1 {
   font-size: clamp(24px, 3vw, 41px);
 }
 .post-body {
-  margin-top: 7px;
+  margin-top: 1px;
   color: var(--muted);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 400;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -760,14 +773,13 @@ svg {
 }
 .post-card.full .post-body {
   color: var(--text);
-  margin-top: 15px;
+  margin-top: 6px;
 }
 .post-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 14px;
+  max-width: 100%;
 }
 .vote-group {
   display: flex;
@@ -1435,8 +1447,31 @@ fieldset {
   .feed-discovery {
     display: none;
   }
+  /* At the same breakpoint as the discovery rail, let the panel use
+     the whole utility row without contributing to the trigger width. */
+  .feed-secondary {
+    --filter-size: 44px;
+    --tool-gap: 4px;
+    container-type: inline-size;
+    width: 100%;
+    gap: var(--tool-gap);
+    justify-content: space-between;
+    flex-wrap: nowrap;
+  }
+  .feed-secondary .filter-button {
+    flex-basis: var(--filter-size);
+  }
   .inline-discovery {
     display: block;
+  }
+  .inline-discovery summary {
+    margin-inline-start: 6px;
+    max-width: calc(100% - 6px);
+    overflow-wrap: anywhere;
+  }
+  .inline-discovery .find-people {
+    width: 100cqi;
+    margin-inline-start: calc(-1 * (var(--filter-size) + var(--tool-gap)));
   }
 }
 @media (max-width: 799px) {
@@ -1496,9 +1531,7 @@ fieldset {
   .product-content {
     padding-top: 22px;
   }
-  .post-actions {
-    gap: 4px;
-  }
+
   .vote-group button {
     min-height: 44px;
   }
@@ -1595,8 +1628,158 @@ fieldset {
   border: 0;
   padding-inline: 0;
 }
-.reply > p,
-.post-body,
-.post-card.full .post-body {
+.reply > p {
   font-size: 1rem;
+}
+
+/* Discussions: a short masthead above a continuous reading lane. */
+.product-content:has(.feed-heading) {
+  padding-top: clamp(18px, 3vw, 42px);
+}
+.feed-heading {
+  align-items: center;
+  margin: 0 0 6px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.feed-heading .button-row {
+  gap: 2px;
+}
+.feed-heading :is(h1, h2) {
+  font-size: clamp(1.5rem, 2.6vw, 2.125rem);
+}
+.feed-heading button {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.feed-heading button:hover {
+  background: var(--primary-hover);
+}
+.feed-toolbar .view-tabs {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.feed-secondary .text-button,
+.inline-discovery summary {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+@media (max-width: 799px) {
+  .product-content:has(.feed-heading) {
+    padding-top: 4px;
+  }
+  .feed-heading {
+    margin-bottom: 0;
+  }
+  .feed-toolbar .view-tabs {
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+    border-bottom: 1px solid var(--stroke);
+  }
+  .feed-toolbar .view-tabs a {
+    font-size: 0.90625rem;
+    padding-inline: 2px;
+    min-width: 44px;
+  }
+
+  .feed-toolbar {
+    border: 0;
+  }
+}
+.post-card h2 a {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 44px;
+}
+.post-card .post-author {
+  font-size: 0.84375rem;
+  font-weight: 575;
+  min-height: 44px;
+  gap: 6px;
+  margin-inline-start: -30px;
+  max-width: calc(100% + 30px);
+}
+.post-card .avatar {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+  font-size: 9px;
+}
+.post-utilities {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+.post-meta {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.post-meta:has(.chip) {
+  flex-basis: 100%;
+}
+.post-meta .reactions {
+  margin: 0;
+  gap: 4px;
+}
+.post-meta .reactions :is(.chip, summary) {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* Reserve the trailing target while the picker can still use the entire row. */
+.post-meta:not(:has(.chip)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+}
+.post-meta:not(:has(.chip)) .post-labels {
+  grid-area: 1/1;
+}
+.post-meta:not(:has(.chip)) .reactions {
+  grid-area: 1/1/2/3;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.post-card .post-meta:not(:has(.chip)) .emoji-action {
+  flex: 0 0 44px;
+}
+.post-card .vote-group {
+  border: 0;
+  gap: 0;
+}
+.post-card .vote-group button,
+.post-card .post-actions .action {
+  min-width: 44px;
+}
+.post-card .reactions:has(.chip) {
+  margin-bottom: 4px;
+}
+.post-card h1:focus-visible,
+.feed-heading h1:focus-visible {
+  position: relative;
+  outline: none;
+}
+.post-card h1:focus-visible::after,
+.feed-heading h1:focus-visible::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -3px;
+  width: 1.25em;
+  height: 3px;
+  background: var(--focus);
+  @media (forced-colors: active) {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+@media (max-width: 799px) {
+  .post-card:not(.full) {
+    padding-block: 12px;
+  }
+  .feed-toolbar + .post-card {
+    padding-top: 8px;
+  }
 }
