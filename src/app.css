@@ -1258,19 +1258,17 @@ kbd {
   min-width: 0;
   display: grid;
   gap: 1px;
-  white-space: nowrap;
-}
-.person-detail strong,
-.person-detail small {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .person-detail strong {
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--text);
   font-weight: 630;
 }
 .person-detail small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: var(--faint);
 }
