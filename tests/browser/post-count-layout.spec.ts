@@ -316,3 +316,65 @@ test("Discussion options stay readable when the vote score wraps the trigger", a
   await page.touchscreen.tap(260, anchor.y + anchor.height / 2);
   await expect(report).toBeHidden();
 });
+
+for (const width of [320, 1280])
+  test(`Discussion options clear the bottom edge without scrolling the ${width}px viewport`, async ({
+    page,
+  }) => {
+    await discussion(page, 9, 0, 99);
+    await page.goto("/p/thread");
+    const trigger = page.getByLabel("Discussion options", { exact: true });
+    const mute = page.getByRole("button", { name: "Mute discussion" });
+    const report = page.getByRole("button", { name: "Report post" });
+    await expect(trigger).toBeVisible();
+    await expect(page.locator(".reply").first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.setViewportSize({ width, height: 600 });
+    const edge = await trigger.evaluate(async (node) => {
+      const bar = document.querySelector(".bottom-navigation");
+      const edge = bar?.getBoundingClientRect().top || innerHeight;
+      window.scrollBy(0, node.getBoundingClientRect().bottom - edge + 4);
+      await new Promise(requestAnimationFrame);
+      return edge;
+    });
+    const before = await page.evaluate(() => scrollY);
+    const button = (await trigger.boundingBox())!;
+    expect(Math.abs(button.y + button.height - edge + 4)).toBeLessThan(1);
+    if (width === 320)
+      await page.touchscreen.tap(
+        button.x + button.width / 2,
+        button.y + button.height / 2,
+      );
+    else await trigger.press("Enter");
+    await expect(report).toBeVisible();
+    const last = (await report.boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(
+      (await trigger.boundingBox())!.y,
+    );
+    await expect(mute).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+
+    // Scrolling the open trigger near the top should put its options below it.
+    await trigger.evaluate((node) =>
+      window.scrollBy(0, node.getBoundingClientRect().top - 12),
+    );
+    await expect(mute).toBeInViewport({ ratio: 1 });
+    const anchor = (await trigger.boundingBox())!;
+    expect((await mute.boundingBox())!.y).toBeGreaterThanOrEqual(
+      anchor.y + anchor.height,
+    );
+    await expect(report).toBeInViewport({ ratio: 1 });
+    if (width === 320)
+      await page.touchscreen.tap(
+        anchor.x + anchor.width / 2,
+        anchor.y + anchor.height / 2,
+      );
+    else {
+      await page.keyboard.press("Tab");
+      await expect(mute).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    }
+    await expect(report).toBeHidden();
+  });

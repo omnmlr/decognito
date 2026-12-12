@@ -51,6 +51,43 @@
   let showContext = $state(false);
   let emojiMenu = $state<HTMLDetailsElement>();
   let optionsMenu = $state<HTMLDetailsElement>();
+  let optionsOpen = $state(false);
+  let above = $state(false);
+
+  $effect(() => {
+    const menu = optionsMenu;
+    if (!optionsOpen || !menu) return;
+    const popup = menu.querySelector(".popup")!;
+    const nav = document.querySelector(".bottom-navigation");
+    let frame = 0;
+    const place = () => {
+      frame = 0;
+      if (!menu.open) return;
+      const { top, bottom } = menu.getBoundingClientRect();
+      const edge = nav?.getBoundingClientRect().top || window.innerHeight;
+      const box = popup.getBoundingClientRect();
+      // Measure the gap as well as the choices on either side of the trigger.
+      const needed = box.bottom <= top ? top - box.top : box.bottom - bottom;
+      // If neither side fits, keep the ordinary, page-scrollable direction.
+      above = edge - bottom < needed && top >= needed;
+    };
+    place();
+    // Text can reflow while the menu is open without a window resize.
+    const refresh = () => {
+      frame ||= requestAnimationFrame(place);
+    };
+    const size = new ResizeObserver(refresh);
+    size.observe(menu.closest("article")!);
+    window.addEventListener("resize", refresh);
+    window.addEventListener("scroll", refresh);
+    return () => {
+      cancelAnimationFrame(frame);
+      size.disconnect();
+      window.removeEventListener("resize", refresh);
+      window.removeEventListener("scroll", refresh);
+    };
+  });
+
   const attribution = $derived(post as Partial<AttributedPost>);
   const anonymous = $derived(attribution.authorKind === "anonymous");
   const own = $derived(
@@ -276,7 +313,12 @@
     >
       <Link2 size={17} />
     </button>
-    <details class="post-more" data-dismissable bind:this={optionsMenu}>
+    <details
+      class="post-more"
+      data-dismissable
+      bind:this={optionsMenu}
+      bind:open={optionsOpen}
+    >
       <summary
         class="icon-button"
         aria-label="Discussion options"
@@ -284,7 +326,7 @@
       >
         <Ellipsis size={19} />
       </summary>
-      <div class="popup">
+      <div class="popup" class:above hidden={!optionsOpen}>
         <button
           disabled={pending}
           onclick={() => {
@@ -366,6 +408,10 @@
       right: auto;
       translate: min(0px, 100cqi - 100%);
     }
+  }
+  .post-more .popup.above {
+    top: auto;
+    bottom: calc(100% + 4px);
   }
   .reaction-symbol {
     /* Forced colors can replace a color emoji with a narrower text glyph. */
