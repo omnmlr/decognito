@@ -17,12 +17,14 @@
 
   let {
     mode,
+    signedIn,
     focusOnOpen,
     channels,
     registered,
     finish,
   }: {
     mode: "join" | "signin";
+    signedIn: boolean;
     focusOnOpen: boolean;
     channels: Channel[];
     registered: (account: Account) => void;
@@ -49,7 +51,6 @@
   let created = $state<Account | null>(null);
   let bio = $state("");
   let selected = $state<string[]>([]);
-  let editingSetup = $state(false);
   let checking = $state(false);
   let uncertainUsername = $state("");
   const registrationUnconfirmed = $derived(
@@ -99,6 +100,22 @@
       : { level: 2, label: "Could be stronger" };
   });
 
+  // A marked history entry is only a route hint. Never persist a handle,
+  // draft or identity, and never treat the marker as proof of a session.
+  let returning = false;
+  try {
+    returning = history.state?.identityCreated === true;
+  } catch {
+    // History state may be unavailable.
+  }
+  const completedEntry = $derived(
+    returning &&
+      mode === "join" &&
+      signedIn &&
+      !created &&
+      step === 0 &&
+      !policy,
+  );
   let active = true;
   onMount(() => {
     if (focusOnOpen) stageHeading?.focus();
@@ -141,7 +158,13 @@
       finish(account);
       return;
     }
+    try {
+      history.replaceState({ ...history.state, identityCreated: true }, "");
+    } catch {
+      // Registration still succeeded without a history hint.
+    }
     created = account;
+    bio = account.bio;
     registered(account);
     void move(4);
   }
@@ -237,23 +260,169 @@
     }
   }
 
-  async function saveSetup(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy || !created) return;
+  // These are additions only. A late guest catalog is not a read of the
+  // viewer’s interests, and skipping never means replacing a saved set.
+  let confirmed = $state<string[]>([]);
+  let exitIssue = $state<"changed" | "offline" | null>(null);
+  const bioChange = $derived(
+    Boolean(bio.trim() && bio.trim() !== created?.bio),
+  );
+  const pending = $derived(
+    selected.filter((slug) => !confirmed.includes(slug)),
+  );
+
+  function chooseInterest(slug: string) {
+    if (busy || confirmed.includes(slug)) return;
+    selected = selected.includes(slug)
+      ? selected.filter((value) => value !== slug)
+      : [...selected, slug];
+  }
+
+  function matches(account: Account | null) {
+    return Boolean(
+      created?.id &&
+      account?.id === created.id &&
+      account?.username === created.username,
+    );
+  }
+
+  // Registration confirmed a new identity, not that its cookie stayed in
+  // this browser. Check again before sending optional data for this identity.
+  async function currentViewer() {
+    const { account } = await request<{ account: Account | null }>(
+      "/me",
+      "GET",
+      undefined,
+      AbortSignal.timeout(10000),
+    );
+    if (!active) return;
+    if (account && matches(account)) return account;
+    if (account !== null && !account?.id) throw Error();
+    exitIssue = "changed";
+    await fail(
+      account
+        ? "Your sign-in changed. Return to Decognito to check your session."
+        : "You’re signed out. Return to Decognito to sign in again.",
+    );
+  }
+
+  async function saveBio() {
+    if (!created || busy) return;
+    if (!bioChange) return move(5);
+    const value = bio.trim();
     busy = true;
     error = "";
     try {
-      const result = await request<{ account: Account }>("/me", "PUT", { bio });
-      created = result.account;
-      registered(result.account);
-      await Promise.all(
-        selected.map((slug) =>
-          request(`/channels/${slug}`, "PUT", { subscribed: true }),
+      const viewer = await currentViewer();
+      if (!active || !viewer) return;
+      let saved = viewer;
+      if (viewer.bio !== value) {
+        if (viewer.bio !== created.bio) {
+          return await fail(
+            "Your bio changed elsewhere. Skip this step to keep it. You can edit it in Settings.",
+          );
+        }
+        try {
+          const { account } = await request<{ account: Account }>(
+            "/me",
+            "PUT",
+            { bio: value },
+            AbortSignal.timeout(10000),
+          );
+          if (!matches(account) || account.bio !== value) throw Error();
+          saved = account;
+        } catch {
+          // A missing response need not mean the bio was rejected.
+          if (!active) return;
+          const current = await currentViewer();
+          if (!active || !current) return;
+          if (current.bio !== value) throw Error();
+          saved = current;
+        }
+      }
+      if (!active) return;
+      created = saved;
+      bio = saved.bio;
+      registered(saved);
+      await move(5);
+    } catch {
+      await fail(
+        "Couldn’t confirm your bio was saved. Try again or skip this step and check in Settings.",
+      );
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function enter(skip = false) {
+    if (!created || busy) return;
+    // Even Skip needs an actual session: a successful registration response
+    // cannot prove that the browser kept the new cookie.
+    let checkingExit = skip || !pending.length;
+    busy = true;
+    error = "";
+    try {
+      let viewer = await currentViewer();
+      if (!viewer || !active) return;
+      if (checkingExit) return finish(viewer);
+      const choices = [...pending];
+      const receipts = await Promise.allSettled(
+        choices.map((slug) =>
+          request<{ ok: boolean }>(
+            `/channels/${encodeURIComponent(slug)}`,
+            "PUT",
+            { subscribed: true },
+            AbortSignal.timeout(10000),
+          ),
         ),
       );
-      finish(result.account);
-    } catch (cause) {
-      await fail(message(cause));
+      if (!active) return;
+      confirmed = [
+        ...confirmed,
+        ...choices.filter((_, i) => {
+          const receipt = receipts[i];
+          return receipt?.status === "fulfilled" && receipt.value.ok === true;
+        }),
+      ];
+      checkingExit = !pending.length;
+      if (checkingExit) {
+        // Channel receipts confirm additions, not the current sign-in.
+        viewer = await currentViewer();
+        if (!viewer || !active) return;
+      } else {
+        // Do not repeat a confirmed addition or infer a rollback. Read back
+        // only choices made here, never publish another session's set.
+        const { interests } = await request<{ interests: string[] }>(
+          "/me/interests",
+          "GET",
+          undefined,
+          AbortSignal.timeout(10000),
+        );
+        if (!active) return;
+        viewer = await currentViewer();
+        if (!viewer || !active) return;
+        if (!Array.isArray(interests)) throw Error();
+        confirmed = selected.filter(
+          (slug) => confirmed.includes(slug) || interests.includes(slug),
+        );
+        if (pending.length) throw Error();
+      }
+      finish(viewer);
+    } catch {
+      if (!active) return;
+      if (checkingExit) {
+        exitIssue = "offline";
+        return await fail(
+          "We couldn’t check your sign-in. Try again or reload Decognito.",
+        );
+      }
+      const savedNames = channels
+        .filter((c) => confirmed.includes(c.slug))
+        .map((c) => c.name);
+      await fail(
+        (savedNames.length ? "Saved: " + savedNames.join(", ") + ". " : "") +
+          "Couldn’t confirm all your interests. Try again or skip for now. Skipping won’t undo saved choices.",
+      );
     } finally {
       busy = false;
     }
@@ -263,112 +432,193 @@
 <main
   id="main"
   class="auth-page"
-  class:privacy-intro={mode === "join" && step === 0}
+  class:privacy-intro={mode === "join" && step === 0 && !completedEntry}
+  class:setup-interests={step === 5}
   tabindex="-1"
 >
   <header class="auth-top">
-    {#if mode === "join" && step > 0 && step < 4}
+    {#if mode === "join" && step > 0 && (step < 4 || (step === 5 && !exitIssue))}
       <button
         type="button"
         class="icon-button"
-        aria-label={step === 1 ? "Review privacy" : "Previous step"}
+        aria-label={step === 1
+          ? "Review privacy"
+          : step === 5
+            ? "Back to profile"
+            : "Previous step"}
         disabled={busy}
         onclick={() => move(step - 1)}
       >
         <ArrowLeft size={20} />
       </button>
     {:else}
-      <a href="/" class="wordmark" aria-label="Decognito home">decognito</a>
+      <a
+        href="/"
+        target={created || completedEntry ? "_self" : undefined}
+        class="wordmark"
+        aria-label="Decognito home"
+      >
+        decognito
+      </a>
+    {/if}
+    {#if step === 5 && !exitIssue}
+      <button
+        type="button"
+        class="text-button setup-skip"
+        disabled={busy}
+        onclick={() => enter(true)}
+      >
+        Skip for now
+      </button>
     {/if}
   </header>
 
-  {#if created}
+  {#if completedEntry}
     <section class="auth-step">
       <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
-        {editingSetup ? "Your profile" : "You’re in!"}
+        You’re signed in.
       </h1>
-      {#if !editingSetup}
-        <div class="identity-name">
-          <Avatar name={created.username} />
-          <h2>@{created.username}</h2>
-        </div>
-        <div class="auth-actions">
+      <p class="auth-lede">
+        You can update your profile and interests in Settings.
+      </p>
+      <div class="auth-actions">
+        <button
+          type="button"
+          class="button primary"
+          onclick={() => location.replace("/")}
+        >
+          Enter Decognito
+        </button>
+      </div>
+    </section>
+  {:else if created}
+    <section class="auth-step">
+      <div class="auth-progress">Step {step} of 5</div>
+      <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+        {step === 4 ? "Your profile" : "Your interests"}
+      </h1>
+      {#if !exitIssue}
+        {#if step === 4}
+          <div class="identity-name">
+            <Avatar name={created.username} />
+            <div>
+              <p class="auth-hint">Identity created</p>
+              <h2>@{created.username}</h2>
+            </div>
+          </div>
+          <div class="auth-field">
+            <div class="auth-label">
+              <label for="setup-bio">Bio</label>
+              <span class="auth-hint">Optional</span>
+            </div>
+            <textarea
+              id="setup-bio"
+              rows="3"
+              maxlength="160"
+              bind:value={bio}
+              readonly={busy}
+              aria-describedby="bio-notice"></textarea>
+            <p class="auth-hint" id="bio-notice">
+              Your bio is public. {created.bio
+                ? "Leave it blank to keep the bio you saved."
+                : "Leave it blank to skip."}
+            </p>
+          </div>
+        {:else if channels.length}
+          <div class="auth-setup">
+            <p id="setup-discovery" class="auth-lede">
+              Choose channels for your Interests feed. Other people can’t see
+              your choices.
+            </p>
+            <div
+              class="chip-list"
+              role="group"
+              aria-label="Interests"
+              aria-describedby="setup-discovery"
+            >
+              {#each channels as channel (channel.slug)}
+                {@const chosen = selected.includes(channel.slug)}
+                {@const saved = confirmed.includes(channel.slug)}
+                <button
+                  type="button"
+                  class="chip"
+                  class:selected={chosen}
+                  aria-pressed={chosen}
+                  aria-disabled={busy || saved}
+                  onclick={() => chooseInterest(channel.slug)}
+                >
+                  {#if chosen}<Check size={14} aria-hidden="true" />{/if}
+                  {channel.name}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {:else}
+          <p class="auth-lede" role="status">
+            Channels aren’t available yet. You can choose interests later in
+            Settings.
+          </p>
+        {/if}
+      {/if}
+      {#if error}<p
+          class="error"
+          role="alert"
+          tabindex="-1"
+          bind:this={errorElement}
+        >
+          {error}
+        </p>{/if}
+      <div class="auth-actions setup-actions">
+        {#if exitIssue}
+          {#if exitIssue === "offline"}
+            <button
+              type="button"
+              class="button primary"
+              disabled={busy}
+              onclick={() => enter(true)}
+            >
+              {busy ? "Checking…" : "Try again"}
+            </button>
+          {/if}
+          <button
+            type="button"
+            class={exitIssue === "offline" ? "text-button" : "button primary"}
+            onclick={() => location.replace("/")}
+          >
+            {exitIssue === "offline"
+              ? "Reload Decognito"
+              : "Return to Decognito"}
+          </button>
+        {:else if step === 4}
           <button
             type="button"
             class="button primary"
-            onclick={() => created && finish(created)}
+            disabled={busy}
+            onclick={saveBio}
           >
-            Continue to Home
+            {busy ? "Saving…" : bioChange ? "Save and continue" : "Continue"}
           </button>
-          <button
-            type="button"
-            class="button subtle"
-            onclick={async () => {
-              editingSetup = true;
-              await tick();
-              arrive();
-            }}
-          >
-            Set up your profile
-          </button>
-        </div>
-      {:else}
-        <form class="auth-setup" onsubmit={saveSetup}>
-          <div class="auth-field">
-            <label>
-              Bio <textarea rows="3" maxlength="160" bind:value={bio}
-              ></textarea>
-            </label>
-            <p class="auth-hint">Your bio is public. You can add it later.</p>
-          </div>
-          {#if channels.length}
-            <fieldset class="stack">
-              <legend>Interests</legend>
-              <p class="muted">
-                Your interests help you find discussions. Other people can’t see
-                the interests you select here.
-              </p>
-              <div class="chip-list">
-                {#each channels as channel (channel.slug)}
-                  <button
-                    type="button"
-                    class="chip"
-                    class:selected={selected.includes(channel.slug)}
-                    aria-pressed={selected.includes(channel.slug)}
-                    onclick={() =>
-                      (selected = selected.includes(channel.slug)
-                        ? selected.filter((slug) => slug !== channel.slug)
-                        : [...selected, channel.slug])}
-                  >
-                    {channel.name}
-                  </button>
-                {/each}
-              </div>
-            </fieldset>
-          {/if}
-          {#if error}<p
-              class="error"
-              role="alert"
-              tabindex="-1"
-              bind:this={errorElement}
-            >
-              {error}
-            </p>{/if}
-          <div class="auth-actions">
-            <button class="button primary" disabled={busy}>
-              {busy ? "Saving…" : "Save and continue"}
-            </button>
+          {#if bioChange}
             <button
               type="button"
-              class="button subtle"
+              class="text-button"
               disabled={busy}
-              onclick={() => created && finish(created)}
+              onclick={() => move(5)}
             >
               Skip for now
             </button>
-          </div>
-        </form>
-      {/if}
+          {/if}
+        {:else}
+          <button
+            type="button"
+            class="button primary"
+            disabled={busy}
+            onclick={() => enter()}
+          >
+            {busy ? "Entering…" : "Enter Decognito"}
+          </button>
+        {/if}
+      </div>
     </section>
   {:else}
     <form
@@ -377,7 +627,7 @@
       onsubmit={submit}
     >
       {#if mode === "join" && step > 0}
-        <div class="auth-progress">Step {step} of 3</div>
+        <div class="auth-progress">Step {step} of 5</div>
       {/if}
       {#if mode === "signin"}
         <h1 class="expressive" bind:this={stageHeading} tabindex="-1">

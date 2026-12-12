@@ -1282,6 +1282,7 @@
       <Auth
         mode={authMode}
         focusOnOpen={focusAuthHeading}
+        signedIn={ready && Boolean(account?.id)}
         channels={catalog.viewer === null ? catalog.rows : channels}
         registered={acceptAccount}
         finish={authenticated}

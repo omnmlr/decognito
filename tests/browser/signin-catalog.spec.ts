@@ -122,7 +122,10 @@ test("moving from sign-in to join loads the catalog before registration; first-r
       .getByRole("button", { name: "Create identity", exact: true })
       .click();
     await refreshing.promise;
-    await page.getByRole("button", { name: "Set up your profile" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Your profile" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
     const art = page
       .getByRole("group", { name: "Interests" })
       .getByRole("button", { name: "Art", exact: true });
