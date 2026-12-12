@@ -180,6 +180,25 @@ async function send(
   }
 }
 
+async function checkKeyCustody(recipients: Recipient[]) {
+  for (const { id, machine } of recipients) {
+    const status = await machine.crossSigningStatus();
+    try {
+      if (id === "B") {
+        assert(
+          status.hasMaster && status.hasSelfSigning && status.hasUserSigning,
+        );
+      } else {
+        assert(
+          !status.hasMaster && !status.hasSelfSigning && !status.hasUserSigning,
+        );
+      }
+    } finally {
+      status.free();
+    }
+  }
+}
+
 async function compare(probes: Probe[], byIdentity = false) {
   await initAsync();
   const machines: OlmMachine[] = [];
@@ -258,10 +277,12 @@ async function compare(probes: Probe[], byIdentity = false) {
     await refresh(sender);
     for (const { machine } of recipients) await refresh(machine);
 
-    const fingerprints = new Set(
-      recipients.map(({ machine }) => machine.identityKeys.ed25519.toBase64()),
-    );
-    assert(fingerprints.size === recipients.length);
+    for (const algorithm of ["ed25519", "curve25519"] as const) {
+      const keys = new Set(
+        machines.map((m) => m.identityKeys[algorithm].toBase64()),
+      );
+      assert(keys.size === machines.length);
+    }
     for (const { id, ownerSigns, peer } of probes) {
       const seen = await sender.getDevice(new UserId(b), new DeviceId(id));
       const endpoint = recipients.find((r) => r.id === id);
@@ -269,6 +290,10 @@ async function compare(probes: Probe[], byIdentity = false) {
       assert(
         seen.ed25519Key?.toBase64() ===
           endpoint.machine.identityKeys.ed25519.toBase64(),
+      );
+      assert(
+        seen.curve25519Key?.toBase64() ===
+          endpoint.machine.identityKeys.curve25519.toBase64(),
       );
       assert.equal(seen.isCrossSignedByOwner(), ownerSigns);
       assert.equal(seen.isVerified(), ownerSigns);
@@ -279,8 +304,10 @@ async function compare(probes: Probe[], byIdentity = false) {
       assert.equal(current.isLocallyTrusted(), peer === "local trust");
       assert.equal(current.isBlacklisted(), peer === "block");
     }
+    await checkKeyCustody(recipients);
     await claimSessions(sender, recipients);
     await send(sender, recipients, byIdentity);
+    await checkKeyCustody(recipients);
   } finally {
     for (const machine of machines) machine.close();
   }
