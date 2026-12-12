@@ -356,6 +356,44 @@ test("native feed filters fit their longest options when the panel wraps", async
   }
 });
 
+test("keyboard focus on Sort clears the fixed mobile navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const account = {
+    id: "reader",
+    username: "reader",
+    bio: "",
+    feedEnabled: true,
+  };
+  await page.route("**/api/v1/me", (route) =>
+    route.fulfill({ json: { account } }),
+  );
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/?view=latest");
+  await page.getByRole("button", { name: "Filter posts" }).press("Enter");
+  const sort = page.getByLabel("Sort by");
+  await expect(sort).toBeVisible();
+  await expect(page.locator(".bottom-navigation")).toBeVisible();
+  const clearance = () =>
+    sort.evaluate((select) => {
+      const bar = document.querySelector(".bottom-navigation")!;
+      return (
+        bar.getBoundingClientRect().top - select.getBoundingClientRect().bottom
+      );
+    });
+  // Align the field's bottom edge with the bar across system fonts.
+  const height = Math.floor(700 - (await clearance()));
+  await page.setViewportSize({ width: 320, height });
+  await page.getByRole("combobox", { name: "Discussion" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(sort).toBeFocused();
+  // Leave room for the 2px outline and 3px offset.
+  await expect.poll(clearance).toBeGreaterThanOrEqual(5);
+});
+
 test("long titles and Find people both fit the public feed as it reflows", async ({
   page,
 }) => {

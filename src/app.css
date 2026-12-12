@@ -1627,6 +1627,11 @@ fieldset {
       calc(7px + env(safe-area-inset-bottom))
       max(var(--gutter), env(safe-area-inset-left));
   }
+  /* Gecko can stop with the ring behind the bar. The unprefixed selector
+     also shifts the page on pointer activation in other engines. */
+  .filter-panel select:-moz-focusring {
+    scroll-margin-block-end: 0.75em;
+  }
   .product-footer {
     margin-bottom: calc(61px + env(safe-area-inset-bottom));
   }
