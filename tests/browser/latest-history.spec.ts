@@ -56,12 +56,7 @@ test("Latest restores only its own filters before one fresh read per traversal",
     }
     expect(await page.evaluate(() => history.state)).toEqual({
       other: 1,
-      latestFilters: {
-        type: "Question",
-        status: "unanswered",
-        sort: "recent",
-        open,
-      },
+      latestEntry: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
   }
   await restored(() => page.goForward(), true);
@@ -72,7 +67,12 @@ test("Latest restores only its own filters before one fresh read per traversal",
   await expect(page).toHaveURL("/messages");
   await restored(() => page.goBack(), true);
   await filter.click();
-  await restored(() => page.reload(), false);
+  await page.getByRole("link", { name: "Chats", exact: true }).click();
+  await restored(() => page.goBack(), false);
+  const count = reads.length;
+  await page.reload();
+  await expect.poll(() => reads.slice(count)).toEqual(["?view=latest"]);
+  await expect(filter).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("link", { name: "Chats", exact: true }).click();
   await page.getByRole("link", { name: "Home", exact: true }).click();
   await page.getByRole("link", { name: "Latest", exact: true }).click();
@@ -92,6 +92,7 @@ test("Latest ignores invalid filter history and respects Feed Off", async ({
   await page.evaluate(() =>
     history.replaceState(
       {
+        latestEntry: "unknown",
         latestFilters: {
           type: "Help",
           status: "",
@@ -172,3 +173,42 @@ test("Latest remembers the filter already applied when switching tabs", async ({
   await expect.poll(() => reads.slice(count)).toEqual([expected, expected]);
   await expect(page.getByLabel("Post type")).toHaveValue("Question");
 });
+
+for (const direct of [true, false]) {
+  test(`Latest forgets another viewer's filters after reload ${direct ? "here" : "and Back"}`, async ({
+    page,
+  }) => {
+    const { reads } = await feed(page);
+    await page.goto("/?view=latest");
+    const filter = page.getByRole("button", { name: "Filter posts" });
+    await filter.click();
+    await page.getByLabel("Post type").selectOption("Help");
+    await expect.poll(() => reads.at(-1)).toBe("?view=latest&type=Help");
+    if (!direct)
+      await page.getByRole("link", { name: "Chats", exact: true }).click();
+    await page.route("**/api/v1/me", (route) =>
+      route.fulfill({
+        json: {
+          account: {
+            id: "other",
+            username: "other",
+            bio: "",
+            feedEnabled: true,
+          },
+        },
+      }),
+    );
+    const before = reads.length;
+    await page.reload();
+    if (!direct) {
+      await expect(
+        page.getByRole("heading", { name: "Chats", exact: true }),
+      ).toBeVisible();
+      await page.goBack();
+    }
+    await expect(filter).toBeVisible();
+    await expect.poll(() => reads.length).toBeGreaterThan(before);
+    expect(reads.slice(before)).toEqual(["?view=latest"]);
+    await expect(filter).toHaveAttribute("aria-expanded", "false");
+  });
+}

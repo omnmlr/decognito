@@ -196,7 +196,6 @@
       const viewer = await request<{ account: Account | null }>("/me");
       if (revision !== sessionRevision) return;
       account = viewer.account;
-      restoreLatestFilters();
       signedOutKnown = viewer.account === null;
       ready = true;
     } catch (cause) {
@@ -403,16 +402,48 @@
     }
   }
 
+  // History holds an opaque handle, never a viewer or filter values.
+  // Reloads and entries outside the last 16 edited use the defaults.
+  const latestEntries = new Map<
+    string,
+    { type: string; status: string; sort: string; open: boolean }
+  >();
+  let latestOwner: string | undefined;
+  let latestRevision = 0;
+
+  function syncLatestOwner() {
+    const viewer = account?.feedEnabled ? account.id : undefined;
+    if (viewer !== latestOwner || latestRevision !== sessionRevision) {
+      latestEntries.clear();
+      latestOwner = viewer;
+      latestRevision = sessionRevision;
+    }
+    return viewer;
+  }
+
+  // Forget old entries even away from Latest. Check again synchronously on
+  // access: a navigation can precede the effect after a session transition.
+  $effect(() => {
+    syncLatestOwner();
+  });
+
   function rememberLatestFilters() {
-    if (!home || view !== "latest" || !account?.feedEnabled) return;
+    if (!syncLatestOwner() || !home || view !== "latest") return;
     try {
       const entry = history.state;
       if (entry != null && Object.getPrototypeOf(entry) !== Object.prototype)
         return;
-      history.replaceState(
-        { ...entry, latestFilters: { type, status, sort, open: filtersOpen } },
-        "",
-      );
+      let key = entry?.latestEntry;
+      if (!latestEntries.has(key)) {
+        key = crypto.randomUUID();
+        history.replaceState({ ...entry, latestEntry: key }, "");
+      }
+      latestEntries.delete(key);
+      latestEntries.set(key, { type, status, sort, open: filtersOpen });
+      if (latestEntries.size > 16) {
+        const oldest = latestEntries.keys().next().value;
+        if (oldest) latestEntries.delete(oldest);
+      }
     } catch {
       // Filtering still works if the browser declines a history update.
     }
@@ -421,23 +452,17 @@
   // Restore only view intent before the ordinary page-one request. Never
   // replay cards, viewer permissions or a previous pagination depth.
   function restoreLatestFilters() {
-    if (!home || view !== "latest" || !account?.feedEnabled) return;
+    if (!syncLatestOwner() || !home || view !== "latest") return;
     let saved;
     try {
-      saved = history.state?.latestFilters;
+      saved = latestEntries.get(history.state?.latestEntry);
     } catch {
       // Use the default filters when history is unavailable.
     }
-    const valid =
-      saved &&
-      (saved.type === "" || postTypes.includes(saved.type)) &&
-      ["", "solved", "unanswered"].includes(saved.status) &&
-      ["", "recent", "popular"].includes(saved.sort) &&
-      typeof saved.open === "boolean";
-    type = valid ? saved.type : "";
-    status = valid ? saved.status : "";
-    sort = valid ? saved.sort : "";
-    filtersOpen = valid ? saved.open : false;
+    type = saved?.type ?? "";
+    status = saved?.status ?? "";
+    sort = saved?.sort ?? "";
+    filtersOpen = saved?.open ?? false;
   }
 
   function updateLocation(fromCard = false) {
