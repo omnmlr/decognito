@@ -616,3 +616,44 @@ test.describe("Channels arrival", () => {
     expect(fixture.attempts()).toBe(1);
   });
 });
+
+test("collapsing discussion filters keeps the applied criteria visible and described", async ({
+  page,
+}) => {
+  await discovery(page, false);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto("/discover?q=paper+boats");
+  const search = page.getByRole("searchbox");
+  await expect(search).toHaveAccessibleDescription(
+    /people, channels and public discussions/i,
+  );
+  await search.press("Tab");
+  const submit = page.getByRole("button", { name: "Search", exact: true });
+  await expect(submit).toBeFocused();
+  await page.keyboard.press("Tab");
+  const filter = page.getByRole("button", {
+    name: "Filter discussions",
+    exact: true,
+  });
+  await expect(filter).toBeFocused();
+  await filter.press("Enter");
+  for (const [name, value] of [
+    ["Post type", "Recommendation"],
+    ["Discussion", "unanswered"],
+    ["Sort by", "popular"],
+  ] as const) {
+    await page.getByRole("combobox", { name, exact: true }).selectOption(value);
+  }
+  await filter.press("Enter");
+  await expect(filter).toHaveAttribute("aria-expanded", "false");
+  const summary = "Recommendation · Unanswered · Most votes";
+  await expect(page.getByText(summary)).toBeVisible();
+  await expect(filter).toHaveAccessibleDescription(summary);
+  await expect(page.getByRole("heading", { name: "No results" })).toBeVisible();
+  await expect(search).toHaveValue("paper boats");
+  await filter.press("Enter");
+  await expect(page.getByRole("combobox", { name: "Post type" })).toHaveValue(
+    "Recommendation",
+  );
+  await expect(page.getByText(summary)).toHaveCount(0);
+});
