@@ -30,7 +30,7 @@
   --on-primary: #252525;
   --error: #ffe0dc;
   --success: #dadce0;
-  --focus: #f3f4f6;
+  --focus: #acacac;
   --radius: 10px;
   --small-radius: 8px;
   --gutter: clamp(18px, 4vw, 42px);
@@ -51,7 +51,7 @@
   --on-primary: #f4f4f4;
   --error: #792e26;
   --success: #252525;
-  --focus: #212121;
+  --focus: #606060;
 }
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] {
@@ -70,7 +70,7 @@
     --on-primary: #f4f4f4;
     --error: #792e26;
     --success: #252525;
-    --focus: #212121;
+    --focus: #606060;
   }
 }
 
@@ -118,9 +118,77 @@ select,
 summary {
   -webkit-tap-highlight-color: transparent;
 }
+/* Follow native modality. A keyboard target gets a single ring, separated
+   from a solid action. Keep the browser's own text selection and pickers. */
 :focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  outline-offset: 2px;
+}
+:where(a, summary, button):focus-visible {
+  border-radius: 5px;
+}
+/* Text inputs can match :focus-visible even after a tap. Draw over the
+   resting stroke rather than adding a second frame. WebKit can focus a
+   native date segment without matching :focus-visible on its input. */
+:is(
+  input:not([type="checkbox"], [type="radio"]):focus-visible,
+  input[type="datetime-local"]:focus-within,
+  textarea:focus-visible,
+  select:focus-visible,
+  .auth-entry:has(input:focus-visible)
+) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+@media (forced-colors: none) {
+  :is(.button.subtle, .button.signature, .chip:not(.selected)):focus-visible {
+    outline-offset: -1px;
+  }
+}
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme] {
+    --focus: CanvasText;
+  }
+}
+
+/* A route or step destination is not an actionable control. Keep the mark
+   close to the text, including when Skip focuses the surrounding landmark. */
+main[tabindex="-1"]:has(h1):focus-visible,
+:is(h1, h2, h3)[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+:is(h1, h2, h3)[tabindex="-1"]:focus-visible,
+main[tabindex="-1"]:focus-visible h1 {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-end: -6px;
+    width: 1.125em;
+    border-block-end: 2px solid var(--focus);
+    border-radius: 2px;
+  }
+}
+main.landing:focus-visible h1::before {
+  inset-inline: 0;
+  margin-inline: auto;
+}
+:is(.feed-heading, .post-card) h1:focus-visible::before {
+  inset-block-end: -3px;
+}
+:is(.main-column > p.muted, .empty[role="alert"])[tabindex="-1"]:focus-visible {
+  position: relative;
+  outline: none;
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -8px;
+    inset-block-start: 0;
+    height: min(100%, 2em);
+    border-inline-start: 3px solid var(--focus);
+  }
 }
 h1,
 h2,
@@ -328,7 +396,6 @@ svg {
   max-width: 690px;
   min-width: 0;
   margin-inline: auto;
-  outline: none;
 }
 .product-content.with-discovery {
   display: grid;
@@ -466,6 +533,7 @@ svg {
 }
 .landing-lede {
   max-width: 44ch;
+  text-wrap: balance;
   font-size: clamp(1rem, 2vw, 1.24rem);
   margin-top: 10px;
   color: var(--muted);
@@ -515,9 +583,6 @@ svg {
   justify-content: space-between;
   gap: 14px;
   margin: 8px 0 28px;
-}
-.page-heading h1:focus {
-  outline: none;
 }
 .page-heading p:not(.eyebrow) {
   margin-top: 8px;
@@ -1236,38 +1301,8 @@ kbd {
   font-size: 1.0625rem;
   letter-spacing: -0.018em;
 }
-:is(
-    .account-identity h1,
-    .settings-heading h1,
-    #active-sessions-heading
-  )[tabindex="-1"]:focus-visible {
-  position: relative;
-  outline: none;
-}
 .account-identity h1 + small {
   margin-top: 10px;
-}
-:is(
-    .account-identity h1,
-    .settings-heading h1,
-    #active-sessions-heading
-  )[tabindex="-1"]:focus-visible::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-end: -8px;
-  width: 1.25em;
-  border-bottom: 3px solid var(--focus);
-  border-radius: 2px;
-}
-@media (forced-colors: active) {
-  :is(
-      .account-identity h1,
-      .settings-heading h1,
-      #active-sessions-heading
-    )[tabindex="-1"]:focus-visible::before {
-    border-color: CanvasText;
-  }
 }
 .discovery-heading {
   align-items: flex-start;
@@ -1276,31 +1311,6 @@ kbd {
 .discovery-heading h1 {
   font-size: clamp(1.5625rem, 4vw, 2.125rem);
   letter-spacing: -0.045em;
-}
-/* Mark the destination, not the full width of a noninteractive heading. */
-:is(.discovery-heading h1, .discovery-section h2)[tabindex="-1"]:focus-visible {
-  position: relative;
-  outline: none;
-}
-:is(
-    .discovery-heading h1,
-    .discovery-section h2
-  )[tabindex="-1"]:focus-visible::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-end: -7px;
-  width: 1.25em;
-  border-block-end: 3px solid var(--focus);
-  border-radius: 2px;
-}
-@media (forced-colors: active) {
-  :is(
-      .discovery-heading h1,
-      .discovery-section h2
-    )[tabindex="-1"]:focus-visible::before {
-    border-color: CanvasText;
-  }
 }
 .channel-heading > div {
   min-width: 0;
@@ -1426,35 +1436,11 @@ kbd {
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.reply {
-  border-top: 1px solid var(--stroke);
-  padding-top: 10px;
-}
-.reply header,
 .session-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 9px;
-}
-.reply time,
-.reply small {
-  color: var(--faint);
-  font-size: 12px;
-}
-.reply p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 7px 0 4px;
-}
-.reply.depth-1 {
-  margin-left: 10px;
-}
-.reply.depth-2 {
-  margin-left: 20px;
-}
-.reply.depth-3 {
-  margin-left: 30px;
 }
 .thread h2 {
   display: flex;
@@ -1809,9 +1795,6 @@ fieldset {
   border: 0;
   padding-inline: 0;
 }
-.reply > p {
-  font-size: 1rem;
-}
 
 /* Discussions: a short masthead above a continuous reading lane. */
 .product-content:has(.feed-heading) {
@@ -1936,25 +1919,6 @@ fieldset {
 }
 .post-card .reactions:has(.chip) {
   margin-bottom: 4px;
-}
-.post-card h1:focus-visible,
-.feed-heading h1:focus-visible {
-  position: relative;
-  outline: none;
-}
-.post-card h1:focus-visible::after,
-.feed-heading h1:focus-visible::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: -3px;
-  width: 1.25em;
-  height: 3px;
-  background: var(--focus);
-  @media (forced-colors: active) {
-    background: CanvasText;
-    forced-color-adjust: none;
-  }
 }
 @media (max-width: 799px) {
   .post-card:not(.full) {

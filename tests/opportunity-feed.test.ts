@@ -270,50 +270,129 @@ it("checks every older answered candidate before promoting the last eligible one
     );
 });
 
-it("hydrates visible reply counts only for the selected deep Interests page and lookahead", async () => {
-  // Exact ties test deterministic ID ordering. Each post has one visible reply,
-  // one blocked reply and the same creation time, including the anonymous post.
-  db.exec("INSERT INTO blocks VALUES ('reader', 'blocked')");
-  for (let i = 0; i < 90; i++) {
-    const id = "rankpage" + String(i).padStart(3, "0");
-    add(id, "Discussion", hour, { anonymous: i === 18 });
-    reply("visible" + i, id, "author");
-    reply("blocked" + i, id, "blocked");
+it.each([1, 5])(
+  "hydrates visible reply counts only for Interests page %i and lookahead",
+  async (page) => {
+    const highest = 89 - (page - 1) * 15;
+    // Exact ties test deterministic ID ordering. Each post has one visible reply,
+    // one blocked reply and the same creation time, including the anonymous post.
+    db.exec("INSERT INTO blocks VALUES ('reader', 'blocked')");
+    for (let i = 0; i < 90; i++) {
+      const id = "rankpage" + String(i).padStart(3, "0");
+      add(id, "Discussion", hour, { anonymous: i === highest - 11 });
+      reply("visible" + i, id, "author");
+      reply("blocked" + i, id, "blocked");
+    }
+    const prepare = db.prepare.bind(db);
+    let seen = 0;
+    db.function("countVisibleForFixture", () => ++seen);
+    db.prepare = (sql) =>
+      prepare(
+        sql.includes("LIMIT 16 OFFSET")
+          ? sql.replace(
+              "(SELECT COUNT(*)",
+              "(SELECT COUNT(countVisibleForFixture())",
+            )
+          : sql,
+      );
+    try {
+      const result = await read(pages(ordinary, page));
+      expect(ids(result)).toEqual(
+        Array.from(
+          { length: 15 },
+          (_, i) => "rankpage" + String(highest - i).padStart(3, "0"),
+        ),
+      );
+      expect(result.next).toBe(true);
+      expect(result.posts.every((item) => item.replies === 1)).toBe(true);
+      expect(
+        result.posts.find(
+          (item) =>
+            item.id === "rankpage" + String(highest - 11).padStart(3, "0"),
+        )?.author,
+      ).toBe("nobody");
+      expect(seen).toBe(16);
+      seen = 0;
+      const last = await read(pages(ordinary, 6));
+      expect(last.next).toBe(false);
+      expect(seen).toBe(15);
+      seen = 0;
+      expect(await read(pages(ordinary, 7))).toEqual({
+        posts: [],
+        next: false,
+      });
+      expect(seen).toBe(0);
+    } finally {
+      db.prepare = prepare;
+    }
+  },
+);
+
+it("counts a matching subscription once, rejects any muted tag and respects the recency floor and inclusive cutoff", async () => {
+  const day = 24 * hour;
+  await interests("reader", ["science", "art", "technology"]);
+  add("third-match", "Discussion", 2 * hour, {
+    channel: "music",
+    author: "reader",
+    anonymous: true,
+  });
+  add("two-matches", "Discussion", 3 * hour);
+  add("muted", "Discussion", 0);
+  add("unsubscribed", "Discussion", 0, { channel: "life" });
+  add("boundary", "Discussion", 30 * day);
+  add("expired", "Discussion", 30 * day + 1);
+  add("floor", "Discussion", 3 * day);
+  db.exec(`
+    INSERT INTO post_channels VALUES ('third-match','life',1),('third-match','science',2),
+      ('two-matches','art',1),('muted','art',1),('muted','technology',2);
+    UPDATE channel_settings SET muted=1 WHERE identity_id='reader' AND channel='technology';
+  `);
+  const page = await read(ordinary);
+  expect(ids(page)).toEqual([
+    "third-match",
+    "two-matches",
+    "unsubscribed",
+    "floor",
+    "boundary",
+  ]);
+  expect(page.posts[0]).toMatchObject({
+    author: "nobody",
+    canManage: true,
+    authorKind: "anonymous",
+  });
+  expect(page.next).toBe(false);
+  // The same account can still explicitly request ordinary Interests with Feed Off.
+  db.exec("UPDATE identities SET feed_enabled=0 WHERE id='reader'");
+  expect(await read(ordinary)).toEqual(page);
+  expect((await call(preview)).status).toBe(403);
+});
+
+it("keeps signed raw vote totals but clips both ranking extremes before time and ID ties", async () => {
+  const vote = db.prepare("INSERT INTO votes VALUES(?,?,?)");
+  for (let i = 0; i < 12; i++)
+    db.prepare(
+      "INSERT INTO identities(id,username,created_at) VALUES(?,?,1)",
+    ).run("voter" + i, "voter" + i);
+  for (const [id, net, age] of [
+    ["older-positive", 12, hour],
+    ["newer-positive", 6, 0],
+    ["older-negative", -6, hour],
+    ["newer-negative", -12, 0],
+    ["same-score-older", 1, 6 * hour],
+    ["same-score-newer", 0, 0],
+  ] as const) {
+    add(id, "Discussion", age);
+    for (let i = 0; i < Math.abs(net); i++)
+      vote.run("voter" + i, id, Math.sign(net));
   }
-  const prepare = db.prepare.bind(db);
-  let seen = 0;
-  db.function("countVisibleForFixture", () => ++seen);
-  db.prepare = (sql) =>
-    prepare(
-      sql.includes("LIMIT 16 OFFSET")
-        ? sql.replace(
-            "(SELECT COUNT(*)",
-            "(SELECT COUNT(countVisibleForFixture())",
-          )
-        : sql,
-    );
-  try {
-    const result = await read(pages(ordinary, 5));
-    expect(ids(result)).toEqual(
-      Array.from(
-        { length: 15 },
-        (_, i) => "rankpage" + String(29 - i).padStart(3, "0"),
-      ),
-    );
-    expect(result.next).toBe(true);
-    expect(result.posts.every((item) => item.replies === 1)).toBe(true);
-    expect(result.posts.find((item) => item.id === "rankpage018")?.author).toBe(
-      "nobody",
-    );
-    expect(seen).toBe(16);
-    seen = 0;
-    const last = await read(pages(ordinary, 6));
-    expect(last.next).toBe(false);
-    expect(seen).toBe(15);
-    seen = 0;
-    expect(await read(pages(ordinary, 7))).toEqual({ posts: [], next: false });
-    expect(seen).toBe(0);
-  } finally {
-    db.prepare = prepare;
-  }
+  const result = await read(ordinary);
+  expect(ids(result)).toEqual([
+    "newer-positive",
+    "older-positive",
+    "same-score-newer",
+    "same-score-older",
+    "newer-negative",
+    "older-negative",
+  ]);
+  expect(result.posts.map((p) => p.score)).toEqual([6, 12, 0, 1, -12, -6]);
 });

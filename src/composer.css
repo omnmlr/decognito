@@ -75,12 +75,8 @@
     position: absolute;
     left: -1px;
     inset-block: 10px;
-    width: 3px;
+    border-inline-start: 3px solid var(--focus);
     border-radius: 2px;
-    background: var(--focus);
-  }
-  .writing:focus-within {
-    border-color: var(--text);
   }
   .writing textarea {
     color: var(--text);
@@ -97,10 +93,8 @@
     line-height: 1.3;
     letter-spacing: -0.025em;
   }
-  @media not (forced-colors: active) {
-    .writing textarea:focus-visible {
-      outline: none;
-    }
+  .writing textarea:focus-visible {
+    outline: none;
   }
   .metadata,
   .channels {

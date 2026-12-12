@@ -26,12 +26,13 @@ const visiblePostReplies = `
   WHERE r.post = p.id AND r.deleted_at IS NULL AND NOT EXISTS
     (SELECT 1 FROM blocks WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author))
 `;
-const postSource = `
-  FROM posts p JOIN identities u ON u.id = p.author
+const postJoins = `
+  JOIN identities u ON u.id = p.author
   LEFT JOIN post_settings s ON s.identity_id = ?1 AND s.post = p.id`;
+const postSource = `FROM posts p ${postJoins}`;
 const netVotes =
   "COALESCE((SELECT SUM(value) FROM votes WHERE post = p.id), 0)";
-const postSelect = `
+const postFields = `
   SELECT p.id, CASE WHEN p.anonymous = 1 THEN 'nobody' ELSE u.username END AS author,
     CASE WHEN p.anonymous = 1 THEN 'anonymous' ELSE 'named' END AS authorKind,
     (?1 <> '' AND p.author = ?1) AS canManage, p.title, p.body, p.context, p.type,
@@ -40,8 +41,8 @@ const postSelect = `
     (SELECT COUNT(*) ${visiblePostReplies}) AS replies,
     COALESCE((SELECT value FROM votes WHERE identity_id = ?1 AND post = p.id), 0) AS vote,
     COALESCE(s.saved, 0) AS saved, COALESCE(s.muted, 0) AS muted
-  ${postSource}
 `;
+const postSelect = `${postFields} ${postSource}`;
 const visible = `u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM blocks
   WHERE (owner = ?1 AND target = u.id) OR (target = ?1 AND owner = u.id))`;
 
@@ -51,9 +52,22 @@ const unmutedPost = "COALESCE(s.muted, 0) = 0";
 const subscribedChannel = `EXISTS (SELECT 1 FROM post_channels pc JOIN channel_settings cs
       ON cs.channel = pc.channel WHERE cs.identity_id = ?1 AND cs.subscribed = 1 AND pc.post = p.id)`;
 const recentOrder = "p.created_at DESC, p.id DESC";
+function recentIds(cutoff: string, key: "id" | "rowid AS postrow") {
+  return `SELECT ${key} FROM posts WHERE created_at >= ${cutoff}
+      ORDER BY created_at DESC, id DESC LIMIT 600`;
+}
 function recentPool(cutoff: string) {
-  return `p.id IN (SELECT id FROM posts WHERE created_at >= ${cutoff}
-      ORDER BY created_at DESC, id DESC LIMIT 600)`;
+  return `p.id IN (${recentIds(cutoff, "id")})`;
+}
+
+// On page one, check each post's at most three tags against the reader's
+// fixed set. IS TRUE keeps IN a membership test, not a loop over every
+// setting for every candidate. Skip the tag probe when the set is empty.
+function matchesTag(flag: "muted" | "subscribed") {
+  const channels = `SELECT channel FROM channel_settings WHERE identity_id = ?1 AND ${flag} = 1`;
+  return `(CASE WHEN EXISTS (${channels}) THEN EXISTS (
+      SELECT 1 FROM post_channels pc WHERE pc.post = p.id AND (pc.channel IN (${channels})) IS TRUE
+    ) ELSE 0 END)`;
 }
 function rankValue(
   recency: string,
@@ -169,6 +183,14 @@ export function feed(
     params.push(value);
     return `?${params.length}`;
   };
+  const windowed =
+    (filters.view === "interests" || filters.view === "world") &&
+    !filters.q &&
+    !filters.author &&
+    !filters.channel;
+  const personalized =
+    windowed && !!viewer && filters.view === "interests" && !filters.sort;
+  const firstInterests = personalized && filters.page === 1;
   const clauses = [visible];
   if (filters.author)
     clauses.push(
@@ -179,7 +201,9 @@ export function feed(
       `EXISTS (SELECT 1 FROM post_channels WHERE post = p.id AND channel = ${placeholder(filters.channel)})`,
     );
   } else if (filters.view !== "saved" && !filters.author) {
-    clauses.push(unmutedChannel);
+    clauses.push(
+      firstInterests ? `NOT ${matchesTag("muted")}` : unmutedChannel,
+    );
   }
   if (!filters.author && filters.view !== "saved") clauses.push(unmutedPost);
   if (filters.view === "saved") clauses.push("s.saved = 1");
@@ -209,47 +233,48 @@ export function feed(
         WHERE replies_search MATCH ${query} AND NOT EXISTS (SELECT 1 FROM blocks
           WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author)) LIMIT 500))`);
   }
-  let order = recentOrder;
-  let lateRank: string | undefined;
-  if (
-    (filters.view === "interests" || filters.view === "world") &&
-    !filters.q &&
-    !filters.author &&
-    !filters.channel
-  ) {
-    const cutoff = placeholder(now - 30 * 86_400_000);
-    clauses.push(recentPool(cutoff));
-    const clock = placeholder(now);
-    // Later ranked pages otherwise hydrate intermediate candidates that OFFSET discards.
-    // Keep page one and every non-personalized/explicit-sort query on their original plan.
-    if (
-      viewer &&
-      filters.view === "interests" &&
-      !filters.sort &&
-      filters.page > 1
-    )
-      lateRank = rankValue(clock, subscribedChannel);
-    order = rankOrder(clock, filters.view === "interests" && subscribedChannel);
-  }
-  if (filters.sort === "recent") order = recentOrder;
-  if (filters.sort === "popular")
-    order = "score DESC, p.created_at DESC, p.id DESC";
+  const cutoff = windowed ? placeholder(now - 30 * 86_400_000) : "";
+  const clock = windowed ? placeholder(now) : "";
   const offset = placeholder((filters.page - 1) * 15);
-  const list = rows<RawPost>(
-    db,
-    lateRank
-      ? `
+  if (windowed && !firstInterests) clauses.push(recentPool(cutoff));
+  const where = clauses.join(" AND ");
+  let sql: string;
+  if (firstInterests) {
+    // Stream the same 600 global candidates before applying viewer filters.
+    // Rowids are statement-local join keys, never output or used to rank.
+    // Carry both tie keys through the LIMIT so SQLite can reuse its order.
+    sql = `
+    WITH page AS (
+      SELECT p.rowid AS postrow, p.created_at, p.id,
+             ${rankValue(clock, matchesTag("subscribed"))} AS rank
+      FROM (${recentIds(cutoff, "rowid AS postrow")}) recent
+      JOIN posts p ON p.rowid = recent.postrow ${postJoins}
+      WHERE ${where} ORDER BY rank DESC, ${recentOrder} LIMIT 16 OFFSET ${offset}
+    )
+    ${postFields} FROM page JOIN posts p ON p.rowid = page.postrow ${postJoins}
+    ORDER BY page.rank DESC, page.created_at DESC, page.id DESC`;
+  } else if (personalized) {
+    // Later ranked pages must not hydrate rows discarded by OFFSET.
+    sql = `
     WITH page AS MATERIALIZED (
-      SELECT p.id, ${lateRank} AS rank
-      ${postSource} WHERE ${clauses.join(" AND ")}
+      SELECT p.id, ${rankValue(clock, subscribedChannel)} AS rank
+      ${postSource} WHERE ${where}
       ORDER BY rank DESC, ${recentOrder} LIMIT 16 OFFSET ${offset}
     )
     ${postSelect} JOIN page ON page.id = p.id
-    ORDER BY page.rank DESC, ${recentOrder}
-    `
-      : `${postSelect} WHERE ${clauses.join(" AND ")} ORDER BY ${order} LIMIT 16 OFFSET ${offset}`,
-    ...params,
-  );
+    ORDER BY page.rank DESC, ${recentOrder}`;
+  } else {
+    let order = recentOrder;
+    if (filters.sort === "popular")
+      order = "score DESC, p.created_at DESC, p.id DESC";
+    else if (windowed && !filters.sort)
+      order = rankOrder(
+        clock,
+        filters.view === "interests" && subscribedChannel,
+      );
+    sql = `${postSelect} WHERE ${where} ORDER BY ${order} LIMIT 16 OFFSET ${offset}`;
+  }
+  const list = rows<RawPost>(db, sql, ...params);
   return {
     posts: expand(db, list.slice(0, 15), viewer),
     next: list.length > 15 && filters.page < 50,

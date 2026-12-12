@@ -233,6 +233,61 @@ it("preserves the release privacy gates through the real loopback listener", asy
   });
 }, 10_000);
 
+it("keeps API and static misses out of the release shell and cache", async () => {
+  await withRelease(async (directory) => {
+    await mkdir(join(directory, "dist/assets"));
+    await mkdir(join(directory, "dist/brand"));
+    await withListener(directory, async (at) => {
+      for (const method of ["GET", "HEAD"]) {
+        const navigation = { method, headers: { Accept: "text/html" } };
+        for (const path of [
+          "/assets",
+          "/assets/",
+          "/assets/missing.js",
+          "/brand",
+          "/brand/",
+          "/brand/missing.svg",
+          "/third-party-notices.txt",
+        ]) {
+          const miss = await at(path, navigation);
+          expect(miss.status, path).toBe(404);
+          expect(miss.headers.get("Cache-Control"), path).toBe("no-store");
+          const body = await miss.text();
+          expect(body, path).not.toBe(shell);
+          if (method === "HEAD") expect(body, path).toBe("");
+        }
+        for (const path of [
+          "/api",
+          "/api/",
+          "/api/v1/missing",
+          "/api/v2/missing",
+        ]) {
+          const miss = await at(path, navigation);
+          expect(miss.status, path).toBe(404);
+          expect(miss.headers.get("Cache-Control"), path).toBe("no-store");
+          expect(miss.headers.get("Content-Type"), path).toContain(
+            "application/json",
+          );
+          if (method === "HEAD") expect(await miss.text(), path).toBe("");
+          else expect((await miss.json()).error, path).toBeTypeOf("string");
+        }
+        for (const path of [
+          "/@ordinary-reader",
+          "/assets-place",
+          "/brands",
+          "/apiary",
+        ]) {
+          const page = await at(path, navigation);
+          expect(page.status, path).toBe(200);
+          expect(page.headers.get("Content-Type"), path).toContain("text/html");
+          expect(page.headers.get("Cache-Control"), path).toBe("no-store");
+          expect(await page.text(), path).toBe(method === "HEAD" ? "" : shell);
+        }
+      }
+    });
+  });
+}, 10_000);
+
 it("preserves an owner’s session revocation, an unrelated session, its privacy choice and closed enrollment across a service restart", async () => {
   await withRelease(async (directory, dbPath) => {
     const owner = await enroll(dbPath, "restart-owner");

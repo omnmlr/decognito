@@ -30,11 +30,13 @@ Use a neutral charcoal canvas across the defining dark theme. Keep secondary sur
 | Muted text                  | `#B9B9B9` | `#525252` |
 | Decorative rule             | `#595959` | `#C8C6C2` |
 | Control outline             | `#8C8C8C` | `#76736D` |
-| Focus ring                  | `#F3F4F6` | `#212121` |
+| Focus indicator             | `#ACACAC` | `#606060` |
 | Outgoing / solid control    | `#DADCE0` | `#343434` |
 | On outgoing                 | `#252525` | `#F4F4F4` |
 
 The reference values come from the design brief. Dark primary text on canvas is 7.9:1, muted on canvas 5.5:1 and control outline on canvas 3.2:1. Treat decorative rules as visual separation only. Pair semantic colours with words or recognizable controls.
+
+Give each focused target one visible cue. Follow native keyboard focus with a 2 px ring, separated from filled actions. Draw over a field’s resting border, including after a tap, or mark only the active writing area within a shared editor. Password reveal owns its own ring instead of lighting up the whole field. Mark a focused heading with a short underline and a status destination with a leading rule. Keep native picker selection, pressed state and validation distinct, and use system colors in forced colors.
 
 ## Type
 
@@ -96,7 +98,7 @@ The Svelte integration uses the approved design for supported routes. Native bro
 
 ## Approved screen groups
 
-Flatten the preview chrome from the visual references. Use neutral charcoal with no outer device frame. Give privacy introduction a separate, visible read before credentials. Stack the two privacy groups on phones. The three-step onboarding uses a 420 px reading measure, 53 px tonal fields and 50 px full-width primary actions. Reserve the signature outline **Go decognito** for entry. Finish with **Create identity** below the full, wrapping permanent username, consequence and acknowledgement. Show the step next to its heading. On keyboard arrival use a short, high-contrast underline on the programmatically focused heading, not a full-line rectangle. Keep the complete focus ring on controls; password input and reveal button each own their cue. Confirm username permanence and password retention explicitly. Verification belongs on confirmation. Never suggest an availability or security guarantee from a visual state alone.
+Flatten the preview chrome from the visual references. Use neutral charcoal with no outer device frame. Give privacy introduction a separate, visible read before credentials. Stack the two privacy groups on phones. The first three steps use a 420 px reading measure, 53 px tonal fields and 50 px full-width primary actions. Reserve the signature outline **Go decognito** for entry. Use **Create identity** below the full, wrapping permanent username, consequence and acknowledgement. After confirmed creation, continue directly to step four (initials, username and an optional public bio) and step five (private channel choices and **Enter Decognito**). Keep both skippable. Never ask a returning account to overwrite existing details as a new identity. Show the step next to its heading. On keyboard arrival use a short, high-contrast underline on the programmatically focused heading, not a full-line rectangle. Keep the complete focus ring on controls; password input and reveal button each own their cue. Confirm username permanence and password retention explicitly. Verification belongs on confirmation. Never suggest an availability or security guarantee from a visual state alone.
 
 Public reading retains Interests, Friends, World and Latest with Saved as its own view. Put direct vote actions and native reaction chips on both cards and replies. Keep deeper branches readable with a bounded indent and an expandable continuation. Copy the canonical discussion link rather than the current feed address. Keep the same neutral @nobody avatar in posts, replies and author tools.
 

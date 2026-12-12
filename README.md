@@ -46,6 +46,7 @@ npm run test:browser
 
 Set `PLAYWRIGHT_CHROMIUM_PATH` to use an installed Chromium binary. Browser tests launch a separate application with an in-memory database. Scripts in `scripts/` include reproducible, local benchmarks for the password KDF and representative public queries.
 
+- [December 12 backend continuation and private rehearsal](docs/handoffs/2026-12-12-backend.md)
 - [December 11 engineering checkpoint and test handoff](docs/handoffs/2026-12-11-checkpoint.md)
 - [Product and architecture](docs/product.md)
 - [Security decisions and release checks](docs/security.md)
