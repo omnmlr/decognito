@@ -97,15 +97,31 @@
       list.push(item);
       byParent.set(key, list);
     }
-    const sorted: { item: Reply; depth: number }[] = [];
-    const stack = [...(byParent.get(null) ?? [])]
+    type Entry = { item: Reply; depth: number; origin?: string | null };
+    const sorted: Entry[] = [];
+    const stack: Entry[] = [...(byParent.get(null) ?? [])]
       .reverse()
       .map((item) => ({ item, depth: 0 }));
     while (stack.length) {
       const entry = stack.pop()!;
       sorted.push(entry);
-      for (const item of [...(byParent.get(entry.item.id) ?? [])].reverse()) {
-        stack.push({ item, depth: entry.depth + 1 });
+      const parent = entry.item;
+      const children = byParent.get(parent.id) ?? [];
+      const publicParent =
+        parent.authorKind === "anonymous"
+          ? "nobody"
+          : parent.authorKind === "named"
+            ? parent.author
+            : null;
+      for (const item of [...children].reverse()) {
+        // The indent caps at three levels. Also name the public parent
+        // when an earlier branch separates it from this reply.
+        const separated = item !== children[0] || entry.depth >= 2;
+        stack.push({
+          item,
+          depth: entry.depth + 1,
+          origin: separated ? publicParent : null,
+        });
       }
     }
     return sorted;
@@ -467,8 +483,8 @@
     Return there to continue.
   </p>
 {:else if account}
-  <form class="stack" onsubmit={submit} oninput={claimDraft}>
-    {#if parent || editing}<div class="button-row">
+  <form class="reply-editor" onsubmit={submit} oninput={claimDraft}>
+    {#if parent || editing}<div class="reply-target">
         <small>
           {editing ? "Editing your reply" : `Replying to @${parent?.author}`}
         </small>
@@ -516,21 +532,30 @@
           account.
         </p>{/if}
     {/if}
-    <textarea
-      aria-label="Your reply"
-      placeholder="Add to the discussion…"
-      bind:this={editor}
-      bind:value={draft}
-      readonly={busy || uncertain}
-      rows="3"
-      maxlength="2000"
-      required></textarea>
-    <button
-      class="button primary align-right reply-submit"
-      aria-disabled={busy || loadingReplies}
-    >
-      {editing ? "Save reply" : uncertain ? "Retry reply" : "Post reply"}
-    </button>
+    <div class="reply-surface">
+      <textarea
+        aria-label="Your reply"
+        placeholder="Add to the discussion…"
+        bind:this={editor}
+        bind:value={draft}
+        readonly={busy || uncertain}
+        rows="2"
+        maxlength="2000"
+        required></textarea>
+      <div class="reply-publish">
+        {#if !editing && !anonymousAvailable && byline === "named"}
+          <small>
+            Posting publicly as <strong>@{account.username}</strong>
+          </small>
+        {/if}
+        <button
+          class="button primary align-right reply-submit"
+          aria-disabled={busy || loadingReplies}
+        >
+          {editing ? "Save reply" : uncertain ? "Retry reply" : "Post reply"}
+        </button>
+      </div>
+    </div>
   </form>
 {:else}
   <button class="button subtle align-left" onclick={signin}>
@@ -578,7 +603,7 @@
 {:else if loadingReplies && !ready}
   <p class="loading" role="status">Loading replies…</p>
 {/if}
-{#each ordered as { item, depth } (item.id)}
+{#each ordered as { item, depth, origin } (item.id)}
   <article
     id={`reply-${item.id}`}
     tabindex="-1"
@@ -589,7 +614,7 @@
           <span class="avatar neutral-author" aria-hidden="true">n</span> @nobody
         </span>
       {:else if item.author}<a class="post-author" href={`/@${item.author}`}>
-          <Avatar name={item.author} /> @{item.author}
+          <Avatar name={item.author} /><span>@{item.author}</span>
         </a>
       {:else}<small>Deleted reply</small>{/if}
       {#if item.author}
@@ -600,15 +625,20 @@
       {/if}
     </header>
     {#if item.author}
+      {#if origin}
+        <small class="reply-origin">
+          <ReplyIcon size={14} /><span>In reply to @{origin}</span>
+        </small>
+      {/if}
       <p>{item.body}</p>
-      <ReplyActions
-        post={id}
-        {item}
-        {account}
-        {signin}
-        refresh={refreshInteractions}
-      />
-      <div class="button-row">
+      <footer class="reply-tools">
+        <ReplyActions
+          post={id}
+          {item}
+          {account}
+          {signin}
+          refresh={refreshInteractions}
+        />
         <button
           class="text-button"
           disabled={busy || uncertain}
@@ -631,30 +661,32 @@
           <ReplyIcon size={14} /> Reply
         </button>
         {#if item.canManage}
-          <button
-            class="text-button"
-            disabled={busy || uncertain}
-            onclick={() => {
-              if (!ownsDraft) return;
-              claimDraft();
-              if (!editing) beforeEdit = { body: draft, parent, byline };
-              editing = item;
-              parent = null;
-              draft = item.body;
-              editor?.focus();
-            }}
-          >
-            Edit
-          </button>
-          <button
-            class="text-button"
-            disabled={busy || uncertain || loadingReplies}
-            onclick={() => remove(item)}
-          >
-            Delete
-          </button>
+          <div class="reply-owner">
+            <button
+              class="text-button"
+              disabled={busy || uncertain}
+              onclick={() => {
+                if (!ownsDraft) return;
+                claimDraft();
+                if (!editing) beforeEdit = { body: draft, parent, byline };
+                editing = item;
+                parent = null;
+                draft = item.body;
+                editor?.focus();
+              }}
+            >
+              Edit
+            </button>
+            <button
+              class="text-button"
+              disabled={busy || uncertain || loadingReplies}
+              onclick={() => remove(item)}
+            >
+              Delete
+            </button>
+          </div>
         {/if}
-      </div>
+      </footer>
     {/if}
   </article>
 {:else}
@@ -674,6 +706,177 @@
   </button>{/if}
 
 <style>
+  .reply-editor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .reply-target,
+  .reply-publish {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    overflow-wrap: anywhere;
+  }
+  .reply-target small {
+    flex: 1 1 8em;
+    min-width: 0;
+    font-size: 0.875rem;
+  }
+  .reply-surface {
+    border: 1px solid var(--strong-stroke);
+    border-radius: var(--radius);
+    padding: 4px 10px 10px;
+    background: var(--panel);
+  }
+  .reply-surface textarea {
+    display: block;
+    width: 100%;
+    min-height: 4.5rem;
+    max-height: max(9rem, 45svh);
+    font-size: max(16px, 1rem);
+    field-sizing: content;
+    overflow-wrap: anywhere;
+    padding: 8px 2px;
+    border: none;
+    background: transparent;
+    line-height: 1.5;
+  }
+  @supports (field-sizing: content) {
+    .reply-surface textarea {
+      resize: none;
+    }
+  }
+  @supports selector(:has(*)) {
+    .reply-surface textarea:focus-visible {
+      outline: none;
+    }
+    .reply-surface:has(textarea:focus-visible) {
+      border-color: var(--text);
+      position: relative;
+    }
+    .reply-surface:has(textarea:focus-visible)::before {
+      content: "";
+      position: absolute;
+      inset: 10px auto 10px -1px;
+      border-inline-start: 3px solid var(--focus);
+      border-radius: 2px;
+    }
+  }
+  .reply-publish {
+    margin-top: 6px;
+  }
+  .reply-publish small {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    flex: 1 1 8em;
+    min-width: 0;
+  }
+  .reply-publish strong {
+    color: var(--text);
+    font-weight: 590;
+  }
+  .reply-submit {
+    margin-inline-start: auto;
+    font-size: 0.9375rem;
+  }
+  .reply-target button,
+  .reply-tools .text-button {
+    font-size: 0.875rem;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 6px;
+    gap: 6px;
+  }
+  .reply {
+    min-width: 0;
+    padding-block-start: 6px;
+    border-block-start: 1px solid var(--stroke);
+  }
+  .reply:not(.depth-0) {
+    padding-inline-start: 12px;
+    border-block-start: none;
+    border-inline-start: 1px solid var(--stroke);
+  }
+  .reply.depth-2 {
+    margin-inline-start: 10px;
+  }
+  .reply.depth-3 {
+    margin-inline-start: 20px;
+  }
+  .reply header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    padding-inline-start: 30px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+  .reply header .post-author {
+    margin-inline-start: -30px;
+    max-width: calc(100% + 30px);
+    min-height: 44px;
+    color: var(--text);
+    font-size: 0.875rem;
+    font-weight: 600;
+    gap: 6px;
+  }
+  .reply header .post-author span,
+  .reply-origin span {
+    min-width: 0;
+    text-wrap: balance;
+  }
+  .reply-origin :global(svg) {
+    flex-shrink: 0;
+  }
+  .reply header :global(.avatar) {
+    flex-basis: 24px;
+    width: 24px;
+    height: 24px;
+    font-size: 9px;
+  }
+  .reply time,
+  .reply small {
+    font-size: 0.8125rem;
+    color: var(--muted);
+  }
+  .reply-origin {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-wrap: anywhere;
+    margin-block: 0 6px;
+  }
+  .reply > p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+  .reply-tools,
+  .reply-owner {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .reply-tools {
+    gap: 0 4px;
+    margin-block-start: 4px;
+  }
+  .reply:focus-visible {
+    outline: none;
+    position: relative;
+  }
+  .reply:focus-visible::before {
+    content: "";
+    position: absolute;
+    inset: 4px auto 4px -7px;
+    border-inline-start: 3px solid var(--focus);
+  }
   .byline-note {
     margin: 0;
     font-size: 13px;
@@ -687,6 +890,7 @@
     padding: 0;
     border: 0;
     margin: 0;
+    min-width: 0;
   }
   .reply-byline legend {
     padding: 0;
@@ -698,9 +902,12 @@
     align-items: center;
     gap: 6px;
     min-height: 44px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     font-size: 14px;
   }
   .reply-byline input {
+    flex: none;
     width: 16px;
     height: 16px;
     margin: 0;
