@@ -29,6 +29,7 @@
     permissionViewer = null,
     full = false,
     pending = false,
+    keepBookmarkFocus = false,
     mutate,
     edit,
     remove,
@@ -40,6 +41,7 @@
     permissionViewer?: string | null;
     full?: boolean;
     pending?: boolean;
+    keepBookmarkFocus?: boolean;
     mutate: (id: string, action: string, payload: unknown) => void;
     edit: (post: Post) => void;
     remove: (post: Post) => void;
@@ -256,8 +258,11 @@
       title={post.saved ? "Remove bookmark" : "Save discussion"}
       aria-label={post.saved ? "Remove bookmark" : "Save discussion"}
       aria-pressed={post.saved}
-      disabled={pending}
-      onclick={() => mutate(post.id, "preferences", { saved: !post.saved })}
+      disabled={pending && !keepBookmarkFocus}
+      aria-disabled={keepBookmarkFocus ? pending : undefined}
+      onclick={() => {
+        if (!pending) mutate(post.id, "preferences", { saved: !post.saved });
+      }}
     >
       <Bookmark size={17} />
     </button>
