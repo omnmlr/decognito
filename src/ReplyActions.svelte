@@ -88,7 +88,7 @@
 </script>
 
 {#if item.interactions}
-  <div bind:this={surface}>
+  <div class="reply-actions" bind:this={surface}>
     <div class="reply-interactions" aria-busy={pending}>
       <div class="vote-group" role="group" aria-label="Reply votes">
         <button
@@ -176,12 +176,64 @@
 {/if}
 
 <style>
+  .reply-actions {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .vote-group {
+    border: none;
+    gap: 0;
+  }
+  .vote-group span {
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
   .emoji-action {
-    position: static;
+    flex: 1 0 44px;
+    container-type: inline-size;
+    pointer-events: none;
+  }
+  .emoji-action summary,
+  .emoji-picker {
+    pointer-events: auto;
   }
   .emoji-picker {
-    left: 0;
-    right: auto;
+    left: auto;
+    right: 0;
+    translate: min(0px, 100% - 100cqi);
+  }
+  /* Position only open choices in the viewport; keep short windows and
+     engines without anchored positioning on the scrollable page. */
+  @supports (position-try-fallbacks: flip-block) and
+    (position-area: bottom span-right) {
+    @media (min-height: 380px) {
+      .emoji-action {
+        container-type: normal;
+        anchor-scope: --reply-reaction;
+      }
+      .emoji-action summary {
+        anchor-name: --reply-reaction;
+      }
+      .emoji-picker {
+        position: fixed;
+        inset: auto;
+        translate: none;
+        position-anchor: --reply-reaction;
+        position-area: bottom span-right;
+        justify-self: start;
+        margin-block: 4px 8px;
+        position-try-fallbacks:
+          flip-inline,
+          flip-block,
+          flip-block flip-inline;
+      }
+      @media (max-width: 799px) {
+        .emoji-picker {
+          margin-block-end: calc(75px + env(safe-area-inset-bottom));
+        }
+      }
+    }
   }
   .sr-only {
     position: absolute;
@@ -197,7 +249,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
   }
   .reply-interactions button,
   .reply-interactions summary {
