@@ -4,6 +4,8 @@ Optional: [repeat the exchange gated by two real Decognito sessions](../session-
 
 Two separately authenticated synthetic Matrix accounts exchange messages in both directions. The recipient account has a second signed-in device that is deliberately **not** trusted. This is an opt-in loopback experiment, not an application endpoint, a UI prototype or authorization to launch DMs. Decognito does not import it.
 
+The [device admission comparison](device-admission/README.md) tests a different case. A new device signed by its already trusted owner can recover a fresh message without separate peer approval under the tested SDK policy.
+
 ## Reproduce
 
 Use Linux x86-64, CPython 3.12, Node 24.22+ (v24), and an unpacked compatible Chromium or Playwright’s own Chromium. The Python lock contains hashes for these platform wheels; do not silently drop hash checks on another platform. Run from this directory, not from the application root:
