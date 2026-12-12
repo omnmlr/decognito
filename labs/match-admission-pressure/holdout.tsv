@@ -1,0 +1,5 @@
+width	response	capacity	arm	intended	refused	offered	introduced	both	expiredOffered	expiredIntroduced	withdrawn	rare	rareRefused	rareOffered	rareIntroduced	rareWait	inert	waiting	offeredTime	introducedTime	bothTime	wins	losses	rareWins	rareLosses
+90	prompt	12	early	14400	9576	3972	2552	914	466	560	2459	2880	1937	477	311	108.818	5.025	7.183	4.334	4.379	4.337	0	0	0	0
+90	prompt	12	fixed	14400	8988	4496	2880	996	542	640	2756	2880	1757	599	387	105.858	0.000	7.562	5.118	5.059	4.873	125	51	89	43
+90	slow	12	early	14400	10223	3338	1978	566	408	548	2042	2880	2051	377	220	113.823	4.351	6.910	7.886	4.456	1.500	0	0	0	0
+90	slow	12	fixed	14400	9780	3712	2206	620	488	616	2207	2880	1908	450	260	112.798	0.000	7.570	8.963	5.025	1.591	122	54	64	34
