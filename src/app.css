@@ -592,6 +592,9 @@ p.auth-callout,
   padding-top: 17px;
   margin-top: 8px;
 }
+.auth-divider > h2 {
+  overflow-wrap: anywhere;
+}
 .auth-actions {
   display: grid;
   margin-top: 7px;
