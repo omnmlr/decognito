@@ -11,3 +11,20 @@ The script accepts a bounded, self-contained rollback-journal image of an **expl
 - The operator needs a source of truth outside the backup's failure and rollback domain. It must reflect **every acknowledged deletion, credential change and other relevant write**, or fence writers so the approved snapshot cannot go stale. If it was lost, is unavailable or may itself have rolled back, remain offline. A timestamp, recent backup or matching stale sidecar is not a substitute.
 - A real restore needs an exclusive promotion fence tied to that same current generation, crash recovery, an atomically installed sanitized stage and a verified failure path that never reopens the old image. Two passing reads during this rehearsal cannot close the time between the last read and a real promotion.
 - This does not establish a physical retention or erasure policy for WAL, old snapshots, replicas or provider backups; does not reconstruct post-snapshot deletions or changed passwords; and is not messaging key recovery or Mutual Restore. Approve the witness topology, retention and recovery objectives before selecting production infrastructure.
+
+## Two-process writer rehearsal, December 12
+
+Branch `lab/recovery-writer-fence`, [test](../../tests/recovery-writer-fence.test.ts) and [holder](../../tests/fixtures/recovery-holder.ts) at `414ccaf8bd66c5002f365b1ef2eb6456d92547b4`, based on `a9d2b4c`. On Node 24.22.3 and a local Linux filesystem satisfying the [capture ownership checks](online-capture.md), run from a locked checkout.
+
+```sh
+npm test -- tests/recovery-writer-fence.test.ts tests/capture-sqlite.test.ts tests/restore-preflight.test.ts --maxWorkers=1
+node --disable-warning=ExperimentalWarning labs/backup-stage-roundtrip/rehearse.ts
+```
+
+The fixture owns a private v7 WAL database. Its writer acquires the transaction first and a separate process fails to reserve it. After a session revocation, retirement and post deletion commit, that process can acquire `BEGIN IMMEDIATE`. IPC confirms the reservation before proceeding. The existing writer gets SQLite busy immediately both before capture and after preflight. A separate read-only capture still works. The raw image contains precisely the surviving session. The staged copy has none, keeps the retirement and omits the removed post.
+
+**A SQLite transaction alone cannot authorize promotion.** After either rollback or killing the holder, its pending marker is absent and the old writer can retry successfully. A reopened source passes integrity and foreign-key checks. Yet after this second deletion, the fixture's still-authorized snapshot includes the deleted post. Even labeling the same old digest with a higher generation passes both checks. Withdrawing the point refuses preflight. These outcomes depend on a deliberately stale simulated authority. They do not authorize using that copy.
+
+All 24 targeted cases passed. The existing separate round trip rejected four stale or unavailable attempts and reopened one session-free stage. A sandbox that mapped system directories to an untrusted owner refused capture. Retesting on the host with normal Linux ownership required no relaxation of the checks.
+
+**Next gate.** Before attempting cutover, require an external supervisor to persist an offline state across holder death, drain and prevent restart of every old writer, then fence changes to the independent current point through activation. A lost acknowledgement or ambiguous state must keep both images offline. Rehearse a crash at each transition and reconcile from that authority before selecting an image. Once writes are admitted, rolling back the application must preserve the latest data. Never point back to an earlier database on a timeout. This rehearsal has no path switch, queued-writer guarantee, independent witness, host power failure, off-host retention, erasure or public-service test.
