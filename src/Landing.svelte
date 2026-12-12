@@ -23,8 +23,7 @@
       <span>Actually, don’t tell us.</span>
     </h1>
     <p class="landing-lede">
-      Meet interesting people, connect with friends and speak your mind without
-      sharing your real-world identity.
+      Join public discussions under a name of your own.
     </p>
     <a href="/join" class="button signature">
       <span aria-hidden="true">[</span> Go decognito

@@ -466,6 +466,7 @@ svg {
 }
 .landing-lede {
   max-width: 44ch;
+  text-wrap: balance;
   font-size: clamp(1rem, 2vw, 1.24rem);
   margin-top: 10px;
   color: var(--muted);
