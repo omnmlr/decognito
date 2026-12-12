@@ -99,3 +99,48 @@ test("permanence confirmation follows the canonical username through edits and r
   await expect(create).toBeVisible();
   expect(writes).toBe(1);
 });
+
+test("a maximum-width username and its permanence label fit the confirmation step", async ({
+  page,
+}) => {
+  const name = await chooseName(page);
+  const username = "w".repeat(24);
+  await name.fill(username);
+  await name.press("Enter");
+  await page
+    .getByLabel("Create a password")
+    .fill("sparrow crossing above a slow river");
+  await page
+    .getByRole("checkbox", { name: /saved my password/ })
+    .press("Space");
+  await page.getByRole("button", { name: "Continue" }).press("Enter");
+
+  const identity = page.getByRole("heading", {
+    name: "@" + username,
+    exact: true,
+  });
+  const permanence = page.getByRole("checkbox", {
+    name: /username is permanent/,
+  });
+  const label = page.locator("label").filter({ has: permanence });
+  await expect(identity).toHaveText("@" + username);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 640 });
+    for (const target of [identity, label]) {
+      await expect(target).toBeVisible();
+      const overflow = await target.evaluate((node) => {
+        const form = node.closest("form")!.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        const rect = text.getBoundingClientRect();
+        return Math.max(form.left - rect.left, rect.right - form.right);
+      });
+      expect.soft(overflow, `${target} at ${width}px`).toBeLessThanOrEqual(1);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+  await expect(permanence).not.toBeChecked();
+});
