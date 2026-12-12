@@ -232,3 +232,98 @@ it("removes third-party interactions from a reply when its author retires, witho
       { reply: kept },
     ]);
 });
+
+it.each(["post", "account"])(
+  "removes a deeply nested discussion through %s deletion and preserves unrelated threads",
+  async (target) => {
+    const insert = db.prepare(
+      "INSERT INTO replies(id, post, parent, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    const last = transaction(db, () => {
+      let parent: string | null = null;
+      for (let i = 0; i < 1100; i++) {
+        const id = randomUUID();
+        insert.run(id, post, parent, peer, "Nested notes", now + i);
+        parent = id;
+      }
+      return parent;
+    });
+    const requestId = randomUUID();
+    const published = await call("/posts/" + post + "/replies", "POST", peer, {
+      parent: last,
+      body: "Deepest note",
+      requestId,
+    });
+    expect(published.status).toBe(201);
+    const { id } = (await published.json()) as { id: string };
+    interact(reader, id, 1);
+
+    const retired = target === "account";
+    const kept = createPost(
+      db,
+      retired ? peer : lead,
+      {
+        title: "Other thread",
+        body: "",
+        context: "",
+        type: "Discussion",
+        channels: ["art"],
+      },
+      now,
+    );
+    const root = randomUUID();
+    const child = randomUUID();
+    insert.run(root, kept, null, lead, "Earlier note", now);
+    insert.run(child, kept, root, peer, "Followup", now + 1);
+    const result = retired
+      ? await call("/me", "DELETE", lead, { password: secret })
+      : await call("/posts/" + post, "DELETE", lead);
+    expect(result.status).toBe(200);
+    expect(db.prepare("SELECT id FROM posts").all()).toEqual([{ id: kept }]);
+    expect(
+      db
+        .prepare("SELECT id, parent, body FROM replies ORDER BY created_at")
+        .all(),
+    ).toEqual([
+      { id: root, parent: null, body: retired ? "" : "Earlier note" },
+      { id: child, parent: root, body: "Followup" },
+    ]);
+    expect(
+      db
+        .prepare(
+          "SELECT reply, fingerprint FROM reply_requests WHERE request_id = ?",
+        )
+        .get(requestId),
+    ).toEqual({ reply: null, fingerprint: null });
+    for (const table of ["reply_votes", "reply_reactions"])
+      expect(db.prepare(`SELECT 1 FROM ${table}`).get()).toBeUndefined();
+    db.exec(
+      "INSERT INTO replies_search(replies_search, rank) VALUES ('integrity-check', 1)",
+    );
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(db.isTransaction).toBe(false);
+  },
+);
+
+it("keeps parent links on unauthorized or interrupted discussion deletion", async () => {
+  const root = await reply(peer);
+  const child = randomUUID();
+  db.prepare(
+    "INSERT INTO replies(id, post, parent, author, body, created_at) VALUES (?, ?, ?, ?, 'Followup', ?)",
+  ).run(child, post, root, reader, now + 1);
+  const parent = db.prepare("SELECT parent FROM replies WHERE id = ?");
+  const path = "/posts/" + post;
+  expect((await call(path, "DELETE", peer)).status).toBe(403);
+  expect(parent.get(child)).toEqual({ parent: root });
+  db.exec(`CREATE TEMP TRIGGER interrupt_delete BEFORE DELETE ON posts
+    BEGIN SELECT RAISE(ABORT, 'synthetic interruption'); END`);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await call(path, "DELETE", lead)).status).toBe(500);
+  } finally {
+    error.mockRestore();
+  }
+  expect(db.isTransaction).toBe(false);
+  expect(parent.get(child)).toEqual({ parent: root });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
