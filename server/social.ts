@@ -60,7 +60,7 @@ function recentPool(cutoff: string) {
   return `p.id IN (${recentIds(cutoff, "id")})`;
 }
 
-// On page one, check each post's at most three tags against the reader's
+// Check each post's at most three tags against the reader's
 // fixed set. IS TRUE keeps IN a membership test, not a loop over every
 // setting for every candidate. Skip the tag probe when the set is empty.
 function matchesTag(flag: "muted" | "subscribed") {
@@ -190,7 +190,6 @@ export function feed(
     !filters.channel;
   const personalized =
     windowed && !!viewer && filters.view === "interests" && !filters.sort;
-  const firstInterests = personalized && filters.page === 1;
   const clauses = [visible];
   if (filters.author)
     clauses.push(
@@ -201,9 +200,7 @@ export function feed(
       `EXISTS (SELECT 1 FROM post_channels WHERE post = p.id AND channel = ${placeholder(filters.channel)})`,
     );
   } else if (filters.view !== "saved" && !filters.author) {
-    clauses.push(
-      firstInterests ? `NOT ${matchesTag("muted")}` : unmutedChannel,
-    );
+    clauses.push(personalized ? `NOT ${matchesTag("muted")}` : unmutedChannel);
   }
   if (!filters.author && filters.view !== "saved") clauses.push(unmutedPost);
   if (filters.view === "saved") clauses.push("s.saved = 1");
@@ -236,10 +233,10 @@ export function feed(
   const cutoff = windowed ? placeholder(now - 30 * 86_400_000) : "";
   const clock = windowed ? placeholder(now) : "";
   const offset = placeholder((filters.page - 1) * 15);
-  if (windowed && !firstInterests) clauses.push(recentPool(cutoff));
+  if (windowed && !personalized) clauses.push(recentPool(cutoff));
   const where = clauses.join(" AND ");
   let sql: string;
-  if (firstInterests) {
+  if (personalized) {
     // Stream the same 600 global candidates before applying viewer filters.
     // Rowids are statement-local join keys, never output or used to rank.
     // Carry both tie keys through the LIMIT so SQLite can reuse its order.
@@ -253,16 +250,6 @@ export function feed(
     )
     ${postFields} FROM page JOIN posts p ON p.rowid = page.postrow ${postJoins}
     ORDER BY page.rank DESC, page.created_at DESC, page.id DESC`;
-  } else if (personalized) {
-    // Later ranked pages must not hydrate rows discarded by OFFSET.
-    sql = `
-    WITH page AS MATERIALIZED (
-      SELECT p.id, ${rankValue(clock, subscribedChannel)} AS rank
-      ${postSource} WHERE ${where}
-      ORDER BY rank DESC, ${recentOrder} LIMIT 16 OFFSET ${offset}
-    )
-    ${postSelect} JOIN page ON page.id = p.id
-    ORDER BY page.rank DESC, ${recentOrder}`;
   } else {
     let order = recentOrder;
     if (filters.sort === "popular")

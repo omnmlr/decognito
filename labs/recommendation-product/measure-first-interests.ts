@@ -8,6 +8,11 @@ import { openDatabase, transaction } from "../../server/db.ts";
 
 if (!process.argv[2])
   throw new Error("Pass the directory of a trusted parent checkout.");
+// Default to the historical first-page comparison. A later page can have
+// no rows even after scoring an entire eligible pool.
+const requested = process.argv.slice(3).find((x) => x.startsWith("--page="));
+const page = requested ? Number(requested.slice("--page=".length)) : 1;
+assert(Number.isInteger(page) && page >= 1 && page <= 50);
 const parent: typeof createApp = (
   await import(pathToFileURL(resolve(process.argv[2], "server/app.ts")).href)
 ).createApp;
@@ -124,7 +129,7 @@ for (const fixture of fixtures) {
       "__Host-decognito=" + sessions(db, true, () => now).create("reader");
     const read = async (k: number) => {
       const response = await apps[k]!.request(
-        origin + "/api/v1/posts?view=interests",
+        origin + "/api/v1/posts?view=interests&page=" + page,
         { headers: { Cookie: cookie } },
       );
       assert.equal(response.status, 200);
@@ -154,7 +159,7 @@ for (const fixture of fixtures) {
       if (process.argv.includes("--plans"))
         console.error(
           prepare("EXPLAIN QUERY PLAN " + sql)
-            .all("reader", now - 30 * 86_400_000, now, 0)
+            .all("reader", now - 30 * 86_400_000, now, (page - 1) * 15)
             .map((row) => row.detail)
             .join("\n"),
         );
@@ -176,7 +181,7 @@ for (const fixture of fixtures) {
         assert.equal(pages, 1);
         if (fixture[2]) assert.ok(flagTests > 0);
         if (fixture[3]) assert.ok(ballots > 0);
-        if (fixture[4]) assert.ok(replies > 0);
+        if (fixture[4] && expected.posts.length) assert.ok(replies > 0);
         counts.push({ flagTests, ballots, replies });
       }
     } finally {
@@ -193,6 +198,8 @@ for (const fixture of fixtures) {
     console.log(
       JSON.stringify({
         fixture,
+        page,
+        returned: expected.posts.length,
         samples,
         arms: ["parent", "candidate"],
         counts,

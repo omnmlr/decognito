@@ -130,7 +130,7 @@ describe("offline recovery preflight", () => {
 
   it("requires an explicit positive supported schema version, not the candidate's own version", () => {
     const bytes = source.serialize();
-    for (const version of [0, -1, 4.5, Number.NaN, 0x80000000])
+    for (const version of [0, -1, 3, 4.5, 8, Number.NaN, 0x80000000])
       expect(() =>
         openRecoveryRehearsal(
           bytes,
@@ -148,6 +148,90 @@ describe("offline recovery preflight", () => {
       ),
     ).toThrow(/schema/);
   });
+
+  it.each([4, 5, 6, 7])(
+    "checks the published v%i layout independently of the authorized content",
+    (version) => {
+      for (let v = 5; v <= version; v++) {
+        source.exec(
+          readFileSync(
+            new URL(`../server/migrations/00${v}.sql`, import.meta.url),
+            "utf8",
+          ),
+        );
+        source.exec(`PRAGMA user_version = ${v}`);
+      }
+      source.exec(`
+        INSERT INTO identities(id, username, created_at) VALUES ('fixture','fernwood',1);
+        INSERT INTO sessions VALUES ('test','test','fixture',1,10);
+        ANALYZE;
+      `);
+      const valid = source.serialize();
+      using stage = openRecoveryRehearsal(
+        valid,
+        version,
+        () => witness(valid),
+        () => time,
+      );
+      expect(stage.prepare("SELECT 1 FROM sessions").get()).toBeUndefined();
+      expect(digest(source.serialize())).toBe(digest(valid));
+
+      // An unreviewed index change needn't affect version, constraints or rows.
+      source.exec(`
+        DROP INDEX sessions_expiry;
+        CREATE INDEX sessions_expiry ON sessions(expires_at, id);
+      `);
+      expect(
+        source.prepare("PRAGMA integrity_check").get()?.integrity_check,
+      ).toBe("ok");
+      const changed = source.serialize();
+      const read = vi.fn(() => witness(changed));
+      expect(() =>
+        openRecoveryRehearsal(changed, version, read, () => time),
+      ).toThrow(/schema/);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(digest(source.serialize())).toBe(digest(changed));
+    },
+  );
+
+  it("requires a separately reviewed layout even when the expected and stored version agree", () => {
+    source.exec("PRAGMA user_version = 8");
+    const bytes = source.serialize();
+    const read = vi.fn(() => witness(bytes));
+    expect(() => openRecoveryRehearsal(bytes, 8, read, () => time)).toThrow(
+      /explicitly reviewed/,
+    );
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each(["posts_search", "replies_search"] as const)(
+    "requires %s to agree with the source rows; it never rebuilds a missing index",
+    (index) => {
+      source.exec(`
+        INSERT INTO identities(id, username, created_at) VALUES ('a','stone-elm',1);
+        INSERT INTO posts(id, author, title, body, type, created_at)
+          VALUES ('p','a','Cypress','Woods','Question',2);
+        INSERT INTO replies(id, post, author, body, created_at)
+          VALUES ('r','p','a','Sycamore',3);
+      `);
+      const valid = source.serialize();
+      using stage = rehearse(valid, () => witness(valid));
+      expect(
+        stage.prepare("SELECT rowid FROM posts_search('Cypress')").all(),
+      ).toHaveLength(1);
+      expect(
+        stage.prepare("SELECT rowid FROM replies_search('Sycamore')").all(),
+      ).toHaveLength(1);
+
+      // Model an incomplete search import on this disposable legacy fixture.
+      source.exec(`INSERT INTO ${index}(${index}) VALUES ('delete-all')`);
+      const missing = source.serialize();
+      expect(() => rehearse(missing, () => witness(missing))).toThrow(
+        /search index integrity/,
+      );
+      expect(digest(source.serialize())).toBe(digest(missing));
+    },
+  );
 
   it("rejects a current fixture with broken references before session clearing", () => {
     source.exec(
