@@ -357,19 +357,26 @@ svg {
 .find-people > a {
   display: grid;
   overflow-wrap: anywhere;
-  grid-template-columns: 23px minmax(0, 1fr) 16px;
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
   align-items: center;
-  gap: 12px;
-  min-height: 74px;
-  padding: 6px 2px;
+  gap: 10px;
+  min-height: 64px;
+  padding: 8px 4px;
   border-radius: var(--small-radius);
 }
 .find-people > a:hover {
   background: var(--hover);
 }
+.find-people svg {
+  color: var(--muted);
+}
+.find-people strong {
+  font-size: 0.9375rem;
+  font-weight: 620;
+}
 .find-people small {
   display: block;
-  margin-top: 2px;
+  color: var(--muted);
   font-size: 0.875rem;
 }
 .home-welcome + .find-people {
@@ -1006,27 +1013,18 @@ svg {
 }
 
 .search-form {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px;
   gap: 8px;
-  padding: 0 10px;
-  min-height: 44px;
-  background: var(--panel);
-  border: 1px solid var(--stroke);
-  border-radius: var(--small-radius);
-  color: var(--muted);
+  margin-bottom: 8px;
 }
 .search-form input {
-  flex: 1 1 100%;
-  background: transparent;
-  border: 0;
-  outline: none;
-  font-size: 13px;
-  padding: 9px 0;
+  min-height: 46px;
+  width: 100%;
+  background: var(--panel);
 }
-.search-form:focus-within {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+.search-form .button {
+  padding: 0;
 }
 kbd {
   color: var(--faint);
@@ -1050,8 +1048,7 @@ kbd {
   font-size: 15px;
   letter-spacing: -0.025em;
 }
-.rail-icon,
-.channel-icon {
+.rail-icon {
   display: grid;
   place-items: center;
   width: 29px;
@@ -1096,38 +1093,6 @@ kbd {
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
-}
-.person-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 3px;
-  min-height: 46px;
-  border-radius: 6px;
-  color: var(--muted);
-}
-.person-row:hover,
-.channel-result:hover {
-  background: var(--hover);
-}
-.person-detail {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-.person-detail strong {
-  overflow-wrap: anywhere;
-  font-size: 12px;
-  color: var(--text);
-  font-weight: 630;
-}
-.person-detail small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 11px;
-  color: var(--faint);
 }
 .rail-footer {
   padding: 0 3px;
@@ -1304,40 +1269,162 @@ kbd {
     border-color: CanvasText;
   }
 }
+.discovery-heading {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+.discovery-heading h1 {
+  font-size: clamp(1.5625rem, 4vw, 2.125rem);
+  letter-spacing: -0.045em;
+}
+/* Mark the destination, not the full width of a noninteractive heading. */
+:is(.discovery-heading h1, .discovery-section h2)[tabindex="-1"]:focus-visible {
+  position: relative;
+  outline: none;
+}
+:is(
+    .discovery-heading h1,
+    .discovery-section h2
+  )[tabindex="-1"]:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -7px;
+  width: 1.25em;
+  border-block-end: 3px solid var(--focus);
+  border-radius: 2px;
+}
+@media (forced-colors: active) {
+  :is(
+      .discovery-heading h1,
+      .discovery-section h2
+    )[tabindex="-1"]:focus-visible::before {
+    border-color: CanvasText;
+  }
+}
+.channel-heading > div {
+  min-width: 0;
+}
+.channel-heading .button {
+  flex: none;
+}
 .channel-controls {
-  margin-bottom: 15px;
+  margin-bottom: 12px;
 }
-.discover-search,
-.discovery-filter,
-.discovery-section {
-  margin-bottom: 14px;
+.channel-controls [role="status"] {
+  order: 1;
+  flex-basis: 100%;
 }
-.discover-search {
-  padding: 5px 8px;
+.channel-controls .button {
+  min-width: 44px;
+  font-size: 0.9375rem;
 }
-.discover-search input {
-  font-size: 14px;
+@media (max-width: 30em) {
+  .channel-heading .button,
+  .channel-controls .button {
+    padding-inline: 6px;
+  }
+  .channel-heading .button {
+    min-width: 44px;
+  }
+  .channel-controls {
+    gap: 4px;
+  }
+  .channel-heading .button span,
+  .channel-controls .button span {
+    display: none;
+  }
+}
+.discussion-tools {
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.875rem;
+  text-wrap: balance;
+  color: var(--muted);
+}
+.discovery-filter {
+  line-height: 1.4;
+  text-align: start;
+  padding-inline: 4px;
+  color: var(--text);
+  font-size: 0.9375rem;
+}
+.discovery-filter[aria-expanded="true"] {
+  margin-bottom: 8px;
+}
+.discovery-notice {
+  padding-block: 20px;
+  border-block-start: 1px solid var(--stroke);
+}
+.discovery-notice p {
+  max-width: 48ch;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.discovery-notice p + p,
+.discovery-notice h2 + p {
+  margin-top: 8px;
+}
+.discovery-notice [role="alert"] {
+  color: var(--error);
+}
+.discovery-notice .button {
+  margin-top: 20px;
 }
 .discovery-section h2,
 .section-title {
+  font-size: 1.1875rem;
   margin-bottom: 10px;
+  scroll-margin-block-start: 16px;
 }
-.discovery-section .person-row {
-  border-top: 1px solid var(--stroke);
-  padding-inline: 8px;
-  border-radius: 0;
+.discovery-section,
+.discussion-tools + .discovery-notice,
+.section-title {
+  margin-top: 20px;
 }
+.person-row,
 .channel-result {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 10px;
-  padding: 8px 5px;
+  grid-template-columns: 32px minmax(0, 1fr) 16px;
   align-items: center;
-  min-height: 49px;
+  gap: 10px;
+  min-height: 64px;
+  padding-block: 10px;
   border-top: 1px solid var(--stroke);
+  color: var(--muted);
 }
+.person-row:hover,
+.channel-result:hover {
+  background: var(--hover);
+}
+.channel-result > svg:first-child {
+  justify-self: center;
+}
+.person-row strong,
+.channel-result strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.9375rem;
+  color: var(--text);
+  line-height: 1.4;
+  font-weight: 620;
+}
+.person-row small,
 .channel-result small {
   display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.person-row small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .reply {
   border-top: 1px solid var(--stroke);

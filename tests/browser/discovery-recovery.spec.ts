@@ -526,3 +526,134 @@ test("modified chords and an open composer keep their own keyboard context", asy
   await expect(page).toHaveURL("/?view=latest");
   expect(fixture.attempts()).toBe(0);
 });
+
+test.describe("Channels arrival", () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+
+  async function channels(page: Page, waitForCatalog?: Promise<void>) {
+    const fixture = await discovery(page, false);
+    await page.route("**/api/v1/channels", async (route) => {
+      await waitForCatalog;
+      await route.fulfill({
+        json: {
+          channels: Array.from({ length: 12 }, (_, i) => ({
+            slug: "channel-" + i,
+            name: "Channel " + i,
+            description: "A public discussion.",
+          })),
+        },
+      });
+    });
+    return fixture;
+  }
+
+  async function visitFromMenu(page: Page) {
+    await page.getByLabel("Profile and settings").press("Enter");
+    await page
+      .getByRole("link", { name: "Channels", exact: true })
+      .press("Enter");
+  }
+
+  test("a deep link waits for the catalog and selecting Channels again returns to its heading", async ({
+    page,
+  }) => {
+    const catalog = Promise.withResolvers<void>();
+    const fixture = await channels(page, catalog.promise);
+    try {
+      await page.goto("/discover#channels");
+      await expect.poll(fixture.attempts).toBe(1);
+      fixture.release(1);
+      await expect(page.locator(".person-row")).toBeVisible();
+      catalog.resolve();
+      const heading = page.getByRole("heading", { name: "Channels" });
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport();
+      await page.keyboard.press("Tab");
+      await expect(page.locator(".channel-result").first()).toBeFocused();
+      await visitFromMenu(page);
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport();
+      expect(fixture.attempts()).toBe(1);
+    } finally {
+      catalog.resolve();
+    }
+  });
+
+  test("the menu waits for people when a catalog is already present", async ({
+    page,
+  }) => {
+    const fixture = await channels(page);
+    const first = page.waitForResponse("**/api/v1/channels");
+    await page.goto("/messages");
+    await first;
+    await visitFromMenu(page);
+    await expect.poll(fixture.attempts).toBe(1);
+    fixture.release(1);
+    const heading = page.getByRole("heading", { name: "Channels" });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".channel-result").first()).toBeFocused();
+  });
+
+  test("a late list cannot scroll an edited Search field out of view", async ({
+    page,
+  }) => {
+    const fixture = await channels(page);
+    await page.goto("/messages");
+    await visitFromMenu(page);
+    await expect.poll(fixture.attempts).toBe(1);
+    const field = page.getByRole("searchbox");
+    await field.fill("not submitted");
+    await field.press("ArrowLeft");
+    fixture.release(1);
+    await expect(page.locator(".channel-result")).toHaveCount(12);
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await page.keyboard.type("x");
+    await expect(field).toHaveValue("not submittexd");
+    expect(new URL(page.url()).hash).toBe("#channels");
+    expect(fixture.attempts()).toBe(1);
+  });
+});
+
+test("collapsing discussion filters keeps the applied criteria visible and described", async ({
+  page,
+}) => {
+  await discovery(page, false);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto("/discover?q=paper+boats");
+  const search = page.getByRole("searchbox");
+  await expect(search).toHaveAccessibleDescription(
+    /people, channels and public discussions/i,
+  );
+  await search.press("Tab");
+  const submit = page.getByRole("button", { name: "Search", exact: true });
+  await expect(submit).toBeFocused();
+  await page.keyboard.press("Tab");
+  const filter = page.getByRole("button", {
+    name: "Filter discussions",
+    exact: true,
+  });
+  await expect(filter).toBeFocused();
+  await filter.press("Enter");
+  for (const [name, value] of [
+    ["Post type", "Recommendation"],
+    ["Discussion", "unanswered"],
+    ["Sort by", "popular"],
+  ] as const) {
+    await page.getByRole("combobox", { name, exact: true }).selectOption(value);
+  }
+  await filter.press("Enter");
+  await expect(filter).toHaveAttribute("aria-expanded", "false");
+  const summary = "Recommendation · Unanswered · Most votes";
+  await expect(page.getByText(summary)).toBeVisible();
+  await expect(filter).toHaveAccessibleDescription(summary);
+  await expect(page.getByRole("heading", { name: "No results" })).toBeVisible();
+  await expect(search).toHaveValue("paper boats");
+  await filter.press("Enter");
+  await expect(page.getByRole("combobox", { name: "Post type" })).toHaveValue(
+    "Recommendation",
+  );
+  await expect(page.getByText(summary)).toHaveCount(0);
+});

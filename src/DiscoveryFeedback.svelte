@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { CircleHelp } from "@lucide/svelte";
 
   let {
     loading,
@@ -51,8 +50,7 @@
 </script>
 
 {#if error || retrying}
-  <div class="empty panel" aria-busy={loading || retrying}>
-    <CircleHelp size={24} />
+  <div class="discovery-notice" aria-busy={loading || retrying}>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if loading || retrying}<p role="status">Loading results…</p>{/if}
     <button

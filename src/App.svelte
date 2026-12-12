@@ -3,13 +3,10 @@
   import { onMount, tick } from "svelte";
   import {
     ArrowLeft,
-    ArrowRight,
-    ArrowUpRight,
     Bookmark,
     ChevronDown,
     ChevronRight,
     CircleHelp,
-    Globe2,
     Hash,
     House,
     MessageCircle,
@@ -17,7 +14,6 @@
     Search,
     SlidersHorizontal,
     UserRoundPlus,
-    Users,
   } from "@lucide/svelte";
   import Landing from "./Landing.svelte";
   import Avatar from "./Avatar.svelte";
@@ -108,7 +104,9 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
-  let pendingSearchFocus: { from: Element | null } | null = null;
+  let pendingSearchFocus: { from: Element | null } | null = channelDestination()
+    ? { from: document.activeElement }
+    : null;
   let focusAuthHeading = $state(false);
   let pendingDiscussionFocus: { href: string; from: Element | null } | null =
     null;
@@ -158,6 +156,19 @@
           .toLowerCase()
           .includes(query.toLowerCase()),
     ),
+  );
+  const discussionOptions = $derived(
+    [
+      type,
+      status === "solved"
+        ? "Solved"
+        : status === "unanswered"
+          ? "Unanswered"
+          : "",
+      sort === "recent" ? "Newest" : sort === "popular" ? "Most votes" : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
   );
   const tabs = [
     { key: "interests", label: "Interests" },
@@ -396,8 +407,7 @@
         ) {
           if (location.hash) {
             // A count refresh is not a new visit to an old reply link.
-            if (!sameDiscussion)
-              document.getElementById(location.hash.slice(1))?.scrollIntoView();
+            if (!sameDiscussion) revealFragment();
           } else if (shouldFocus) {
             if (
               !pendingSearchFocus ||
@@ -590,11 +600,45 @@
     return true;
   }
 
+  function channelDestination() {
+    return location.pathname === "/discover" && location.hash === "#channels";
+  }
+
+  // The catalog and people load independently. Honor a Channels visit once,
+  // when the heading mounts or an existing list is selected, unless the
+  // reader has since taken over Search (including caret or IME activity).
+  function focusChannels(heading: HTMLElement) {
+    // A cached catalog can mount briefly before the people read starts.
+    void tick().then(() => {
+      if (
+        !heading.isConnected ||
+        loading ||
+        !channelDestination() ||
+        !pendingSearchFocus
+      )
+        return;
+      pendingSearchFocus = null;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    });
+  }
+
+  function revealFragment() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    if (channelDestination()) focusChannels(target);
+    else target.scrollIntoView();
+  }
+
   function navigate(url: string, fromCard = false) {
     latestOrigin = undefined;
     cancelReturn();
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
+      if (channelDestination()) {
+        pendingSearchFocus = { from: document.activeElement };
+        revealFragment();
+      }
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
         document.getElementById("replies")?.focus();
       return;
@@ -617,7 +661,9 @@
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
     pendingSearchFocus =
-      shouldFocus && location.pathname === "/discover" ? { from } : null;
+      (shouldFocus && location.pathname === "/discover") || channelDestination()
+        ? { from }
+        : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
     // Home tabs share live filters. Latest can inherit a selection without
     // the reader ever touching a control on that entry.
@@ -628,8 +674,7 @@
     if (!location.hash) window.scrollTo(0, 0);
     if (discussionNavigation || location.hash)
       void tick().then(() => {
-        if (!focusDiscussion() && location.hash)
-          document.getElementById(location.hash.slice(1))?.scrollIntoView();
+        if (!focusDiscussion() && location.hash) revealFragment();
       });
   }
 
@@ -1119,25 +1164,19 @@
 
 {#snippet findPeople()}
   <div class="find-people">
-    <a href="/messages">
-      <Globe2 size={20} /><span>
-        <strong>Meet someone</strong><small>
-          Matchmaking is in development.
-        </small>
+    <a href="/discover">
+      <UserRoundPlus size={19} /><span>
+        <strong>Find a friend</strong><small>Look up a username.</small>
       </span><ChevronRight size={16} />
     </a>
     <a href="/discover#channels">
-      <Users size={20} /><span>
-        <strong>Shared interests</strong><small>
-          Find something in common.
-        </small>
+      <Hash size={19} /><span>
+        <strong>Shared interests</strong><small>Browse public channels.</small>
       </span><ChevronRight size={16} />
     </a>
-    <a href="/discover">
-      <UserRoundPlus size={20} /><span>
-        <strong>Find a friend</strong><small>
-          Already know their username?
-        </small>
+    <a href="/messages">
+      <MessageCircle size={19} /><span>
+        <strong>Matchmaking</strong><small>Not available yet.</small>
       </span><ChevronRight size={16} />
     </a>
   </div>
@@ -1156,13 +1195,15 @@
 {#snippet personRow(person: Person)}
   <a class="person-row" href={`/@${person.username}`}>
     <Avatar name={person.username} />
-    <span class="person-detail">
+    <span>
       <strong>@{person.username}</strong>
-      {#if person.channels.length}<small>
+      {#if person.bio}<small dir="auto">
+          {person.bio}
+        </small>{:else if person.channels.length}<small>
           #{person.channels[0]}
-        </small>{:else if person.bio}<small>{person.bio}</small>{/if}
+        </small>{/if}
     </span>
-    <ArrowUpRight size={15} />
+    <ChevronRight size={16} />
   </a>
 {/snippet}
 
@@ -1362,17 +1403,18 @@
           </div>
           {@render filters()}
         {:else if discover && feedOn}
-          <div class="page-heading">
+          <div class="page-heading discovery-heading">
             <div>
               <h1 tabindex="-1" bind:this={mainHeading}>Search</h1>
-              <p>Find people, channels and public discussions.</p>
+              <p id="search-scope">People, channels and public discussions.</p>
             </div>
           </div>
-          <form class="search-form discover-search" onsubmit={search}>
-            <Search size={18} /><input
+          <form class="search-form" role="search" onsubmit={search}>
+            <input
               type="search"
               aria-label="Search Decognito"
-              placeholder="Search discussions or @username"
+              aria-describedby="search-scope"
+              placeholder="Try @username"
               bind:this={searchBox}
               onkeydown={onSearchKey}
               onpointerdown={cancelSearchFocus}
@@ -1380,25 +1422,46 @@
               oncompositionstart={cancelSearchFocus}
               bind:value={searchValue}
               maxlength="100"
-            /><button type="submit" class="button primary">Search</button>
-          </form>
-          {#if query}<button
-              class="button subtle align-left discovery-filter"
-              aria-expanded={filtersOpen}
-              onclick={() => (filtersOpen = !filtersOpen)}
+            /><button
+              type="submit"
+              class="button primary"
+              aria-label="Search"
+              title="Search"
             >
-              <SlidersHorizontal size={17} /> Filter discussions
-            </button>{@render filters()}{/if}
+              <Search size={20} />
+            </button>
+          </form>
+          {#if query}
+            <div class="discussion-tools">
+              <button
+                class="text-button discovery-filter"
+                aria-expanded={filtersOpen}
+                aria-describedby={!filtersOpen && discussionOptions
+                  ? "active-options"
+                  : undefined}
+                onclick={() => (filtersOpen = !filtersOpen)}
+              >
+                <SlidersHorizontal size={17} /> Filter discussions
+              </button>
+              {#if !filtersOpen && discussionOptions}
+                <span id="active-options">{discussionOptions}</span>
+              {/if}
+            </div>
+            {@render filters()}
+          {/if}
         {:else if messages}
-          <div class="page-heading">
+          <div class="page-heading discovery-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Chats</h1></div>
           </div>
-          <div class="empty panel">
+          <div class="discovery-notice">
             <h2>Private messaging is in development</h2>
             <p>
-              Encrypted delivery and device verification are still being tested.
+              Matchmaking isn’t available yet.
+              {feedOn
+                ? "You can look up a public profile by username."
+                : "Your public feed is off."}
             </p>
-            {#if feedOn}<a href="/discover" class="button subtle">
+            {#if feedOn}<a href="/discover" class="button primary">
                 Find a friend
               </a>{:else}<a href="/settings" class="button subtle">
                 Settings
@@ -1421,7 +1484,7 @@
             {/snippet}
           </LazyPanel>
         {:else if saved && feedOn}
-          <div class="page-heading">
+          <div class="page-heading discovery-heading">
             <div>
               <h1 tabindex="-1" bind:this={mainHeading}>Saved</h1>
               <p>Discussions you’d like to come back to.</p>
@@ -1429,14 +1492,18 @@
           </div>
         {:else if channelSlug && feedOn}
           {#if channel}
-            <div class="page-heading">
+            <div class="page-heading discovery-heading channel-heading">
               <div>
-                <p class="eyebrow">Channel</p>
                 <h1 tabindex="-1" bind:this={mainHeading}>#{channel.slug}</h1>
                 <p>{channel.description}</p>
               </div>
-              <button class="button primary" onclick={() => gate("compose")}>
-                <Plus size={18} /> New post
+              <button
+                class="button primary"
+                aria-label="New post"
+                title="New post"
+                onclick={() => gate("compose")}
+              >
+                <Plus size={18} /> <span>New post</span>
               </button>
             </div>
             <div class="button-row channel-controls">
@@ -1473,17 +1540,27 @@
               </button>
               <button
                 class="button subtle"
+                aria-label="Filter"
+                title="Filter"
                 aria-expanded={filtersOpen}
                 onclick={() => (filtersOpen = !filtersOpen)}
               >
-                <SlidersHorizontal size={16} /> Filter
+                <SlidersHorizontal size={17} /> <span>Filter</span>
               </button>
             </div>
             {@render filters()}
-          {:else if ready && channels.length}<div class="empty panel">
-              <Hash size={28} />
-              <h1>Channel unavailable</h1>
-            </div>{/if}
+          {:else if ready && channels.length}
+            <div class="page-heading discovery-heading">
+              <div>
+                <h1 tabindex="-1" bind:this={mainHeading}>
+                  Channel unavailable
+                </h1>
+              </div>
+            </div>
+            <a class="button subtle" href="/discover#channels">
+              Browse channels
+            </a>
+          {/if}
         {:else if profileName && feedOn}
           {#if profile}
             <div class="profile">
@@ -1790,22 +1867,22 @@
             />
           {/key}
           {#if !loading && !error}
-            {#if matches.length}<section class="panel discovery-section">
+            {#if matches.length}<section class="discovery-section">
                 <h2>People</h2>
                 {#each matches as person (person.username)}{@render personRow(
                     person,
                   )}{/each}
               </section>{/if}
             {#if visibleChannels.length}
-              <section class="panel discovery-section" id="channels">
-                <h2>Channels</h2>
+              <section class="discovery-section">
+                <h2 id="channels" tabindex="-1" use:focusChannels>Channels</h2>
                 {#each [...visibleChannels].sort((a, b) => Number(b.pinned) - Number(a.pinned)) as item (item.slug)}
                   <a class="channel-result" href={`/c/${item.slug}`}>
-                    <span class="channel-icon"><Hash size={17} /></span><span>
+                    <Hash size={18} /><span>
                       <strong>{item.name}</strong><small>
                         {item.description}
                       </small>
-                    </span><ArrowRight size={16} />
+                    </span><ChevronRight size={16} />
                   </a>
                 {/each}
               </section>
@@ -1813,11 +1890,18 @@
             {#if posts.length}<h2 class="section-title">Discussions</h2>
               {@render postCards()}{/if}
             {#if query && !matches.length && !visibleChannels.length && !posts.length}<div
-                class="empty panel"
+                class="discovery-notice"
               >
-                <Search size={26} />
                 <h2>No results</h2>
-                <p>Try a different word or an exact username.</p>
+                <p>
+                  {#if type || status}
+                    Try another word or change the discussion filters.
+                  {:else if query.startsWith("@")}
+                    Check the username or try the first few letters.
+                  {:else}
+                    Try a different word or a username.
+                  {/if}
+                </p>
               </div>{/if}
           {/if}
         {:else if loading && postId}
