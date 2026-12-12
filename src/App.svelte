@@ -832,14 +832,21 @@
       }
     }
     if (
-      (event.ctrlKey || event.metaKey) &&
       event.key.toLowerCase() === "k" &&
+      event.ctrlKey !== event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.isComposing &&
+      !event.defaultPrevented &&
       feedOn &&
       !modal
     ) {
       event.preventDefault();
-      if (discover) searchBox?.focus();
-      else navigate("/discover");
+      if (!discover) navigate("/discover");
+      // The shortcut starts typing, unlike a link to the Search page.
+      // Focus as soon as the field mounts, without waiting for results.
+      cancelSearchFocus();
+      void tick().then(() => searchBox?.focus());
     }
   }}
 />
