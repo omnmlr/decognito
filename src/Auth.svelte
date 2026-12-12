@@ -107,20 +107,30 @@
     };
   });
 
+  // A new step replaces the previous page in place. Native focus scrolling
+  // can leave its Back control (or the heading at larger text sizes) above view.
+  function arrive() {
+    if (!active || !stageHeading?.isConnected) return;
+    stageHeading.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
   async function move(next: number) {
     step = next;
     show = false;
     showConfirmation = false;
     error = "";
     await tick();
-    stageHeading?.focus();
+    arrive();
   }
 
   async function fail(issue: FormIssue) {
     if (!active) return;
     error = issue;
     await tick();
-    if (active) errorElement?.focus();
+    if (!active || !errorElement?.isConnected) return;
+    errorElement.focus({ preventScroll: true });
+    errorElement.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
 
   function completed(account: Account, outcome: "signed-in" | "created") {
@@ -296,7 +306,7 @@
             onclick={async () => {
               editingSetup = true;
               await tick();
-              stageHeading?.focus();
+              arrive();
             }}
           >
             Set up your profile

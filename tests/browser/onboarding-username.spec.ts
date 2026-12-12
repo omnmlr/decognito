@@ -213,3 +213,64 @@ test("keyboard arrival marks the step, then mismatch leads back to the field wit
   await expect(consent).toBeChecked();
   expect(writes).toBe(0);
 });
+
+test("switching long steps brings Back and the focused heading into view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Go decognito" }).press("Enter");
+  const next = page.getByRole("button", { name: "Continue", exact: true });
+  const heading = page.getByRole("heading", { level: 1 });
+  async function advance() {
+    await next.scrollIntoViewIfNeeded();
+    await next.press("Enter");
+  }
+  async function arrival(name: RegExp) {
+    await expect(heading).toHaveText(name);
+    await expect(heading).toBeFocused();
+    await expect(page.locator(".auth-top button")).toBeInViewport({
+      ratio: 0.99,
+    });
+    await expect(heading).toBeInViewport({ ratio: 0.99 });
+  }
+  await page.getByRole("checkbox", { name: /18 or older/ }).press("Space");
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(0);
+  await advance();
+  await arrival(/Who are you/);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "32px";
+  });
+  await page
+    .getByRole("textbox", { name: "Username", exact: true })
+    .fill("reed-garden");
+  await advance();
+  await arrival(/Got a pen/);
+  await page
+    .getByLabel("Create a password")
+    .fill("sparrow crossing above a slow river");
+  await page
+    .getByRole("checkbox", { name: /saved my password/ })
+    .press("Space");
+  await advance();
+  await arrival(/Once more/);
+  await page.getByLabel("Confirm your password").fill("not the same");
+  await page
+    .getByRole("checkbox", { name: /username is permanent/ })
+    .press("Space");
+  const submit = page.getByRole("button", {
+    name: "Create identity",
+    exact: true,
+  });
+  await submit.scrollIntoViewIfNeeded();
+  await submit.press("Enter");
+  const mismatch = page.getByRole("alert");
+  await expect(mismatch).toBeFocused();
+  await expect(mismatch).toBeInViewport({ ratio: 0.99 });
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Confirm your password")).toBeFocused();
+  await page.getByRole("button", { name: "Previous step" }).press("Enter");
+  await arrival(/Got a pen/);
+});
