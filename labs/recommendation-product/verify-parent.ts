@@ -61,7 +61,7 @@ try {
     optimizedStatements = 0;
   const prepare = db.prepare.bind(db);
   let seen: string[] = [];
-  // Every DTO must match. The deep Interests page SQL may change; check that
+  // Every DTO must match. Only the signed-in first Interests page SQL may change; check that
   // every other executed statement remains identical modulo whitespace.
   db.prepare = (sql: string) => {
     seen.push(sql.replace(/\s+/g, ""));
@@ -94,7 +94,7 @@ try {
             assert.ok(
               viewer &&
                 view === "interests" &&
-                page > 1 &&
+                page === 1 &&
                 !filters.sort &&
                 !filters.author &&
                 !filters.q &&
@@ -102,7 +102,7 @@ try {
             );
             assert.ok(
               idx === 0 &&
-                sql.startsWith("WITHpageASMATERIALIZED(") &&
+                sql.startsWith("WITHpageAS(") &&
                 before[idx]?.startsWith("SELECTp.id,"),
             );
             optimizedStatements++;
@@ -110,9 +110,50 @@ try {
           comparisons++;
           statements += seen.length;
         }
+  assert.equal(optimizedStatements, 8);
+  db.prepare = prepare;
+  // Keep the original 432-way grid comparable. Separately exercise live
+  // changes and clocks at both ends of the window against the same parent.
+  const hour = 3_600_000,
+    ageLimit = 30 * 24 * hour;
+  db.exec(`
+    UPDATE identities SET feed_enabled=0 WHERE id='lake';
+    INSERT INTO blocks VALUES ('stone','lake');
+    UPDATE replies SET deleted_at=1,body='' WHERE rowid%2=0;
+    UPDATE posts SET created_at=${now}-CASE rowid%6
+      WHEN 0 THEN 0 WHEN 1 THEN 1 WHEN 2 THEN ${72 * hour}
+      WHEN 3 THEN ${ageLimit} WHEN 4 THEN ${ageLimit - 1} ELSE ${ageLimit + 1} END;
+  `);
+  let edgeComparisons = 0;
+  for (const change of [
+    // Reverse and forward blocks; then retirement without either block.
+    "ANALYZE",
+    "DELETE FROM blocks; UPDATE identities SET deleted_at=1 WHERE id='stone'",
+    "UPDATE channel_settings SET muted=1,subscribed=1 WHERE identity_id='lake'",
+    "UPDATE identities SET deleted_at=1 WHERE id='river'",
+  ]) {
+    db.exec(change);
+    for (const viewer of ["lake", "moss"])
+      for (const elapsed of [-1, 0, 1, 72 * hour, ageLimit, ageLimit + 1])
+        for (const extra of [
+          {},
+          { type: "Help" },
+          { status: "solved" },
+          { status: "unanswered" },
+          { type: "Question", status: "unanswered" },
+        ]) {
+          const filters = feedQuery.parse(extra);
+          assert.deepEqual(
+            feed(db, viewer, filters, now + elapsed),
+            previous(db, viewer, filters, now + elapsed),
+          );
+          edgeComparisons++;
+        }
+  }
   console.log(
     JSON.stringify({
       comparisons,
+      edgeComparisons,
       unchangedStatements: statements - optimizedStatements,
       optimizedStatements,
       syntheticPosts: 780,
