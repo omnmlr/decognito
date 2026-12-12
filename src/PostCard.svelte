@@ -345,6 +345,28 @@
     right: 0;
     translate: min(0px, 100% - 100cqi);
   }
+  .post-actions {
+    /* With no wrap, stop the row at the last action as before. */
+    width: fit-content;
+  }
+  .post-more {
+    /* If the trigger wraps, its new line has room to open to the right. */
+    flex-grow: 1;
+    min-width: 44px;
+    container-type: inline-size;
+    pointer-events: none;
+  }
+  .post-more summary,
+  .post-more .popup {
+    pointer-events: auto;
+  }
+  @container (width > 44px) {
+    .post-more .popup {
+      left: 0;
+      right: auto;
+      translate: min(0px, 100cqi - 100%);
+    }
+  }
   .reaction-symbol {
     /* Forced colors can replace a color emoji with a narrower text glyph. */
     display: inline-block;
