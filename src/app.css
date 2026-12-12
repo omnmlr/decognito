@@ -796,7 +796,8 @@ p.auth-callout,
   background: var(--panel);
 }
 .filter-panel label {
-  min-width: 105px;
+  /* Wrap before a native select loses room for its options and arrow. */
+  min-width: fit-content;
   flex: 1;
 }
 

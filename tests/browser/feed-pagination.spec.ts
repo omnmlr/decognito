@@ -315,6 +315,47 @@ test("touch pagination never hands focus to a discussion title", async ({
   }
 });
 
+test("native feed filters fit their longest options when the panel wraps", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/discussions");
+  await page.getByRole("button", { name: "Filter posts" }).click();
+  const filters = page.locator(".filter-panel select");
+  await page.getByLabel("Post type").selectOption("Recommendation");
+  await page
+    .getByRole("combobox", { name: "Discussion" })
+    .selectOption("unanswered");
+  await page.getByLabel("Sort by").selectOption("popular");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  for (const width of [320, 390, 520, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const sizes = await filters.evaluateAll((controls) =>
+      controls.map((control) => {
+        // Page overflow misses clipping inside a closed native select.
+        const probe = control.cloneNode(true) as HTMLSelectElement;
+        probe.style.cssText =
+          "position:absolute;visibility:hidden;width:max-content";
+        control.after(probe);
+        const natural = probe.getBoundingClientRect().width;
+        probe.remove();
+        const rect = control.getBoundingClientRect();
+        return { natural, width: rect.width, top: rect.top };
+      }),
+    );
+    expect(sizes).toHaveLength(3);
+    for (const size of sizes)
+      expect
+        .soft(size.width + 1, `filter at ${width}px`)
+        .toBeGreaterThanOrEqual(size.natural);
+    if (width === 1280)
+      expect(new Set(sizes.map((size) => size.top)).size).toBe(1);
+  }
+});
+
 test("long titles and Find people both fit the public feed as it reflows", async ({
   page,
 }) => {
