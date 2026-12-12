@@ -691,3 +691,95 @@ test.describe("Inline discovery", () => {
     ).toBeVisible();
   });
 });
+for (const fallback of [false, true]) {
+  test(`list excerpts respect script, zoom and complete discussion text (native segmentation: ${!fallback})`, async ({
+    page,
+  }) => {
+    if (fallback) {
+      await page.addInitScript(() =>
+        Object.defineProperty(Intl, "Segmenter", { value: undefined }),
+      );
+    }
+    const initial = {
+      ...post("11111111-1111-4111-8111-111111111111", "Discussion"),
+      author: "woodwork-museum-member-1",
+      editedAt: Date.now(),
+      title: "متى يعد المكان هادئًا بما يكفي؟",
+      body:
+        "أ".repeat(396) +
+        "👩🏽‍🔧" +
+        "手紙".repeat(50) +
+        "\n\nThe full paragraph.\nA third line.\nA fourth line.",
+    };
+    const anon = {
+      ...post("brief", "Question"),
+      author: "nobody",
+      authorKind: "anonymous",
+      body: "A short question.",
+    };
+    await page.route("**/api/v1/posts?**", (route) =>
+      route.fulfill({ json: { posts: [initial, anon], next: false } }),
+    );
+    await page.route("**/api/v1/posts/" + initial.id, (route) =>
+      route.fulfill({ json: { post: initial } }),
+    );
+    await page.route("**/api/v1/posts/" + initial.id + "/replies**", (route) =>
+      route.fulfill({ json: { replies: [], next: false } }),
+    );
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto("/discussions");
+    const card = page.locator("article.post-card").first();
+    const title = card.getByRole("link", { name: initial.title, exact: true });
+    const author = card.getByRole("link", {
+      name: "@" + initial.author,
+      exact: true,
+    });
+    const body = card.locator(".post-body");
+    await expect(title).toHaveAttribute("href", "/p/" + initial.id);
+    await expect(author).toHaveAttribute("href", "/@" + initial.author);
+    await expect(title).toHaveCSS("direction", "rtl");
+    await expect(body).toHaveCSS("direction", "rtl");
+    expect(await body.textContent()).toEqual(
+      fallback ? initial.body : "أ".repeat(396) + "…",
+    );
+    await expect(page.getByRole("link", { name: "@nobody" })).toHaveCount(0);
+    await expect(page.getByText("@nobody", { exact: true })).toBeVisible();
+    await expect(page.getByText(anon.body, { exact: true })).toBeVisible();
+    await expect(card.getByText("Edited", { exact: true })).toBeVisible();
+    expect(
+      await card
+        .locator("time")
+        .evaluate((el) => getComputedStyle(el, "::before").content),
+    ).toBe("none");
+    for (const size of [16, 32]) {
+      await page.evaluate(
+        (n) => (document.documentElement.style.fontSize = n + "px"),
+        size,
+      );
+      const lines = await body.evaluate(
+        (el) =>
+          el.getBoundingClientRect().height /
+          parseFloat(getComputedStyle(el).lineHeight),
+      );
+      expect(lines).toBeGreaterThan(1);
+      expect(lines).toBeLessThanOrEqual(6.01);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+      expect((await author.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await title.press("Enter");
+    await expect(
+      page.getByRole("heading", { name: initial.title, level: 1 }),
+    ).toBeFocused();
+    const full = page.locator("article.full .post-body");
+    expect(await full.textContent()).toBe(initial.body);
+    expect(
+      await full.evaluate(
+        (el) =>
+          el.getBoundingClientRect().height /
+          parseFloat(getComputedStyle(el).lineHeight),
+      ),
+    ).toBeGreaterThan(6);
+  });
+}

@@ -733,6 +733,8 @@ svg {
 .posts,
 .settings-stack {
   display: grid;
+}
+.settings-stack {
   gap: 12px;
 }
 .settings-stack .score-toggle {
@@ -781,7 +783,7 @@ svg {
   color: var(--faint);
   font-size: 0.8125rem;
 }
-.post-top :is(time, .edited)::before {
+.post-card.full .post-top :is(time, .edited)::before {
   content: "·";
   margin-inline-end: 8px;
 }
@@ -848,6 +850,34 @@ svg {
 .post-card.full {
   padding: 21px;
   margin-bottom: 14px;
+}
+/* A long handle may push the timestamp to a new line. Keep the date
+   and edit note together, without a leading separator on the next line. */
+.posts .post-top {
+  margin-block: 0 8px;
+}
+.posts .post-author > span {
+  text-wrap: balance;
+}
+.posts .post-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.posts .edited {
+  font-style: italic;
+}
+.post-card.full .post-time {
+  display: contents;
+}
+/* Fit previews to the reader’s font and script; never clip the discussion. */
+.posts .post-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  unicode-bidi: plaintext;
 }
 .post-card.full .post-body {
   color: var(--text);

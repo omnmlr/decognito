@@ -16,6 +16,7 @@
   } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
   import { timeAgo } from "./api";
+  import { postPreview } from "./post-preview";
   import {
     emojis,
     type Account,
@@ -160,9 +161,13 @@
 </script>
 
 <article class="post-card" class:full aria-busy={pending}>
-  {#if full}<h1 id="discussion-title" tabindex="-1">{post.title}</h1>{:else}<h2>
+  {#if full}
+    <h1 id="discussion-title" tabindex="-1">{post.title}</h1>
+  {:else}
+    <h2 dir="auto">
       <a href={`/p/${post.id}`}>{post.title}</a>
-    </h2>{/if}
+    </h2>
+  {/if}
   <div class="post-top">
     {#if anonymous}
       <span class="post-author">
@@ -175,15 +180,15 @@
         <Avatar name={post.author} /><span>@{post.author}</span>
       </a>
     {/if}
-    <time datetime={new Date(post.createdAt).toISOString()}>
-      {timeAgo(post.createdAt)}
-    </time>
-    {#if post.editedAt}<span class="edited"> Edited </span>{/if}
+    <span class="post-time">
+      <time datetime={new Date(post.createdAt).toISOString()}>
+        {timeAgo(post.createdAt)}
+      </time>
+      {#if post.editedAt}<span class="edited"> Edited </span>{/if}
+    </span>
   </div>
-  <p class="post-body">
-    {full || post.body.length <= 400
-      ? post.body
-      : post.body.slice(0, 397) + "…"}
+  <p class="post-body" dir={full ? undefined : "auto"}>
+    {full ? post.body : postPreview(post.body)}
   </p>
   {#if post.context}
     <div class="context">
