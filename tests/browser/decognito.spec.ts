@@ -353,13 +353,47 @@ test("discussion tabs, native reactions, voting, saving and nested replies use t
     .locator(".reply")
     .filter({ hasText: "The buses going quiet." });
   await original.getByRole("button", { name: "Reply", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "Your reply" })
-    .fill("And the streetlights clicking on.");
-  await page.getByRole("button", { name: "Post reply" }).click();
-  await expect(page.locator(".reply.depth-1")).toContainText(
-    "And the streetlights clicking on.",
-  );
+  await test.step("retry after losing a committed named reply returns the original receipt", async () => {
+    const attempts: { status: number; id: string; payload: unknown }[] = [];
+    await page.route(
+      `**/api/v1/posts/${id}/replies`,
+      async (route) => {
+        // Forward the real write with the current browser session, then lose
+        // only the response. Do not simulate either commit or deduplication.
+        const response = await route.fetch();
+        attempts.push({
+          status: response.status(),
+          id: (await response.json()).id,
+          payload: route.request().postDataJSON(),
+        });
+        if (attempts.length === 1) return route.abort("connectionclosed");
+        return route.fulfill({ response });
+      },
+      { times: 2 },
+    );
+    const editor = page.getByRole("textbox", { name: "Your reply" });
+    const text = "And the streetlights clicking on.";
+    await editor.fill(text);
+    await page.getByRole("button", { name: "Post reply" }).click();
+    await expect(page.getByRole("alert")).toContainText("couldn’t confirm");
+    await expect(editor).toHaveValue(text);
+    await expect(editor).toHaveAttribute("readonly", "");
+    expect(attempts).toEqual([
+      {
+        status: 201,
+        id: expect.any(String),
+        payload: {
+          requestId: expect.any(String),
+          body: text,
+          parent: expect.any(String),
+        },
+      },
+    ]);
+    await page.getByRole("button", { name: "Retry reply" }).click();
+    await expect(page.locator(".reply.depth-1")).toContainText(text);
+    await expect(editor).toHaveValue("");
+    expect(attempts[1]).toEqual({ ...attempts[0], status: 200 });
+  });
   const { post: savedPost } = await (
     await page.request.get(`/api/v1/posts/${id}`)
   ).json();
