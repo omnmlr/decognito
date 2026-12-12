@@ -546,3 +546,56 @@ for (const moveFocus of [false, true]) {
     ).toBeFocused();
   });
 }
+
+test("poll controls fit the composer before and after adding options", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page, () => false);
+  const dialog = await composer(page);
+  await dialog
+    .getByRole("combobox", { name: "Post type" })
+    .selectOption("Poll");
+  const poll = dialog.getByRole("group", { name: "Poll options" });
+  const closing = poll.getByLabel("Closes on (optional)");
+  await expect(closing).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+
+  // A fixed-width dialog can scroll horizontally even when the page fits.
+  async function expectContained() {
+    const outside = await poll.evaluate((field) => {
+      const bounds = field.getBoundingClientRect();
+      return [...field.querySelectorAll("input, button")]
+        .filter((control) => {
+          const { left, right } = control.getBoundingClientRect();
+          return left < bounds.left - 1 || right > bounds.right + 1;
+        })
+        .map(
+          (control) => control.getAttribute("aria-label") ?? control.tagName,
+        );
+    });
+    expect(outside).toEqual([]);
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+
+  await expectContained();
+  await closing.fill("2030-01-19T18:45");
+  await poll.getByRole("button", { name: "Add option" }).click();
+  const remove = poll.getByRole("button", { name: "Remove option 2" });
+  await poll.getByRole("textbox", { name: "Option 3" }).fill("River");
+  for (const width of [320, 360, 390, 1280, 280]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expectContained();
+    const target = await remove.boundingBox();
+    expect(target?.width).toBeGreaterThanOrEqual(44);
+    expect(target?.height).toBeGreaterThanOrEqual(44);
+  }
+  await remove.press("Enter");
+  await expect(poll.getByRole("textbox", { name: "Option 2" })).toHaveValue(
+    "River",
+  );
+  await expect(closing).toHaveValue("2030-01-19T18:45");
+  await expectContained();
+});

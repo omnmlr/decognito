@@ -1558,6 +1558,10 @@ dialog::backdrop {
   min-width: 0;
   flex: 1;
 }
+.poll-options {
+  /* A removable option's intrinsic width must not size the whole grid. */
+  grid-template-columns: minmax(0, 1fr);
+}
 fieldset {
   border: 1px solid var(--stroke);
   border-radius: var(--small-radius);
@@ -1669,6 +1673,25 @@ fieldset {
   .view-tabs a {
     padding-inline: 2px;
     font-size: 0.9rem;
+  }
+  .poll-options {
+    /* Align the controls with the form, allowing for fieldset padding and border. */
+    margin-inline: -11px;
+  }
+  .poll-options input[type="datetime-local"] {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 319px) {
+  /* Keep the native date, AM/PM and picker visible at 280px. */
+  .poll-options {
+    margin-inline: -16px;
+    padding-inline: 6px;
+  }
+  .poll-options input[type="datetime-local"] {
+    padding-inline: 4px;
+    font-weight: 400;
+    letter-spacing: -0.035em;
   }
 }
 @media (prefers-reduced-motion: reduce) {
