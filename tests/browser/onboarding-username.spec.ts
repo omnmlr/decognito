@@ -42,7 +42,7 @@ test("permanence confirmation follows the canonical username through edits and r
     name: /username is permanent/,
   });
   const create = page.getByRole("button", {
-    name: "Go decognito",
+    name: "Create identity",
     exact: true,
   });
   const passphrase = "sparrow crossing above a slow river";
@@ -125,7 +125,15 @@ test("a maximum-width username and its permanence label fit the confirmation ste
   const label = page.locator("label").filter({ has: permanence });
   await expect(identity).toHaveText("@" + username);
   await page.evaluate(() => document.fonts.ready);
-  for (const width of [320, 390, 1280]) {
+  for (const [width, fontSize] of [
+    [320, 16],
+    [390, 16],
+    [1280, 16],
+    [320, 32],
+  ] as const) {
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size + "px";
+    }, fontSize);
     await page.setViewportSize({ width, height: 640 });
     for (const target of [identity, label]) {
       await expect(target).toBeVisible();
@@ -143,4 +151,65 @@ test("a maximum-width username and its permanence label fit the confirmation ste
     ).toBeLessThanOrEqual(width);
   }
   await expect(permanence).not.toBeChecked();
+});
+
+test("keyboard arrival marks the step, then mismatch leads back to the field without losing consent", async ({
+  page,
+}) => {
+  const username = await chooseName(page);
+  const phrase = "sparrow crossing above a slow river";
+  let writes = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/auth/register")) writes++;
+  });
+  await username.fill("reed-garden");
+  await username.press("Enter");
+  await page.getByLabel("Create a password").fill(phrase);
+  await page
+    .getByRole("checkbox", { name: /saved my password/ })
+    .press("Space");
+  await page.getByRole("button", { name: "Continue" }).press("Enter");
+  const heading = page.getByRole("heading", { name: "Once more." });
+  await expect(heading).toBeFocused();
+  await expect(heading).toHaveCSS("outline-style", "none");
+  expect(
+    await heading.evaluate((node) => {
+      const cue = getComputedStyle(node, "::before");
+      return (
+        cue.content !== "none" &&
+        cue.borderBottomStyle === "solid" &&
+        parseFloat(cue.borderBottomWidth) >= 2 &&
+        parseFloat(cue.width) > 0
+      );
+    }),
+  ).toBe(true);
+  const confirm = page.getByLabel("Confirm your password");
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await expect(page.locator(".auth-entry")).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
+  const reveal = page.getByRole("button", {
+    name: "Show password confirmation",
+  });
+  await expect(reveal).toBeFocused();
+  await expect(reveal).toHaveCSS("outline-style", "solid");
+  await expect(page.locator(".auth-entry")).toHaveCSS("outline-style", "none");
+  await confirm.fill("incorrect");
+  const consent = page.getByRole("checkbox", { name: /username is permanent/ });
+  await consent.press("Space");
+  await page
+    .getByRole("button", { name: "Create identity", exact: true })
+    .press("Enter");
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeFocused();
+  await expect(confirm).toHaveAccessibleDescription(
+    "The passwords don’t match.",
+  );
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await confirm.fill(phrase);
+  await expect(alert).toHaveCount(0);
+  await expect(confirm).toHaveAttribute("aria-invalid", "false");
+  await expect(consent).toBeChecked();
+  expect(writes).toBe(0);
 });

@@ -9,6 +9,8 @@
     ShieldCheck,
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
+  import Avatar from "./Avatar.svelte";
+  import "./auth.css";
   import { ApiError, message, request } from "./api";
   import type { Account, Channel } from "./model";
   import { usernameIssue } from "./usernames";
@@ -38,7 +40,10 @@
   let show = $state(false);
   let showConfirmation = $state(false);
   let busy = $state(false);
-  let error = $state("");
+  // Only editing a local mismatch can clear this error, never a server or recovery message.
+  const mismatch = Symbol("password-mismatch");
+  type FormIssue = string | typeof mismatch;
+  let error = $state<FormIssue>("");
   let errorElement = $state<HTMLElement>();
   let stageHeading = $state<HTMLElement>();
   let created = $state<Account | null>(null);
@@ -111,9 +116,9 @@
     stageHeading?.focus();
   }
 
-  async function fail(text: string) {
+  async function fail(issue: FormIssue) {
     if (!active) return;
-    error = text;
+    error = issue;
     await tick();
     if (active) errorElement?.focus();
   }
@@ -157,7 +162,7 @@
           return fail("Confirm that you’ve saved your password.");
       }
       if (step < 3) return move(step + 1);
-      if (password !== confirmation) return fail("The passwords don’t match.");
+      if (password !== confirmation) return fail(mismatch);
       if (!permanentUsername)
         return fail("Confirm that you understand your username is permanent.");
     }
@@ -262,39 +267,50 @@
       >
         <ArrowLeft size={20} />
       </button>
-      <span>{step} of 3</span>
     {:else}
       <a href="/" class="wordmark" aria-label="Decognito home">decognito</a>
     {/if}
   </header>
 
   {#if created}
-    <section class="auth-step stack">
+    <section class="auth-step">
       <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
-        You’re in!
+        {editingSetup ? "Your profile" : "You’re in!"}
       </h1>
-      <p>A name of your own. See what’s happening.</p>
       {#if !editingSetup}
-        <button
-          type="button"
-          class="button primary"
-          onclick={() => created && finish(created)}
-        >
-          Continue to Home
-        </button>
-        <button
-          type="button"
-          class="button subtle"
-          onclick={() => (editingSetup = true)}
-        >
-          Set up your profile
-        </button>
+        <div class="identity-name">
+          <Avatar name={created.username} />
+          <h2>@{created.username}</h2>
+        </div>
+        <div class="auth-actions">
+          <button
+            type="button"
+            class="button primary"
+            onclick={() => created && finish(created)}
+          >
+            Continue to Home
+          </button>
+          <button
+            type="button"
+            class="button subtle"
+            onclick={async () => {
+              editingSetup = true;
+              await tick();
+              stageHeading?.focus();
+            }}
+          >
+            Set up your profile
+          </button>
+        </div>
       {:else}
-        <form class="stack" onsubmit={saveSetup}>
-          <label>
-            Bio <textarea rows="3" maxlength="160" bind:value={bio}></textarea>
-          </label>
-          <p class="muted">Your bio is public. You can add it later.</p>
+        <form class="auth-setup" onsubmit={saveSetup}>
+          <div class="auth-field">
+            <label>
+              Bio <textarea rows="3" maxlength="160" bind:value={bio}
+              ></textarea>
+            </label>
+            <p class="auth-hint">Your bio is public. You can add it later.</p>
+          </div>
           {#if channels.length}
             <fieldset class="stack">
               <legend>Interests</legend>
@@ -328,66 +344,85 @@
             >
               {error}
             </p>{/if}
-          <button class="button primary" disabled={busy}>
-            {busy ? "Saving…" : "Save and continue"}
-          </button>
-          <button
-            type="button"
-            class="button subtle"
-            disabled={busy}
-            onclick={() => created && finish(created)}
-          >
-            Skip for now
-          </button>
+          <div class="auth-actions">
+            <button class="button primary" disabled={busy}>
+              {busy ? "Saving…" : "Save and continue"}
+            </button>
+            <button
+              type="button"
+              class="button subtle"
+              disabled={busy}
+              onclick={() => created && finish(created)}
+            >
+              Skip for now
+            </button>
+          </div>
         </form>
       {/if}
     </section>
   {:else}
     <form
-      class="auth-step stack"
+      class="auth-step"
       class:privacy-form={mode === "join" && step === 0}
       onsubmit={submit}
     >
+      {#if mode === "join" && step > 0}
+        <div class="auth-progress">Step {step} of 3</div>
+      {/if}
       {#if mode === "signin"}
         <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
           Welcome back.
         </h1>
-        <label>
-          Username <input
-            name="username"
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-            maxlength="24"
-            required
-            bind:value={username}
-          />
-        </label>
-        <label>
-          Password <input
-            name="password"
-            autocomplete="current-password"
-            type={show ? "text" : "password"}
-            maxlength="256"
-            required
-            bind:value={password}
-          />
-        </label>
-        <label class="check">
-          <input type="checkbox" bind:checked={show} /> Show password
-        </label>
+        <div class="auth-field">
+          <label for="signin-name">Username</label>
+          <div class="auth-entry">
+            <span aria-hidden="true">@</span>
+            <input
+              id="signin-name"
+              name="username"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="24"
+              required
+              bind:value={username}
+            />
+          </div>
+        </div>
+        <div class="auth-field">
+          <label for="signin-password">Password</label>
+          <div class="auth-entry">
+            <input
+              id="signin-password"
+              name="password"
+              autocomplete="current-password"
+              type={show ? "text" : "password"}
+              maxlength="256"
+              required
+              bind:value={password}
+            />
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={show ? "Hide password" : "Show password"}
+              aria-pressed={show}
+              onclick={() => (show = !show)}
+            >
+              {#if show}<EyeOff size={19} />{:else}<Eye size={19} />{/if}
+            </button>
+          </div>
+        </div>
       {:else if step === 0}
-        <div class="privacy-heading">
-          <EyeOff size={29} />
-          <h1 bind:this={stageHeading} tabindex="-1">
+        <div class="auth-intro">
+          <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
             A little privacy goes a long way.
           </h1>
+          <p class="auth-lede">
+            Decognito gives you a place to communicate without requiring your
+            real-world identity. But privacy also depends on what you choose to
+            share.
+          </p>
         </div>
-        <p class="auth-lede">
-          Decognito gives you a place to communicate without requiring your
-          real-world identity. But privacy also depends on what you choose to
-          share.
-        </p>
         <div class="privacy-groups">
           <section>
             <h2>We don’t require:</h2>
@@ -400,15 +435,12 @@
           </section>
           <section>
             <h2>Keep in mind:</h2>
-            <ul>
-              {#each privacyLimits as item (item)}<li>
-                  <Info size={16} />
-                  {item}
-                </li>{/each}
+            <ul class="privacy-limits">
+              {#each privacyLimits as item (item)}<li>{item}</li>{/each}
             </ul>
           </section>
         </div>
-        <div class="auth-callout stack">
+        <div class="auth-callout">
           <strong>Keep your identities separate.</strong>
           <p>
             Using your usual username or sharing identifying details can make it
@@ -427,100 +459,115 @@
           and I’ve read and understood the information above.
         </label>
       {:else if step === 1}
-        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
-          Who are you?<span>Actually, don’t tell us.</span>
-        </h1>
-        <p class="auth-lede">
-          Pick a name that belongs to this part of your life. Preferably one you
-          don’t use anywhere else.
-        </p>
-        <label for="join-name">Username</label>
-        <div class="auth-entry">
-          <span aria-hidden="true">@</span>
-          <input
-            id="join-name"
-            name="username"
-            type="text"
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-            maxlength="24"
-            required
-            bind:value={username}
-            oninput={() => (error = "")}
-            aria-describedby="join-name-rules join-name-status"
-            aria-invalid={Boolean(formatIssue)}
-            placeholder="Choose a username"
-          />
+        <div class="auth-intro">
+          <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+            Who are you?<span>Actually, don’t tell us.</span>
+          </h1>
+          <p class="auth-lede">
+            Choose a username you don’t use anywhere else. It’s how people will
+            know you here.
+          </p>
         </div>
-        <p class="auth-hint" id="join-name-rules">
-          3–24 characters. Letters, numbers and hyphens.
-        </p>
-        <p class="auth-hint" id="join-name-status" aria-live="polite">
-          {formatIssue ||
-            "We’ll check availability when you create your identity."}
-        </p>
-        <p class="auth-callout">
-          <Info size={16} /><span>
-            Choose carefully. Your username can’t be changed later.
-          </span>
+        <div class="auth-field">
+          <label for="join-name">Username</label>
+          <div class="auth-entry">
+            <span aria-hidden="true">@</span>
+            <input
+              id="join-name"
+              name="username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="24"
+              required
+              bind:value={username}
+              oninput={() => (error = "")}
+              aria-describedby="join-name-rules join-name-status"
+              aria-invalid={Boolean(formatIssue)}
+            />
+          </div>
+          <p class="auth-hint" id="join-name-rules">
+            3–24 letters, numbers or single hyphens. We’ll save it in lowercase.
+          </p>
+          <p
+            class="auth-hint"
+            class:error={Boolean(formatIssue)}
+            hidden={Boolean(error) && error === formatIssue}
+            id="join-name-status"
+            aria-live="polite"
+          >
+            {formatIssue ||
+              "We’ll check availability when you create your identity."}
+          </p>
+        </div>
+        <p class="auth-note">
+          <Info size={17} /><span>Your username can’t be changed later.</span>
         </p>
       {:else if step === 2}
-        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
-          Got a pen?
-        </h1>
-        <p class="auth-lede">
-          Your password is your way back into Decognito. If you lose it, we
-          can’t recover your account.
-        </p>
-        <input
-          type="text"
-          name="username"
-          autocomplete="username"
-          value={username}
-          hidden
-        />
-        <label for="new-password">Create a password</label>
-        <div class="auth-entry">
+        <div class="auth-intro">
+          <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+            Got a pen?
+          </h1>
+          <p class="auth-lede">
+            Your password is your way back into Decognito. If you lose it, we
+            can’t recover your account.
+          </p>
           <input
-            id="new-password"
-            name="new-password"
-            type={show ? "text" : "password"}
-            autocomplete="new-password"
-            maxlength="256"
-            required
-            bind:value={password}
-            oninput={() => {
-              savedPassword = false;
-            }}
-            aria-describedby="password-advice password-strength"
-            placeholder="Enter a password or passphrase"
+            type="text"
+            name="username"
+            autocomplete="username"
+            value={username}
+            hidden
           />
-          <button
-            type="button"
-            class="icon-button"
-            aria-label={show ? "Hide password" : "Show password"}
-            aria-pressed={show}
-            onclick={() => (show = !show)}
-          >
-            {#if show}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
-          </button>
         </div>
-        <meter
-          aria-label="Local password strength estimate"
-          min="0"
-          max="4"
-          value={strength.level}
-        ></meter>
-        <div class="auth-strength auth-hint">
-          <span id="password-strength" aria-live="polite">
-            {strength.label}
-          </span><span>20 characters minimum</span>
+        <div class="auth-field">
+          <div class="auth-label">
+            <label for="new-password">Create a password</label>
+            <span class="auth-hint" id="password-rule">
+              20 characters minimum
+            </span>
+          </div>
+          <div class="auth-entry">
+            <input
+              id="new-password"
+              name="new-password"
+              type={show ? "text" : "password"}
+              autocomplete="new-password"
+              maxlength="256"
+              required
+              bind:value={password}
+              oninput={() => {
+                savedPassword = false;
+              }}
+              aria-describedby="password-rule password-advice password-strength"
+            />
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={show ? "Hide password" : "Show password"}
+              aria-pressed={show}
+              onclick={() => (show = !show)}
+            >
+              {#if show}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
+            </button>
+          </div>
+          <div class="auth-strength auth-hint">
+            <meter
+              aria-label="Local password strength estimate"
+              min="0"
+              max="4"
+              value={strength.level}
+            ></meter>
+            <span id="password-strength" aria-live="polite">
+              {strength.label}
+            </span>
+          </div>
+          <p class="auth-hint" id="password-advice">
+            Try a long passphrase you don’t use elsewhere.
+          </p>
         </div>
-        <p class="auth-hint" id="password-advice">
-          A long passphrase works too. Avoid using passwords you use elsewhere.
-        </p>
-        <div class="auth-divider auth-safe">
+        <div class="auth-note">
           <ShieldCheck size={20} />
           <div>
             <strong>Keep it somewhere safe.</strong>
@@ -532,10 +579,14 @@
           my password and understand that Decognito cannot recover it for me.
         </label>
       {:else}
-        <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
-          Once more.
-        </h1>
-        <p class="auth-lede">Let’s make sure you’ve got your password right.</p>
+        <div class="auth-intro">
+          <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+            Once more.
+          </h1>
+          <p class="auth-lede">
+            Let’s make sure you’ve got your password right.
+          </p>
+        </div>
         <input
           type="text"
           name="username"
@@ -543,47 +594,75 @@
           value={username}
           hidden
         />
-        <label for="confirm-password">Confirm your password</label>
-        <div class="auth-entry">
-          <input
-            id="confirm-password"
-            name="confirm-password"
-            type={showConfirmation ? "text" : "password"}
-            autocomplete="new-password"
-            maxlength="256"
-            required
-            bind:value={confirmation}
-            placeholder="Enter your password again"
-          />
-          <button
-            type="button"
-            class="icon-button"
-            aria-label={showConfirmation
-              ? "Hide password confirmation"
-              : "Show password confirmation"}
-            aria-pressed={showConfirmation}
-            onclick={() => (showConfirmation = !showConfirmation)}
-          >
-            {#if showConfirmation}<EyeOff size={18} />{:else}<Eye
-                size={18}
-              />{/if}
-          </button>
+        <div class="auth-field">
+          <label for="confirm-password">Confirm your password</label>
+          {#if error === mismatch}
+            <p
+              class="error"
+              id="confirmation-error"
+              role="alert"
+              tabindex="-1"
+              bind:this={errorElement}
+            >
+              The passwords don’t match.
+            </p>
+          {/if}
+          <div class="auth-entry">
+            <input
+              id="confirm-password"
+              name="confirm-password"
+              type={showConfirmation ? "text" : "password"}
+              autocomplete="new-password"
+              maxlength="256"
+              required
+              bind:value={confirmation}
+              aria-invalid={error === mismatch}
+              aria-describedby={error === mismatch
+                ? "confirmation-error"
+                : undefined}
+              oninput={() => {
+                if (error === mismatch) error = "";
+              }}
+            />
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={showConfirmation
+                ? "Hide password confirmation"
+                : "Show password confirmation"}
+              aria-pressed={showConfirmation}
+              onclick={() => (showConfirmation = !showConfirmation)}
+            >
+              {#if showConfirmation}<EyeOff size={18} />{:else}<Eye
+                  size={18}
+                />{/if}
+            </button>
+          </div>
         </div>
-        <div class="auth-divider stack">
-          <p class="auth-hint">Your new identity</p>
-          <h2>@{username}</h2>
+        <div class="identity-review">
+          <div class="identity-name">
+            <Avatar name={username} />
+            <div>
+              <p class="auth-hint">Permanent username</p>
+              <h2 id="confirmation-name">@{username}</h2>
+            </div>
+          </div>
           <p class="auth-hint">
             This username is yours for as long as your account exists. It can’t
             be changed or reassigned.
           </p>
-          <label class="check">
-            <input type="checkbox" bind:checked={permanentUsername} required /> I
-            understand my username is permanent.
-          </label>
         </div>
+        <label class="check">
+          <input
+            type="checkbox"
+            bind:checked={permanentUsername}
+            aria-describedby="confirmation-name"
+            required
+          /> I understand my username is permanent.
+        </label>
       {/if}
 
-      {#if error}<p
+      {#if error && error !== mismatch}<p
           class="error"
           role="alert"
           tabindex="-1"
@@ -612,17 +691,8 @@
           </button>
         </div>
       {:else}
-        <div
-          class="auth-actions"
-          class:confirmation={mode === "join" && step === 3}
-        >
-          <button
-            class="button"
-            class:primary={mode === "signin" || step === 1 || step === 2}
-            class:subtle={mode === "join" && step === 0}
-            class:signature={mode === "join" && step === 3}
-            disabled={busy}
-          >
+        <div class="auth-actions">
+          <button class="button primary" disabled={busy}>
             {#if busy}
               {checking
                 ? "Checking your session…"
@@ -630,8 +700,7 @@
                   ? "Signing in…"
                   : "Creating your identity…"}
             {:else if mode === "signin"}Sign in
-            {:else if step === 3}<span aria-hidden="true">[</span> Go decognito
-              <span aria-hidden="true">]</span>
+            {:else if step === 3}Create identity
             {:else}Continue {#if step > 0}<ArrowRight size={17} />{/if}
             {/if}
           </button>

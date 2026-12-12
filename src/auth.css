@@ -1,0 +1,421 @@
+/* Identity journeys: introductions, fields and decisions each have their own rhythm. */
+.auth-page {
+  font-size: 1rem;
+}
+.auth-page.privacy-intro {
+  width: min(732px, 100% - 2 * var(--gutter));
+}
+.auth-top {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+}
+.auth-top .icon-button {
+  margin-inline-start: -12px;
+}
+.auth-progress {
+  font-size: 0.875rem;
+  font-weight: 535;
+  letter-spacing: 0.005em;
+  color: var(--muted);
+  margin-block-end: -12px;
+}
+.auth-step,
+.auth-setup,
+.auth-field,
+.auth-intro,
+.auth-actions,
+.identity-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.auth-step {
+  padding-block-start: clamp(23px, 4svh, 54px);
+  row-gap: 24px;
+}
+.auth-intro {
+  row-gap: 19px;
+}
+.auth-actions {
+  row-gap: 12px;
+}
+.auth-step h1 {
+  font-size: clamp(2.125rem, 9.3vw, 2.7rem);
+  line-height: 1.1;
+  font-weight: 665;
+  font-variation-settings:
+    "MONO" 0.43,
+    "CASL" 0.1;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.auth-step h1 span {
+  margin-top: 6px;
+  font-size: 0.66em;
+  line-height: 1.18;
+  font-weight: 435;
+  letter-spacing: -0.045em;
+}
+/* Arrival after a step: keep focus and announcement on the heading, without framing the whole line like a control. */
+.auth-step h1[tabindex="-1"]:focus-visible {
+  outline: none;
+  position: relative;
+}
+.auth-step h1[tabindex="-1"]:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -9px;
+  width: 1.25em;
+  border-block-end: 3px solid var(--focus);
+  border-radius: 2px;
+}
+.auth-lede {
+  color: var(--muted);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.auth-field {
+  gap: 7px;
+}
+.auth-step label,
+.auth-step legend {
+  font-size: 0.9375rem;
+  font-weight: 610;
+  line-height: 1.4;
+}
+.auth-step .auth-hint,
+.auth-setup .muted {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.auth-entry,
+.auth-step textarea {
+  border: 1px solid var(--strong-stroke);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.auth-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px 0 14px;
+}
+.auth-entry input:not([type="checkbox"]),
+.auth-step textarea {
+  font-size: 1rem;
+  font-weight: 425;
+}
+.auth-entry input {
+  flex: 1;
+  width: 100%;
+  min-height: 51px;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.auth-entry > span {
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+@supports selector(:has(*)) {
+  .auth-entry input:focus-visible {
+    outline: none;
+  }
+}
+.auth-entry:has(input:focus-visible),
+.auth-step textarea:focus-visible {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.auth-entry .icon-button:focus-visible {
+  outline-offset: -3px;
+}
+.auth-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.auth-strength {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.auth-step meter {
+  width: 72px;
+  height: 5px;
+  appearance: none;
+  background: var(--stroke);
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.auth-step meter::-webkit-meter-bar {
+  background: var(--stroke);
+  border: 0;
+  height: 5px;
+}
+.auth-step meter::-webkit-meter-optimum-value,
+.auth-step meter::-webkit-meter-suboptimum-value,
+.auth-step meter::-webkit-meter-even-less-good-value {
+  background: var(--primary);
+}
+.auth-step meter::-moz-meter-bar {
+  background: var(--primary);
+}
+.auth-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+.auth-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.auth-note + label.check,
+.identity-review + label.check {
+  margin-top: -12px;
+}
+.identity-review {
+  gap: 10px;
+}
+.identity-name {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  container-type: inline-size;
+}
+@container (inline-size < 17rem) {
+  .identity-name .avatar {
+    display: none;
+  }
+}
+.identity-name > div {
+  min-width: 0;
+}
+.identity-name h2 {
+  min-width: 0;
+  word-break: break-all;
+  font-size: 1.3125rem;
+  font-weight: 650;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  line-height: 1.22;
+  letter-spacing: -0.03em;
+}
+.identity-name .avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-basis: 2.5rem;
+  font-size: 0.875rem;
+}
+.auth-step .check {
+  cursor: pointer;
+  min-height: 44px;
+  gap: 11px;
+  font-weight: 440;
+  padding-block: 10px;
+  line-height: 1.5;
+}
+.auth-step input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex-basis: 20px;
+  margin-block-start: max(1px, 0.75em - 10px);
+  padding: 0;
+  cursor: pointer;
+}
+@media (forced-colors: none) {
+  .auth-step input[type="checkbox"] {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--faint);
+    border-radius: 5px;
+    background: transparent;
+  }
+  .auth-step input[type="checkbox"]:checked {
+    background: var(--primary);
+    border-color: var(--primary);
+  }
+  .auth-step input[type="checkbox"]:checked::before {
+    content: "";
+    width: 10px;
+    height: 5px;
+    border-bottom: 2px solid var(--on-primary);
+    border-left: 2px solid var(--on-primary);
+    transform: translateY(-1px) rotate(-45deg);
+  }
+}
+.auth-step .error {
+  color: var(--error);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+.auth-step .error[tabindex] {
+  padding: 9px 12px;
+  border-inline-start: 3px solid;
+  background: var(--hover);
+}
+.auth-step .error[tabindex]:focus-visible {
+  outline: none;
+  border-inline-start-width: 5px;
+  color: var(--error);
+  font-weight: 580;
+}
+.auth-step .auth-actions .button {
+  min-height: 50px;
+  border-radius: 11px;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.auth-step label.check + .auth-actions {
+  margin-top: -12px;
+}
+.auth-switch {
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+.auth-switch a {
+  color: var(--text);
+  font-weight: 570;
+  display: inline-block;
+  padding-block: 11px;
+}
+.auth-switch {
+  margin-block: -11px;
+}
+.privacy-form {
+  padding-block-start: clamp(18px, 4svh, 48px);
+}
+.privacy-form h1 {
+  font-size: clamp(1.82rem, 5vw, 2.5rem);
+  letter-spacing: -0.045em;
+}
+.privacy-form .auth-lede {
+  max-width: 63ch;
+}
+.privacy-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 20px 36px;
+}
+.privacy-groups h2 {
+  font-size: 1rem;
+  letter-spacing: -0.015em;
+}
+.privacy-groups ul {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.privacy-groups li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.privacy-groups svg {
+  margin-top: 3px;
+  flex: none;
+}
+.privacy-limits li::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  flex: none;
+  background: currentColor;
+  border-radius: 50%;
+  margin: 9px 5px 0;
+}
+.auth-callout {
+  display: grid;
+  gap: 4px;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  padding-top: 18px;
+  border-top: 1px solid var(--stroke);
+}
+.auth-callout p {
+  color: var(--muted);
+}
+.privacy-form .policy-links {
+  margin-block: -15px;
+}
+.privacy-form .auth-actions {
+  width: min(100%, 420px);
+  justify-self: center;
+}
+.auth-setup {
+  gap: 22px;
+}
+.auth-setup fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.auth-setup legend {
+  margin: 0 0 6px;
+  padding: 0;
+}
+.auth-setup .chip-list {
+  gap: 8px;
+}
+.auth-setup .chip {
+  overflow-wrap: anywhere;
+  min-height: 44px;
+  font-size: 0.875rem;
+  padding-inline: 12px;
+  font-weight: 530;
+}
+.auth-setup .chip.selected {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+@media (max-width: 640px) {
+  .privacy-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 720px) {
+  .auth-step {
+    padding-block-start: 18px;
+    gap: 20px;
+  }
+  .auth-step label.check + .auth-actions {
+    margin-block-start: -8px;
+  }
+}
+@media (forced-colors: active) {
+  .auth-step h1[tabindex="-1"]:focus-visible::before {
+    border-color: CanvasText;
+  }
+  .auth-step .error[tabindex]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 3px;
+  }
+  .auth-entry,
+  .auth-step textarea {
+    border: 1px solid ButtonText;
+  }
+
+  .auth-setup .chip.selected {
+    border: 3px double ButtonText;
+    padding: 2px 10px;
+  }
+}
