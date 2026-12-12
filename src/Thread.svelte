@@ -27,6 +27,16 @@
     signin: () => void;
     changed: () => void;
   } = $props();
+  const editClock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+  const editDate = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+  const editDetail = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "long",
+    timeStyle: "medium",
+  });
+
   let active = true;
   onDestroy(() => {
     active = false;
@@ -102,6 +112,25 @@
   let error = $state("");
   let editor = $state<HTMLTextAreaElement>();
 
+  function pointerClick(event: MouseEvent) {
+    // Keyboard activations have an empty pointer type. Older browsers
+    // dispatch a MouseEvent instead, with zero detail for the keyboard.
+    return "pointerType" in event ? !!event.pointerType : event.detail > 0;
+  }
+
+  function pointAction(
+    event: PointerEvent & { currentTarget: HTMLButtonElement },
+  ) {
+    // Clicking a button already focused by Tab can leave :focus-visible
+    // matched. App clears this local marker on blur or Tab.
+    if (
+      event.isPrimary &&
+      event.button === 0 &&
+      event.currentTarget === document.activeElement
+    )
+      event.currentTarget.setAttribute("data-pointer-focus", "");
+  }
+
   function focusEditor(event: MouseEvent) {
     // Expose the new description before focus, still within the tap or key
     // that selected it. Focusing an already active field won't scroll it.
@@ -109,8 +138,7 @@
     const field = editor;
     if (!active || !ownsDraft || !field?.isConnected) return;
     // A Reply/Edit button focuses the text field in the same activation.
-    // Keyboard and assistive-technology activations have zero click detail.
-    field.toggleAttribute("data-pointer-focus", event.detail > 0);
+    field.toggleAttribute("data-pointer-focus", pointerClick(event));
     field.focus({ preventScroll: true });
     if (document.activeElement !== field) return;
     const form = field.form;
@@ -150,7 +178,12 @@
     return prefix.length === text.length ? text : prefix + "…";
   }
 
-  function toggleBranch(id: string, button: HTMLButtonElement) {
+  function toggleBranch(
+    id: string,
+    event: MouseEvent & { currentTarget: HTMLButtonElement },
+  ) {
+    const button = event.currentTarget;
+    button.toggleAttribute("data-pointer-focus", pointerClick(event));
     // Keep focus on a stable, visible control, even if its children disappear.
     button.focus({ preventScroll: true });
     if (folded.has(id)) folded.delete(id);
@@ -162,9 +195,10 @@
       folded.delete(row.item.id);
   }
 
-  function focusReply(id: string) {
+  function focusReply(id: string, pointer = false) {
     const row = document.getElementById(`reply-${id}`);
     if (!row || row.hidden) return;
+    row.toggleAttribute("data-pointer-focus", pointer);
     row.focus({ preventScroll: true });
     row.scrollIntoView({
       block:
@@ -175,12 +209,12 @@
     });
   }
 
-  function visit(id: string, from?: string | null) {
+  function visit(id: string, event?: MouseEvent, from?: string | null) {
     if (!tree.rows.has(id)) return;
     returnTo = from === undefined ? null : { id, from };
     openPath(id);
     flushSync();
-    focusReply(id);
+    focusReply(id, event && pointerClick(event));
   }
 
   function hashTarget() {
@@ -278,6 +312,11 @@
         requested++;
       }
       const ownedFocus = document.activeElement === control?.button;
+      // Read the initiating button before it can leave the page. Blur or
+      // Tab during the request already cleared the pointer marker.
+      const pointed =
+        control?.kind === "more" &&
+        control.button.hasAttribute("data-pointer-focus");
       const hash = hashTarget();
       const arrived =
         hash &&
@@ -308,7 +347,7 @@
         ownedFocus &&
         (focused === control?.button || focused === document.body);
       if (arrived && (stillOwned || focused === document.body))
-        focusReply(hash);
+        focusReply(hash, stillOwned && pointed);
       else if (stillOwned) {
         if (control?.kind === "reload")
           document.getElementById("replies")?.focus();
@@ -317,12 +356,13 @@
           // the visible disclosure instead of an inaccessible descendant.
           let row = tree.rows.get(firstNew.id);
           while (row && hidden.has(row.item.id)) row = row.source;
-          if (row && row.item.id !== firstNew.id)
-            document
+          if (row && row.item.id !== firstNew.id) {
+            const branch = document
               .getElementById(`reply-${row.item.id}`)
-              ?.querySelector<HTMLButtonElement>(".branch-toggle")
-              ?.focus();
-          else focusReply(firstNew.id);
+              ?.querySelector<HTMLButtonElement>(".branch-toggle");
+            branch?.toggleAttribute("data-pointer-focus", pointed);
+            branch?.focus();
+          } else focusReply(firstNew.id, pointed);
         } else if (!next) document.getElementById("replies")?.focus();
       }
     } catch (cause) {
@@ -370,13 +410,20 @@
     );
   }
 
-  function followPublication() {
+  function followPublication(
+    event: MouseEvent & { currentTarget: HTMLButtonElement },
+  ) {
+    // This same button can become View reply when the receipt arrives.
+    event.currentTarget.toggleAttribute(
+      "data-pointer-focus",
+      pointerClick(event),
+    );
     if (busy || loadingReplies || !postedId) return;
     if (!canView) {
       if (next) void load(id, page + 1, "posted");
       return;
     }
-    visit(postedId);
+    visit(postedId, event);
   }
 
   async function refreshInteractions(replyId: string) {
@@ -598,7 +645,8 @@
           <button
             type="button"
             class="target-preview"
-            onclick={() => selected && visit(selected.id, null)}
+            onpointerdown={pointAction}
+            onclick={(event) => selected && visit(selected.id, event, null)}
           >
             <span id="reply-target">Replying to @{publicName(selected)}</span>
             <span class="excerpt" dir="auto">{excerpt(selected.body)}</span>
@@ -703,9 +751,10 @@
     <small class="muted" role="status">Reply posted.</small>
     {#if !busy && (canView || next)}
       <button
-        class="text-button"
+        class="text-button reply-more"
         aria-disabled={loadingReplies}
         aria-busy={loadingReplies}
+        onpointerdown={pointAction}
         onclick={followPublication}
       >
         {canView ? "View reply" : "Load more replies"}
@@ -759,7 +808,20 @@
             <time datetime={new Date(item.createdAt).toISOString()}>
               {timeAgo(item.createdAt)}
             </time>
-            {#if item.editedAt}<small>Edited</small>{/if}
+            {#if item.editedAt != null}
+              {@const edited = new Date(item.editedAt)}
+              {@const today =
+                edited.toDateString() === new Date().toDateString()}
+              {@const detail = `Edited ${editDetail.format(edited)}`}
+              <time class="edit-time" datetime={edited.toISOString()}>
+                <span aria-hidden="true" title={detail}>
+                  Edited <bdi>
+                    {(today ? editClock : editDate).format(edited)}
+                  </bdi>
+                </span>
+                <span class="sr-only">{detail}</span>
+              </time>
+            {/if}
           {/if}
         </div>
         {#if item.author && descendants > 0}
@@ -767,7 +829,8 @@
             class="text-button branch-toggle"
             aria-expanded={!collapsed}
             aria-label={`${collapsed ? "Show" : "Hide"} ${descendants} ${next ? "loaded " : ""}${amount}${author ? ` in @${author}’s thread` : ""}`}
-            onclick={(event) => toggleBranch(item.id, event.currentTarget)}
+            onpointerdown={pointAction}
+            onclick={(event) => toggleBranch(item.id, event)}
           >
             {#if collapsed}<ChevronRight size={16} />{:else}<ChevronDown
                 size={16}
@@ -787,13 +850,15 @@
           {#if from && tree.rows.get(from)?.item.author}
             <button
               class="text-button return-reply"
-              onclick={() => visit(from)}
+              onpointerdown={pointAction}
+              onclick={(event) => visit(from, event)}
             >
               <ArrowDown size={15} /> Back to reply
             </button>
           {:else if !from && selected?.id === item.id && ownsDraft}
             <button
               class="text-button return-reply"
+              onpointerdown={pointAction}
               onclick={(event) => {
                 returnTo = null;
                 focusEditor(event);
@@ -806,7 +871,8 @@
         {#if source && origin}
           <button
             class="reply-origin"
-            onclick={() => visit(source.item.id, item.id)}
+            onpointerdown={pointAction}
+            onclick={(event) => visit(source.item.id, event, item.id)}
           >
             <ReplyIcon size={14} />
             <span>In reply to @{origin}</span>
@@ -888,10 +954,15 @@
   <p class="error" role="alert">Couldn’t load more replies.</p>
 {/if}
 {#if next && !retryAtEditor}<button
-    class="button subtle align-left"
+    class="button subtle align-left reply-more"
     aria-disabled={busy || loadingReplies}
     aria-busy={loadingReplies}
+    onpointerdown={pointAction}
     onclick={(event) => {
+      event.currentTarget.toggleAttribute(
+        "data-pointer-focus",
+        pointerClick(event),
+      );
       if (!busy && !loadingReplies)
         void load(id, page + 1, null, {
           kind: "more",
@@ -1042,10 +1113,50 @@
   .reply-origin .excerpt {
     grid-column: 2;
   }
-  .reply-origin:hover span:first-of-type,
-  .target-preview:hover #reply-target {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+  /* Indicate the action, not the entire quotation or its touch target.
+     Leave the regular high-contrast outline intact in forced colors. */
+  @media (forced-colors: none) {
+    .text-button.reply-more:hover,
+    .branch-toggle:hover,
+    .return-reply:hover {
+      background: none;
+    }
+    .reply-more:global([data-pointer-focus]):focus-visible,
+    :is(
+      .branch-toggle,
+      .return-reply,
+      .reply-origin,
+      .target-preview
+    ):focus-visible {
+      outline: none;
+    }
+    /* Include the chevron when a narrow reply shows only a single digit. */
+    .branch-toggle:focus-visible:not([data-pointer-focus]) > span {
+      position: relative;
+    }
+    .branch-toggle:focus-visible:not([data-pointer-focus]) > span::after {
+      content: "";
+      position: absolute;
+      inset-inline: -18px 0;
+      inset-block-end: -1px;
+      border-block-end: 2px solid var(--focus);
+    }
+    .return-reply:focus-visible:not([data-pointer-focus]),
+    .reply-origin:focus-visible:not([data-pointer-focus]) > span:first-of-type,
+    .target-preview:focus-visible:not([data-pointer-focus]) #reply-target {
+      text-decoration: underline 2px var(--focus);
+      text-decoration-skip-ink: none;
+      text-underline-offset: 3px;
+    }
+    .reply:global([data-pointer-focus]):focus-visible::after {
+      content: none;
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .reply-origin:hover span:first-of-type,
+    .target-preview:hover #reply-target {
+      color: var(--text);
+    }
   }
   .unavailable {
     display: block;
@@ -1139,6 +1250,18 @@
     width: var(--avatar);
     height: var(--avatar);
     font-size: 10px;
+  }
+  .edit-time {
+    text-wrap: balance;
+  }
+  .edit-time .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    user-select: none;
   }
   .reply time,
   .reply small {

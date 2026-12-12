@@ -871,6 +871,112 @@ test("More replies hands keyboard focus to a newly arrived target, never the foo
   expect(reads).toEqual([1, 2, 3]);
 });
 
+test.describe("reading another page", () => {
+  test.use({ hasTouch: true });
+  for (const input of ["tap", "keyboard"])
+    test(`the receipt keeps the correct cue as Load becomes View by ${input}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 640 });
+      const { publish, view, child, reads } = await pagedThread(page, 2);
+      await publish(1);
+      const load = page.getByRole("button", {
+        name: "Load more replies",
+        exact: true,
+      });
+      await page.keyboard.press("Tab");
+      await expect(load).toBeFocused();
+      await expect(load).toHaveCSS("outline-width", "2px");
+      if (input === "tap") await load.tap();
+      else await page.keyboard.press("Enter");
+      await expect(view).toBeFocused();
+      if (input === "tap") {
+        await expect(view).toHaveCSS("outline-style", "none");
+        await expect(view).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await view.tap();
+      } else {
+        await expect(view).toHaveCSS("outline-width", "2px");
+        await page.keyboard.press("Enter");
+      }
+      await expect(child).toBeFocused();
+      expect(
+        await child.evaluate(
+          (el) => getComputedStyle(el, "::after").content !== "none",
+        ),
+      ).toBe(input === "keyboard");
+      expect(reads).toEqual([1, 1, 2]);
+    });
+
+  test("a click or tap on the focused More button does not transfer a keyboard cue", async ({
+    page,
+  }) => {
+    const { more, reads } = await pagedThread(page, 4);
+    await page.goto("/p/one#reply-part-52");
+    const rail = async (n: number) => {
+      const row = page.locator("#reply-part-" + n);
+      await expect(row).toBeFocused();
+      return row.evaluate((el) => {
+        const style = getComputedStyle(el, "::after");
+        return style.content === "none"
+          ? 0
+          : parseFloat(style.borderInlineStartWidth);
+      });
+    };
+    const reachMore = async () => {
+      await more.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(more).toBeFocused();
+      await expect(more).toHaveCSS("outline-width", "2px");
+    };
+    await reachMore();
+    await more.click();
+    expect(await rail(51)).toBe(0);
+    await reachMore();
+    await more.tap();
+    expect(await rail(52)).toBe(0);
+    await reachMore();
+    await page.keyboard.press("Enter");
+    expect(await rail(53)).toBe(2);
+    expect(reads).toEqual([1, 2, 3, 4]);
+  });
+
+  test("Tab away during a delayed click keeps the new keyboard destination", async ({
+    page,
+  }) => {
+    const { more } = await pagedThread(page, 2);
+    const pending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/posts/one/replies?page=2", async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.fallback();
+    });
+    try {
+      await page.goto("/p/one");
+      await more.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await more.click();
+      await pending.promise;
+      await expect(more).toBeFocused();
+      await expect(more).toHaveCSS("outline-style", "none");
+      await page.keyboard.press("Tab");
+      await expect(more).not.toBeFocused();
+      const next = await page.evaluateHandle(() => document.activeElement);
+      release.resolve();
+      const arrival = page.locator("#reply-part-51");
+      await expect(arrival).toBeVisible();
+      expect(
+        await next.evaluate(
+          (el) => el !== document.body && el === document.activeElement,
+        ),
+      ).toBe(true);
+      await expect(arrival).not.toHaveAttribute("data-pointer-focus");
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
 test("a deferred page neither claims complete totals nor steals editor focus", async ({
   page,
 }) => {
