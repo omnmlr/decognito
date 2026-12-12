@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "./settings.css";
   import { onMount, tick } from "svelte";
   import {
     ArrowLeft,
@@ -1404,7 +1405,7 @@
               </a>{/if}
           </div>
         {:else if settings}
-          <div class="page-heading">
+          <div class="page-heading settings-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Settings</h1></div>
           </div>
           <LazyPanel load={() => import("./Settings.svelte")} label="settings">
@@ -1485,34 +1486,39 @@
             </div>{/if}
         {:else if profileName && feedOn}
           {#if profile}
-            <div class="profile panel">
-              <Avatar name={profile.username} large />
-              <div>
-                <p class="eyebrow">Public profile</p>
-                <h1 tabindex="-1" bind:this={mainHeading}>
-                  @{profile.username}
-                </h1>
-                <p>{profile.bio}</p>
-                <small>
-                  Joined {new Date(profile.joined).toLocaleDateString(
-                    undefined,
-                    {
-                      month: "long",
-                      year: "numeric",
-                      timeZone: "UTC",
-                    },
-                  )}
-                </small>
+            <div class="profile">
+              <div class="account-identity">
+                <Avatar name={profile.username} />
+                <div>
+                  <h1 tabindex="-1" bind:this={mainHeading}>
+                    @{profile.username}
+                  </h1>
+                  <small>
+                    Joined {new Date(profile.joined).toLocaleDateString(
+                      undefined,
+                      { month: "long", year: "numeric", timeZone: "UTC" },
+                    )}
+                  </small>
+                </div>
               </div>
+              {#if profile.bio}<p class="profile-bio">{profile.bio}</p>{/if}
               <div class="profile-stats">
-                <span><strong>{profile.friends}</strong> friends</span><span>
-                  <strong>{profile.posts}</strong> posts
+                <span>
+                  Added by {profile.friends}
+                  {profile.friends === 1 ? "person" : "people"}
                 </span>
+                {#if profile.blocked}
+                  <span>
+                    {profile.posts}
+                    {profile.posts === 1 ? "post" : "posts"}
+                  </span>{/if}
                 {#if typeof profile.upvotes === "number"}
-                  <span><strong>{profile.upvotes}</strong> upvotes</span>
+                  <span>Profile score {profile.upvotes}</span>
                 {/if}
-                {#if profile.mutual}<span>Mutual friends</span>{/if}
               </div>
+              {#if profile.mutual}<p class="relationship">
+                  You added each other
+                </p>{/if}
               {#if account?.username !== profile.username}
                 <div class="button-row profile-actions">
                   {#if !profile.blocked}<button
@@ -1536,7 +1542,7 @@
                     </span>
                   {/if}
                   <button
-                    class="button subtle"
+                    class="button profile-safety"
                     onclick={() =>
                       personAction(
                         profile!.username,
@@ -1549,6 +1555,11 @@
                 </div>
               {/if}
             </div>
+            {#if !profile.blocked}
+              <h2 class="profile-posts">
+                Public posts <span>{profile.posts}</span>
+              </h2>
+            {/if}
           {/if}
         {:else if postId}
           <a
@@ -1724,6 +1735,8 @@
               Loading discussions…
             </p>
           {:else if posts.length}{@render postCards()}
+          {:else if profileName}
+            <p class="profile-empty">No public posts to show.</p>
           {:else}
             <div class="empty panel">
               {#if saved}<Bookmark size={27} />{:else}<MessageCircle
