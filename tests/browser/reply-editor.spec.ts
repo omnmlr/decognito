@@ -716,3 +716,61 @@ for (const included of [true, false])
       page.getByRole("button", { name: "Load more replies" }),
     ).toHaveCount(0);
   });
+
+test("Reply and Edit reveal the active destination and keep the draft on Cancel", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const api = await fixture(page);
+  const rows: Reply[] = Array.from({ length: 12 }, (_, i) => ({
+    id: "reply-" + i,
+    authorKind: i === 1 ? "anonymous" : "named",
+    author: i === 1 ? "nobody" : i === 4 ? "draft-reader" : "library-visitor",
+    canManage: i === 4,
+    parent: null,
+    body: "A notice at the bus stop can be more useful than an app. " + i,
+    createdAt: Date.now(),
+    editedAt: null,
+  }));
+  await page.route("**/api/v1/posts/one/replies?*", (r) =>
+    r.fulfill({ json: { replies: rows, next: false } }),
+  );
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const row = page.locator("article.reply");
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  const reply = (i: number) =>
+    row.nth(i).getByRole("button", { name: "Reply", exact: true });
+  const visible = async (description: string) => {
+    await expect(editor).toBeFocused();
+    await expect(page.getByText(description, { exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await expect(editor).toBeInViewport({ ratio: 1 });
+    await expect(editor).toHaveAccessibleDescription(description);
+  };
+  await expect(row).toHaveCount(12);
+  await page.evaluate(() => document.fonts.ready);
+  await row
+    .first()
+    .evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 96));
+  await reply(0).press("Enter");
+  await visible("Replying to @library-visitor");
+  const draft = "Leave a space for dates.";
+  await page.keyboard.insertText(draft);
+  await reply(1).click();
+  await visible("Replying to @nobody");
+  await page.setViewportSize({ width: 320, height: 280 });
+  await row.nth(4).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await row.nth(4).getByRole("button", { name: "Edit", exact: true }).click();
+  await visible("Editing your reply");
+  await expect(editor).toHaveValue(rows[4]!.body);
+  await cancel.press("Enter");
+  await visible("Replying to @nobody");
+  await expect(editor).toHaveValue(draft);
+  await cancel.press("Enter");
+  await expect(editor).toHaveAccessibleDescription("");
+  await expect(editor).toHaveValue(draft);
+  expect(api.submitted).toEqual([]);
+});

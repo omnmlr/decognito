@@ -1426,35 +1426,24 @@ kbd {
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.reply {
-  border-top: 1px solid var(--stroke);
-  padding-top: 10px;
-}
-.reply header,
 .session-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 9px;
 }
-.reply time,
-.reply small {
-  color: var(--faint);
-  font-size: 12px;
+.thread #replies:focus-visible {
+  outline: none;
+  position: relative;
 }
-.reply p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 7px 0 4px;
-}
-.reply.depth-1 {
-  margin-left: 10px;
-}
-.reply.depth-2 {
-  margin-left: 20px;
-}
-.reply.depth-3 {
-  margin-left: 30px;
+.thread #replies:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -6px;
+  width: 1.25em;
+  border-block-end: 3px solid var(--focus);
+  border-radius: 2px;
 }
 .thread h2 {
   display: flex;
@@ -1808,9 +1797,6 @@ fieldset {
   background: none;
   border: 0;
   padding-inline: 0;
-}
-.reply > p {
-  font-size: 1rem;
 }
 
 /* Discussions: a short masthead above a continuous reading lane. */
