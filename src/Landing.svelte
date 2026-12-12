@@ -1,8 +1,5 @@
 <script lang="ts">
-  let {
-    showCog,
-    reserveCogSpace,
-  }: { showCog: boolean; reserveCogSpace: boolean } = $props();
+  let { showCog, pending }: { showCog: boolean; pending: boolean } = $props();
 
   const reassurance = "No email. No phone number. No real name required.";
 </script>
@@ -11,31 +8,35 @@
   <a
     href="/"
     class="wordmark landing-brand"
-    class:cog-lockup={showCog || reserveCogSpace}
+    class:cog-lockup={showCog || pending}
     class:cog-asset={showCog}
     aria-label="Decognito home"
   >
     decognito
   </a>
-  <section class="landing-hero" aria-labelledby="landing-title">
-    <h1 id="landing-title" class="expressive">
-      Who are you?
-      <span>Actually, don’t tell us.</span>
-    </h1>
-    <p class="landing-lede">
-      Join public discussions under a name of your own.
-    </p>
-    <a href="/join" class="button signature">
-      <span aria-hidden="true">[</span> Go decognito
-      <span aria-hidden="true">]</span>
-    </a>
-    <p class="landing-reassurance">
-      {reassurance}
-    </p>
-    <p class="landing-signin">
-      Already have an identity? <a href="/sign-in">Sign in</a>
-    </p>
-  </section>
+  {#if pending}
+    <p class="landing-hero loading" role="status">Checking your session…</p>
+  {:else}
+    <section class="landing-hero" aria-labelledby="landing-title">
+      <h1 id="landing-title" class="expressive">
+        Who are you?
+        <span>Actually, don’t tell us.</span>
+      </h1>
+      <p class="landing-lede">
+        Join public discussions under a name of your own.
+      </p>
+      <a href="/join" class="button signature">
+        <span aria-hidden="true">[</span> Go decognito
+        <span aria-hidden="true">]</span>
+      </a>
+      <p class="landing-reassurance">
+        {reassurance}
+      </p>
+      <p class="landing-signin">
+        Already have an identity? <a href="/sign-in">Sign in</a>
+      </p>
+    </section>
+  {/if}
   <nav class="landing-footer" aria-label="About Decognito">
     <a href="/privacy">Privacy</a>
     <a href="/terms">Terms</a>

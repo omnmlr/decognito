@@ -184,3 +184,56 @@ test("an initial session error preserves an active sign-in form", async ({
     release.resolve();
   }
 });
+
+for (const account of [viewer, null]) {
+  const state = account ? "member" : "guest";
+  test(`public navigation stays usable without assuming a delayed ${state} session`, async ({
+    page,
+  }) => {
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/me", async (route) => {
+      await release.promise;
+      await route.fulfill({ json: { account } });
+    });
+    const signIn = page.getByRole("link", { name: "Sign in", exact: true });
+    const menu = page.locator('summary[aria-label="Profile and settings"]');
+    const compose = page.getByRole("button", { name: "New post" }).first();
+    try {
+      await page.goto("/");
+      await expect(
+        page.getByRole("status").filter({ hasText: "Checking your session" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Go decognito" }),
+      ).toHaveCount(0);
+      await expect(signIn).toHaveCount(0);
+      await page
+        .getByRole("link", { name: "Public discussions" })
+        .press("Enter");
+      await expect(page).toHaveURL(/\/discussions$/);
+      await expect(menu).toHaveCount(0);
+      await expect(signIn).toHaveCount(0);
+      await expect(compose).toBeDisabled();
+      await page.getByRole("link", { name: "Search", exact: true }).focus();
+      await page.keyboard.press("Tab");
+      await expect(compose).not.toBeFocused();
+    } finally {
+      release.resolve();
+    }
+
+    await expect(account ? menu : signIn).toBeVisible();
+    await expect(compose).toBeEnabled();
+    await compose.press("Enter");
+    if (account) {
+      await expect(
+        page.getByRole("dialog", { name: "New post" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+    } else {
+      await expect(page).toHaveURL(/\/sign-in$/);
+      await page.goBack();
+    }
+    await expect(page).toHaveURL(/\/discussions$/);
+    await expect(compose).toBeEnabled();
+  });
+}

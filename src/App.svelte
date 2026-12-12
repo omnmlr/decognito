@@ -1333,7 +1333,7 @@
     {/await}
   {/key}
 {:else if landing}
-  <Landing showCog={signedOutKnown} reserveCogSpace={!ready} />
+  <Landing showCog={signedOutKnown} pending={!ready} />
 {:else}
   <div class="product-shell">
     <header class="site-header">
@@ -1360,7 +1360,7 @@
               <a href="/settings">Settings</a><a href="/support">Support us</a>
             </nav>
           </details>
-        {:else}
+        {:else if signedOutKnown}
           <a href="/sign-in" class="text-button">Sign in</a>
         {/if}
       </div>
@@ -1399,6 +1399,7 @@
                 class="icon-button"
                 aria-label="New post"
                 title="New post"
+                disabled={!ready}
                 onclick={() => gate("compose")}
               >
                 <Plus size={21} />
