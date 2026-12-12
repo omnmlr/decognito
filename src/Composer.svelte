@@ -389,7 +389,7 @@
         {/each}
       </div>{/if}
     {#if type === "Poll"}
-      <fieldset class="stack">
+      <fieldset class="stack poll-options">
         <legend>Poll options</legend>
         {#each options as _, index}
           <div class="option-row">
