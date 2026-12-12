@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Account, Post, ReplyPageItem as Reply } from "../../src/model";
 
+const receipt = { id: "a690efa8-e443-46a1-9916-1c88225284a8" };
+
 async function fixture(page: Page, feedEnabled = true) {
   let account: Account | null = {
     id: "draft-owner",
@@ -79,7 +81,11 @@ async function fixture(page: Page, feedEnabled = true) {
         submitted.push(route.request().postDataJSON());
         return route.fulfill({
           status: fail ? 503 : 200,
-          json: fail ? { error: "Temporary test interruption" } : { ok: true },
+          json: fail
+            ? { error: "Temporary test interruption" }
+            : method === "POST"
+              ? receipt
+              : { ok: true },
         });
       }
       return route.fulfill({ json: { replies, next: false } });
@@ -152,7 +158,7 @@ test("pending reply submission retains keyboard focus and prevents mode changes"
     mutations++;
     requested.resolve();
     await release.promise;
-    await route.fulfill({ json: { ok: true } });
+    await route.fulfill({ json: receipt });
   });
   try {
     await page.goto("/p/one");
@@ -221,5 +227,98 @@ test("canceling a reply target keeps the draft and never submits it", async ({
   expect(api.submitted).toEqual([]);
   await page.getByRole("button", { name: "Post reply", exact: true }).click();
   await expect(editor).toHaveValue("");
-  expect(api.submitted).toEqual([{ body: "Updated while replying" }]);
+  expect(api.submitted).toEqual([
+    { requestId: expect.any(String), body: "Updated while replying" },
+  ]);
+});
+
+test("a missing named receipt stays bound to the same viewer, thread, parent, body and byline through later rejections", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/api/v1/status", (route) =>
+    route.fulfill({ json: { anonymousPublishing: true } }),
+  );
+  const writes: unknown[] = [];
+  await page.route("**/api/v1/**/replies", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    writes.push({
+      path: new URL(route.request().url()).pathname,
+      payload: route.request().postDataJSON(),
+    });
+    if (writes.length === 1) return route.fulfill({ json: { ok: true } });
+    if (writes.length === 2)
+      return route.fulfill({
+        status: 422,
+        json: { error: "That reply is unavailable." },
+      });
+    return route.fulfill({ json: receipt });
+  });
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await editor.fill("  Keep my named reply  ");
+  await editor.press("Tab");
+  await page.keyboard.press("Enter");
+  const retry = page.getByRole("button", { name: "Retry reply" });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("couldn’t confirm");
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("radio", { name: "@nobody" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeDisabled();
+  await expect(editor).toHaveAttribute("readonly", "");
+  await page.route(
+    "**/api/v1/me",
+    (route) => route.fulfill({ json: { account: { id: "different" } } }),
+    { times: 1 },
+  );
+  await retry.click();
+  await expect(alert).toContainText("Your sign-in changed");
+  expect(writes).toHaveLength(1);
+  await retry.click();
+  await expect(alert).toContainText("couldn’t confirm");
+  await expect(editor).toHaveValue("  Keep my named reply  ");
+  await expect(editor).toHaveAttribute("readonly", "");
+  await retry.click();
+  await expect(editor).toHaveValue("");
+  expect(writes[0]).toEqual({
+    path: "/api/v1/posts/one/replies",
+    payload: {
+      requestId: expect.any(String),
+      body: "  Keep my named reply  ",
+      parent: "existing-reply",
+    },
+  });
+  expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});
+
+test("named retry checks receipt expiry again after the session lookup", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const api = await fixture(page);
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  await editor.fill("Keep this until I leave");
+  api.fail(true);
+  await page.getByRole("button", { name: "Post reply", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("couldn’t confirm");
+  await page.route(
+    "**/api/v1/me",
+    async (route) => {
+      await page.clock.fastForward(86_400_001);
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Retry reply" }).click();
+  await expect(page.getByRole("alert")).toContainText("retry window has ended");
+  expect(api.submitted).toHaveLength(1);
+  await expect(editor).toHaveValue("Keep this until I leave");
+  await expect(editor).toHaveAttribute("readonly", "");
 });

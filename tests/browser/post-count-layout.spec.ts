@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 test.use({ hasTouch: true });
@@ -49,7 +50,7 @@ async function discussion(page: Page, initial: number) {
       bodies.push(route.request().postDataJSON().body);
       await new Promise<void>((resolve) => releases.push(resolve));
       count++;
-      return route.fulfill({ json: { ok: true } });
+      return route.fulfill({ status: 201, json: { id: randomUUID() } });
     }
     if (path === "/posts/thread/replies")
       return route.fulfill({

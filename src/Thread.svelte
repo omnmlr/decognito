@@ -37,6 +37,7 @@
   type Attempt = {
     post: string;
     viewer: string;
+    byline: Byline;
     requestId: string;
     body: string;
     parent?: string;
@@ -207,15 +208,20 @@
     const previous = editing ? beforeEdit : null;
     const viewer = account.id;
     const post = id;
-    let sentAnonymous = false;
+    let dispatched = false;
     try {
       if (editing) {
         if (!editing.canManage) return;
         await request(`/posts/${post}/replies/${editing.id}`, "PUT", {
           body: draft,
         });
-      } else if (byline === "anonymous") {
-        if (attempt && (attempt.viewer !== viewer || attempt.post !== post)) {
+      } else {
+        if (
+          attempt &&
+          (attempt.viewer !== viewer ||
+            attempt.post !== post ||
+            attempt.byline !== byline)
+        ) {
           error =
             "This reply belongs to a different sign-in or discussion. Return there to retry.";
           return;
@@ -225,15 +231,17 @@
             "This reply’s retry window has ended. Check the discussion before starting another reply.";
           return;
         }
-        const status = await request<{ anonymousPublishing?: boolean }>(
-          "/status",
-        );
-        anonymousAvailable = status.anonymousPublishing === true;
-        if (!active || account?.id !== viewer || id !== post) return;
-        if (!anonymousAvailable) {
-          error =
-            "Posting as @nobody isn’t available. Your reply and byline are unchanged.";
-          return;
+        if (byline === "anonymous") {
+          const status = await request<{ anonymousPublishing?: boolean }>(
+            "/status",
+          );
+          anonymousAvailable = status.anonymousPublishing === true;
+          if (!active || account?.id !== viewer || id !== post) return;
+          if (!anonymousAvailable) {
+            error =
+              "Posting as @nobody isn’t available. Your reply and byline are unchanged.";
+            return;
+          }
         }
         const session = await request<{ account: Account | null }>("/me");
         if (!active || account?.id !== viewer || id !== post) return;
@@ -248,9 +256,12 @@
             "This reply’s retry window has ended. Check the discussion before starting another reply.";
           return;
         }
+        // Named and anonymous creates both use actor-scoped, 24-hour receipts.
+        // Keep the original request only in this editor until confirmed.
         attempt ??= {
           post,
           viewer,
+          byline,
           requestId: crypto.randomUUID(),
           body: draft,
           ...(parent ? { parent: parent.id } : {}),
@@ -258,9 +269,10 @@
           startedMonotonic: performance.now(),
         };
         const { requestId, body, parent: parentId } = attempt;
-        sentAnonymous = true;
+        const prefix = attempt.byline === "anonymous" ? "/anonymous" : "";
+        dispatched = true;
         const created = await request<{ id?: unknown }>(
-          `/anonymous/posts/${post}/replies`,
+          `${prefix}/posts/${attempt.post}/replies`,
           "POST",
           {
             requestId,
@@ -275,11 +287,6 @@
           )
         )
           throw new Error("The publication receipt was not confirmed.");
-      } else {
-        await request(`/posts/${post}/replies`, "POST", {
-          body: draft,
-          ...(parent ? { parent: parent.id } : {}),
-        });
       }
       if (!active || account?.id !== viewer || id !== post) return;
       attempt = null;
@@ -295,22 +302,27 @@
     } catch (cause) {
       if (!active || account?.id !== viewer || id !== post) return;
       if (
-        sentAnonymous &&
+        dispatched &&
         (uncertain ||
           !(cause instanceof ApiError) ||
           cause.status >= 500 ||
           cause.status < 400 ||
-          cause.status === 408)
+          cause.status === 408 ||
+          cause.status === 409)
       ) {
+        // A later rejection (e.g. a removed parent) cannot disprove a
+        // previous commit. Never unlock or replace an uncertain request.
         uncertain = true;
-        error =
-          "We couldn’t confirm whether your reply was posted. Retry sends the same reply as @nobody, not a new one. Your draft is kept here until you leave.";
+        if (cause instanceof ApiError && [404, 409, 422].includes(cause.status))
+          error =
+            "We couldn’t confirm your original reply. Check the discussion before posting again. Leaving clears this draft.";
       } else {
-        if (sentAnonymous) attempt = null;
+        if (dispatched) attempt = null;
         error = message(cause);
       }
     } finally {
-      if (sentAnonymous && attempt && account?.id !== viewer) uncertain = true;
+      if (dispatched && attempt && (account?.id !== viewer || id !== post))
+        uncertain = true;
       busy = false;
     }
   }
@@ -413,7 +425,15 @@
     Sign in to reply
   </button>
 {/if}
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}
+  <p class="error" role="alert">{error}</p>
+{:else if uncertain && account && ownsDraft && !busy}
+  <p class="error" role="alert">
+    We couldn’t confirm whether your reply was posted. Retry keeps the same text
+    and {byline === "anonymous" ? "@nobody" : "your username"}. Leaving clears
+    this draft.
+  </p>
+{/if}
 {#if loadingReplies && !ready}<p class="loading" role="status">
     Loading replies…
   </p>{/if}
@@ -481,7 +501,11 @@
           >
             Edit
           </button>
-          <button class="text-button" onclick={() => remove(item)}>
+          <button
+            class="text-button"
+            disabled={busy || uncertain || loadingReplies}
+            onclick={() => remove(item)}
+          >
             Delete
           </button>
         {/if}
