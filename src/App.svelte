@@ -314,18 +314,18 @@
           );
           if (!signal.aborted) profile = result.person;
         }
+        let people: Promise<{ people: Person[] }> | undefined;
         if (state.path === "/discover") {
           const name = state.query.replace(/^@/, "");
-          const result = usernamePrefixPattern.test(name)
-            ? await request<{ people: Person[] }>(
-                `/people?${params({ q: name })}`,
-                "GET",
-                undefined,
-                signal,
-              )
-            : { people: [] };
-          if (!signal.aborted) matches = result.people;
+          if (usernamePrefixPattern.test(name))
+            people = request(
+              `/people?${params({ q: name })}`,
+              "GET",
+              undefined,
+              signal,
+            );
         }
+        let discussions: Promise<{ posts: Post[]; next: boolean }> | undefined;
         const shouldLoad =
           (state.path === "/" && Boolean(state.viewer)) ||
           ["/discussions", "/saved"].includes(state.path) ||
@@ -340,12 +340,23 @@
                 view === "friends"
               )))
         ) {
-          const result = await request<{ posts: Post[]; next: boolean }>(
+          discussions = request(
             `/posts?${params(currentFeed())}`,
             "GET",
             undefined,
             signal,
           );
+        }
+        if (state.path === "/discover") {
+          // Both reads are independent. Observe an early discussion failure,
+          // but preserve the people lookup's error priority and atomic results.
+          void discussions?.catch(() => {});
+          const result = await people;
+          if (signal.aborted) return;
+          matches = result?.people ?? [];
+        }
+        if (discussions) {
+          const result = await discussions;
           if (!signal.aborted) {
             posts = result.posts.map((post) => viewedPost(post, state.viewer));
             more = result.next;
