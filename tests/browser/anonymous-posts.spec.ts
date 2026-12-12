@@ -473,7 +473,7 @@ for (const leave of [
         );
       });
     await expect.poll(visible).toBe(true);
-    let priorScroll = 0;
+
     if (leave === "enter" || leave === "space") {
       await page.keyboard.press(leave === "enter" ? "Enter" : "Space");
       expect(attempts).toHaveLength(1);
@@ -485,10 +485,17 @@ for (const leave of [
     if (leave === "focus") {
       await dialog.getByRole("button", { name: "Close dialog" }).focus();
     } else if (leave === "scroll") {
+      // WebKit may still be applying wheel momentum after a fixed delay.
+      // Reach a real, observable destination before releasing the request.
+      const scrollTop = () => dialog.evaluate((el) => el.scrollTop);
+      await expect.poll(scrollTop).toBeGreaterThan(0);
       await page.mouse.move(150, 350);
-      await page.mouse.wheel(0, -300);
-      await page.waitForTimeout(250);
-      priorScroll = await dialog.evaluate((el) => el.scrollTop);
+      await page.mouse.wheel(
+        0,
+        -(await dialog.evaluate((el) => el.scrollHeight)),
+      );
+      await expect.poll(scrollTop).toBe(0);
+      await expect.poll(visible).toBe(false);
     }
     release();
     await expect(dialog.getByRole("alert")).toBeVisible();
@@ -505,7 +512,7 @@ for (const leave of [
       ).toBeFocused();
     } else {
       await expect(action).toBeFocused();
-      expect(await dialog.evaluate((el) => el.scrollTop)).toBe(priorScroll);
+      expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
     }
   });
 }

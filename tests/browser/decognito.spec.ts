@@ -220,6 +220,35 @@ test("sign in after registration succeeds without a usable browser response", as
     page.getByRole("status").filter({ hasText: `You’re in, @${username}.` }),
   ).toBeVisible();
   expect(submissions).toBe(1);
+
+  // Registration succeeded in a separate cookie jar. The new sign-in must
+  // be able to retire that session without losing its own access.
+  const viewer = async (client: typeof request) => {
+    const response = await client.get("/api/v1/me");
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    return response.json();
+  };
+  expect(await viewer(request)).toMatchObject({ account: { username } });
+  await page.goto("/settings");
+  const sessions = page.getByRole("region", { name: "Active sessions" });
+  const other = sessions
+    .locator(".session-row")
+    .filter({ hasText: "Another session" });
+  await other.getByRole("button", { name: "Revoke" }).click();
+  await expect(
+    page.getByText("Session revoked.", { exact: true }),
+  ).toBeVisible();
+  await expect(sessions.getByText("This session")).toBeVisible();
+  await expect(other).toHaveCount(0);
+  expect(await viewer(request)).toEqual({ account: null });
+  expect(await viewer(page.request)).toMatchObject({ account: { username } });
+
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Go decognito" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Go decognito" })).toBeVisible();
+  expect(await viewer(page.request)).toEqual({ account: null });
 });
 
 test("feed preference removes public navigation and theme persists", async ({

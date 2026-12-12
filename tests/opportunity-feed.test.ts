@@ -396,3 +396,42 @@ it("keeps signed raw vote totals but clips both ranking extremes before time and
   ]);
   expect(result.posts.map((p) => p.score)).toEqual([6, 12, 0, 1, -12, -6]);
 });
+
+it("rechecks membership, mutes and visible replies between signed-in Interests pages", async () => {
+  const id = (i: number) => "continuation-" + String(i).padStart(2, "0");
+  const descending = (high: number, count: number) =>
+    Array.from({ length: count }, (_, i) => id(high - i));
+  await interests("reader", ["science", "art", "technology"]);
+  const tag = db.prepare("INSERT INTO post_channels VALUES(?,?,1)");
+  for (let i = 0; i < 40; i++) {
+    add(id(i), "Question", hour, { channel: i >= 20 ? "science" : "life" });
+    if (i >= 20 && i % 2 === 0) tag.run(id(i), "art"); // Two matches still count once.
+  }
+  add("zz-muted", "Question", hour);
+  tag.run("zz-muted", "technology");
+  add("zz-blocked", "Question", hour, { author: "blocker" });
+  db.exec(`
+    UPDATE channel_settings SET muted=1 WHERE identity_id='reader' AND channel='technology';
+    INSERT INTO blocks VALUES ('reader','blocked'),('blocker','reader');
+  `);
+  reply("hidden", id(2), "blocked");
+  reply("visible", id(34), "author");
+  const open = ordinary + "&status=unanswered";
+  expect(ids(await read(ordinary))).toEqual(descending(39, 15));
+  expect(ids(await read(pages(ordinary, 2)))).toEqual(descending(24, 15));
+  expect(ids(await read(pages(open, 2)))).toEqual(descending(23, 15));
+  // No cached page membership: preference change is visible to this same session.
+  // The unsubscription must not erase the separate technology mute.
+  await interests("reader", ["life"]);
+  const second = await read(pages(open, 2));
+  expect(ids(second)).toEqual([
+    ...descending(4, 5),
+    ...descending(39, 5),
+    ...descending(33, 5),
+  ]);
+  expect(second.posts[2]).toMatchObject({ id: id(2), replies: 0 });
+  expect(second.next).toBe(true);
+  const last = await read(pages(open, 3));
+  expect(ids(last)).toEqual(descending(28, 9));
+  expect(last.next).toBe(false);
+});

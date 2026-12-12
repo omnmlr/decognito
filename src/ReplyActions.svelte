@@ -90,7 +90,12 @@
 {#if item.interactions}
   <div class="reply-actions" bind:this={surface}>
     <div class="reply-interactions" aria-busy={pending}>
-      <div class="vote-group" role="group" aria-label="Reply votes">
+      <div
+        class="vote-group"
+        class:own={item.canManage}
+        role="group"
+        aria-label="Reply votes"
+      >
         <button
           aria-label="Upvote reply"
           title="Upvote reply"
@@ -103,7 +108,8 @@
           <ArrowUp size={16} />
         </button>
         <span aria-label={`Reply score: ${item.interactions.score}`}>
-          {item.interactions.score}
+          {#if item.canManage}<span class="score-label">Score</span>{/if}{item
+            .interactions.score}
         </span>
         <button
           aria-label="Downvote reply"
@@ -188,6 +194,22 @@
   .vote-group span {
     font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
+  }
+  .score-label {
+    display: none;
+  }
+  /* Authors cannot vote on their own replies. Keep the score readable
+     without spending two tap targets on unavailable actions. */
+  @media (max-width: 412px) {
+    .vote-group.own button {
+      display: none;
+    }
+    .vote-group.own .score-label {
+      display: inline;
+      margin-inline-end: 0.3em;
+      color: var(--muted);
+      font-weight: 500;
+    }
   }
   .emoji-action {
     flex: 1 0 44px;

@@ -14,15 +14,39 @@ If considering classic, obtain a ruling on classic Hosting versus Gen 3 first. S
 - Evaluate an **isolated transport wrapper**, not a rewrite of Svelte views: build Decognito normally, package its shell and assets with the [supported SvelteKit adapter](https://docs.aws.amazon.com/amplify/latest/userguide/sveltekit-support.md), and route the existing relative API through server endpoints. [Hook headers only apply to dynamic responses](https://docs.aws.amazon.com/amplify/latest/userguide/custom-headers.md). Do not rely on them for files served directly by the CDN. Check every delivered object, including errors, notices, the brand and hashed assets. Keep the current co-served launcher as the baseline.
 - Preserve the browser's exact Origin and distinct Set-Cookie fields through a fixed, authenticated HTTPS upstream. No redirect following, no replacement Origin, no CORS or cookie relaxation. Return API misses as JSON, never the app shell. Enforce [no-store](https://docs.aws.amazon.com/amplify/latest/userguide/caching.html) on the shell, API and errors. Cache only fingerprinted public assets as immutable. Keep synthetic fixtures, upstream secrets and production state out of the browser bundle.
 - Keep Node/Hono, native Argon2id and one SQLite writer on durable local storage outside ephemeral frontend compute. Basic lacks VPC connectivity. An external endpoint must authenticate the server hop, reject direct traffic outside that trust boundary, and have a reviewed client-address and abuse-control policy. A loopback rehearsal does not supply these. No approved durable host or bill is assumed. Do not substitute an ephemeral database, weaken authentication or permit signups to make the demo work.
-- Rehearse the [same-origin checks](aws-amplify-compatibility.md) on a separately approved, isolated HTTPS environment. Include cold and warm requests from two viewers, wrong and missing Origin, credential rotation, sign-out, cache separation, upstream outage and rollback to a compatible app **without reverting user data**. Verify real edge and origin headers, IP handling and failure logging. A clean build or local proxy cannot prove this. [Restore authorization and crash-safe promotion](../operations/restore-preflight.md) remain separate.
+
+## Local feasibility, not a hosting trial
+
+The replay used [d382b46](https://github.com/omnmlr/decognito/commit/d382b46d2932fcb570941139ecf08eb45217cffb), Node 24.22.3, SvelteKit 3.5.2 and `@aws-amplifygen3/adapter-sveltekit@1.0.0`. The generated Node entry point served the unchanged Vite app and forwarded API calls to the real Hono launcher. All **20 public files (356,935 bytes)** matched byte for byte across two builds and the served responses.
+
+- **97 direct HTTP requests to the adapter on loopback:** 86 covered files, routing, Origin, sessions, publishing, outage and restart; 11 covered the write limit, 429 with Retry-After and replay of a prior receipt.
+- **Separate TLS 1.3 browser run:** Chrome for Testing 159.0.8154.6 verified the local certificate against a disposable trust store. Two isolated contexts at 1360 and 390 px retained independent Secure cookies after sign-in and refresh. Signing one viewer out left the other signed in. TLS ended at the loopback listener. Both service hops were local HTTP.
+
+To repeat the [asset comparison](../operations/release-assets.md), build a clean checkout of that revision and run `node scripts/verify-release-assets.ts dist`. For the full replay, use the separately retained, source-only harness outside the checkout. On Linux x64 with npm 11.19.1, OpenSSL, NSS `certutil` and all locked packages cached, run from the harness directory:
+
+```sh
+sha256sum -c SHA256SUMS
+npm_config_offline=true sh replay.sh /absolute/path/to/clean-checkout /absolute/path/to/chrome-headless-shell
+```
+
+The harness uses synthetic data. No AWS edge, external HTTPS origin, physical device or paid resource was tested. This is neither Agent Toolkit skill-use proof nor an organizer ruling.
 
 ## Privacy and cost before any cloud action
 
 [Basic](https://docs.aws.amazon.com/amplify/latest/userguide/pricing.html) is USD 0 for Amplify within its limits, not a promise of a free system. Builds and server rendering share 5 vCPU-hours and 400 GB-hours per billing cycle. Exhaustion can pause server compute and block builds. The external service, storage, DNS and CloudWatch can cost extra. Check headroom through judging, cost limits and exposure before making a resource. Do not use a preview deployment as a private staging shortcut: [deployment URLs default to public](https://docs.aws.amazon.com/amplify/latest/userguide/migrate-app.md).
 
-[Access logs](https://docs.aws.amazon.com/amplify/latest/userguide/using-access-logs.md) can include client IP, path and query string. Production defaults to 5% delivery to CloudWatch with one week of retention; other environments default off. AWS documents setting both CloudWatch and S3 sampling to zero per environment, including production, without specifying a paid-tier requirement. Verify the actual Basic settings and allow up to three minutes for propagation **before** admitting traffic. Changes apply prospectively only.
+[Access logs](https://docs.aws.amazon.com/amplify/latest/userguide/using-access-logs.md) can include client IP, path and query string. Production defaults to 5% delivery to CloudWatch with one week of retention; other environments default off. AWS documents setting both CloudWatch and S3 sampling to zero per environment, including production, without specifying a paid-tier requirement. Verify the actual Basic settings and allow up to three minutes for propagation **before** admitting traffic. Changes apply prospectively only. Keep [managed firewall log delivery](https://docs.aws.amazon.com/amplify/latest/userguide/customize-your-app-firewall-monitor.md) off and verify that default separately.
 
 [Runtime logs](https://docs.aws.amazon.com/amplify/latest/userguide/monitoring-runtime-logs.md) are different: AWS automatically forwards server stdout and stderr in every environment, without sampling or an off switch, with no expiry by default. Review provider and framework error handling, limit log access and retention, and prove synthetic credentials, search terms and report data are absent. Disabling access-log delivery would not establish zero provider visibility.
+
+## Staging decision: no-go without owner approval
+
+1. **Offline now:** verify the locked build, local replay and [restore rehearsal](../operations/restore-preflight.md). Document the origin trust boundary, request limits, durable writer, rollback plan and cost estimate. An offline pass does not authorize a cloud action, restore or promotion.
+2. **Owner decision before connecting a repository, uploading code or creating resources:** approve an isolated account and region, named testers, private access on every URL, upstream host, log policy, spending ceiling and teardown deadline. Stop if the environment cannot be private from first deployment.
+3. **Before test traffic:** verify that outsiders cannot reach any deployment URL. Confirm log delivery, retention and access controls. Use only synthetic accounts. Keep public enrollment closed.
+4. **On the approved private stage:** repeat the [same-origin checks](aws-amplify-compatibility.md) cold and warm for two viewers and a guest. Verify TLS on both hops, upstream authentication, client addresses, cache separation, Origin rejection, rotation, revocation, 429, failure logs and rollback without reverting data. Inspect CDN-served `/_app/` files and errors separately. Browser `max-age` does not prove an edge hit; measure [shared caching](https://docs.aws.amazon.com/amplify/latest/userguide/caching.md) and compute usage against the agreed ceiling.
+
+**Stop on any failed or unknown gate.** Passing does not authorize public deployment, feature activation, organizer contact or submission.
 
 ## Scoring access is an unresolved gate
 

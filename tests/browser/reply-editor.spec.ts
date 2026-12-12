@@ -174,6 +174,10 @@ test("pending reply submission retains keyboard focus and prevents mode changes"
     await requested.promise;
     await expect(submit).toBeFocused();
     await expect(submit).toHaveAttribute("aria-disabled", "true");
+    await expect(submit).toHaveAttribute("aria-busy", "true");
+    await expect(
+      page.locator(".reply-publish").getByRole("status"),
+    ).toContainText("Posting reply as @draft-reader…");
     await expect(editor).toHaveAttribute("readonly", "");
     await expect(
       page.locator(".reply").getByRole("button", { name: "Edit", exact: true }),
@@ -183,6 +187,7 @@ test("pending reply submission retains keyboard focus and prevents mode changes"
     release.resolve();
     await expect(editor).toHaveValue("");
     await expect(submit).toHaveAttribute("aria-disabled", "false");
+    await expect(submit).toHaveAttribute("aria-busy", "false");
     await expect(submit).toBeFocused();
   } finally {
     release.resolve();
@@ -773,4 +778,175 @@ test("Reply and Edit reveal the active destination and keep the draft on Cancel"
   await expect(editor).toHaveAccessibleDescription("");
   await expect(editor).toHaveValue(draft);
   expect(api.submitted).toEqual([]);
+});
+
+test("a short discussion keeps the exact parent through a folded draft and publication", async ({
+  page,
+}) => {
+  const api = await fixture(page);
+  const base: Reply = {
+    id: "early",
+    authorKind: "named",
+    author: "draft-reader",
+    canManage: true,
+    parent: null,
+    createdAt: Date.now(),
+    editedAt: null,
+    body: "Do you mean this Friday?",
+  };
+  const target = {
+    ...base,
+    id: "late",
+    parent: "early",
+    body: "Next Friday, after dusk.",
+  };
+  await page.route("**/api/v1/posts/one/replies?*", (route) =>
+    route.fulfill({
+      json: {
+        replies: [
+          base,
+          target,
+          ...(api.submitted.length
+            ? [
+                {
+                  ...target,
+                  ...receipt,
+                  parent: "late",
+                  body: "I can do that.",
+                },
+              ]
+            : []),
+        ],
+        next: false,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/p/one");
+  const late = page.locator("#reply-late");
+  const earlyToggle = page.locator("#reply-early [aria-expanded]");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  await late.getByRole("button", { name: "Reply", exact: true }).press("Enter");
+  await editor.fill("I can do that.");
+  await earlyToggle.press("Enter");
+  await expect(late).toBeHidden();
+  await page
+    .getByRole("button", {
+      name: "Replying to @draft-reader Next Friday, after dusk.",
+    })
+    .press("Enter");
+  await expect(late).toBeFocused();
+  await late.getByRole("button", { name: "Back to draft" }).press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("I can do that.");
+  await earlyToggle.press("Enter");
+  await expect(late).toBeHidden();
+  const submit = page.getByRole("button", { name: "Post reply", exact: true });
+  await submit.press("Enter");
+  await expect(page.getByText("Reply posted.", { exact: true })).toBeVisible();
+  const child = page.locator("#reply-" + receipt.id);
+  await expect(child).toBeVisible();
+  await expect(submit).toBeFocused();
+  await earlyToggle.press("Enter");
+  await expect(child).toBeHidden();
+  await page.getByRole("button", { name: "View reply" }).press("Enter");
+  await expect(child).toBeFocused();
+  await expect(child).toBeInViewport();
+  expect(api.submitted).toEqual([
+    { requestId: expect.any(String), body: "I can do that.", parent: "late" },
+  ]);
+});
+
+test("More replies hands keyboard focus to a newly arrived target, never the footer", async ({
+  page,
+}) => {
+  const { more, reads } = await pagedThread(page, 3);
+  await page.goto("/p/one#reply-part-52");
+  await more.press("Enter");
+  await expect(page.locator("#reply-part-51")).toBeFocused();
+  await more.press("Enter");
+  await expect(page.locator("#reply-part-52")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#reply-part-52 .post-author")).toBeFocused();
+  expect(reads).toEqual([1, 2, 3]);
+});
+
+test("a deferred page neither claims complete totals nor steals editor focus", async ({
+  page,
+}) => {
+  const { submitted } = await fixture(page);
+  const root: Reply = {
+    id: "first",
+    authorKind: "named",
+    author: "draft-reader",
+    canManage: true,
+    parent: null,
+    createdAt: Date.now(),
+    editedAt: null,
+    body: "Which day?",
+  };
+  let release!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/posts/one/replies?*", async (route) => {
+    const more =
+      new URL(route.request().url()).searchParams.get("page") === "2";
+    if (more) await delay;
+    return route.fulfill({
+      json: {
+        replies: more
+          ? [{ ...root, id: "extra", parent: "first", body: "Sunday." }]
+          : [root, { ...root, id: "second", parent: "first", body: "Friday." }],
+        next: !more,
+      },
+    });
+  });
+  await page.goto("/p/one#reply-extra");
+  const toggle = page.locator("#reply-first .branch-toggle");
+  await expect(toggle).toContainText("1 loaded");
+  await toggle.press("Enter");
+  await page
+    .getByRole("button", { name: "More replies", exact: true })
+    .press("Enter");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  await editor.fill("Actually, Saturday.");
+  release();
+  await expect(toggle).toContainText("2 replies");
+  await expect(page.locator("#reply-extra")).toBeVisible();
+  await expect(editor).toBeFocused();
+  await expect(editor).toBeInViewport();
+  await expect(editor).toHaveValue("Actually, Saturday.");
+  expect(submitted).toEqual([]);
+});
+
+test("the same Reply control gives taps a quiet editor and keyboard a visible cue", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/p/one");
+  const editor = page.getByRole("textbox", { name: "Your reply" });
+  const reply = page.getByRole("button", { name: "Reply", exact: true });
+  const rail = () =>
+    page.locator(".reply-surface").evaluate((el) => {
+      const style = getComputedStyle(el, "::before");
+      return style.content === "none"
+        ? 0
+        : parseFloat(style.borderInlineStartWidth);
+    });
+  await reply.click();
+  await expect(editor).toBeFocused();
+  expect(await rail()).toBe(0);
+  await page.keyboard.type("A note");
+  expect(await rail()).toBe(0);
+  await reply.press("Enter");
+  await expect(editor).toBeFocused();
+  expect(await rail()).toBe(2);
+  await editor.click();
+  expect(await rail()).toBe(0);
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(editor).toBeFocused();
+  expect(await rail()).toBe(2);
+  await expect(editor).toHaveValue("A note");
 });

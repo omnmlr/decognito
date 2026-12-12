@@ -75,8 +75,13 @@
     position: absolute;
     left: -1px;
     inset-block: 10px;
-    border-inline-start: 3px solid var(--focus);
+    border-inline-start: 2px solid var(--focus);
     border-radius: 2px;
+  }
+  @media (forced-colors: none) {
+    .writing label:has(textarea[data-pointer-focus])::before {
+      content: none;
+    }
   }
   .writing textarea {
     color: var(--text);

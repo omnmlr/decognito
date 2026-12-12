@@ -602,6 +602,40 @@ describe("public discussions", () => {
     expect(row(db, "SELECT COUNT(*) AS n FROM reports")).toEqual({ n: 0 });
   });
 
+  it("keeps the private report intake limit isolated by reporter", async () => {
+    const author = await register("papertrail");
+    const first = await register("quietorbit");
+    const second = await register("moonware");
+    const posts: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      posts.push(
+        await publish(author.cookie, { title: `Field notes ${i + 1}` }),
+      );
+    }
+    const reason = "Synthetic report for an intake contract test.";
+    const report = (id: string, cookie: string) =>
+      call(`/posts/${id}/reports`, "POST", { reason }, cookie);
+
+    for (const id of posts.slice(0, 5)) {
+      expect((await report(id, first.cookie)).status).toBe(201);
+    }
+    const pending = posts[5]!;
+    const refused = await report(pending, first.cookie);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("3600");
+    expect((await report(posts[0]!, first.cookie)).status).toBe(200);
+    expect(
+      row(db, "SELECT COUNT(*) AS n FROM reports WHERE reporter=?", first.id),
+    ).toEqual({ n: 5 });
+
+    expect((await report(pending, second.cookie)).status).toBe(201);
+    now += 60 * 60_000;
+    expect((await report(pending, first.cookie)).status).toBe(201);
+    expect(
+      row(db, "SELECT COUNT(*) AS n FROM reports WHERE post=?", pending),
+    ).toEqual({ n: 2 });
+  });
+
   it("keeps independent reports out of public discussion and profile reads", async () => {
     const author = await register("papertrail");
     const first = await register("quietorbit");

@@ -1,6 +1,7 @@
 // Offline rehearsal only. No file paths, promotion, network listener or runtime imports.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { layoutDigest, reviewedLayout } from "./recovery-schema.ts";
 
 export interface CurrentRecoveryPoint {
   generation: number;
@@ -40,12 +41,7 @@ export function openRecoveryRehearsal(
   now = Date.now,
 ): DatabaseSync {
   // Set by the reviewing caller, never inferred from the snapshot or its sidecar.
-  if (
-    !Number.isInteger(reviewedSchemaVersion) ||
-    reviewedSchemaVersion < 1 ||
-    reviewedSchemaVersion > 0x7fffffff
-  )
-    throw new Error("A valid, explicitly reviewed schema version is required.");
+  const layout = reviewedLayout(reviewedSchemaVersion);
   const before = current(readCurrent, now);
   // This bound applies only to the in-memory rehearsal, not production capacity.
   if (snapshot.byteLength < 100 || snapshot.byteLength > 16 * 1024 * 1024)
@@ -73,6 +69,7 @@ export function openRecoveryRehearsal(
     if (
       stage.prepare("PRAGMA user_version").get()?.user_version !==
         reviewedSchemaVersion ||
+      layoutDigest(stage) !== layout ||
       stage.prepare("PRAGMA integrity_check(1)").get()?.integrity_check !==
         "ok" ||
       stage.prepare("PRAGMA foreign_key_check").get() ||
@@ -97,6 +94,18 @@ export function openRecoveryRehearsal(
         .get()
     )
       throw new Error("Snapshot retains a retired profile preference.");
+
+    // FTS5 stores external-content indexes. A rank of 1 checks their agreement
+    // with the underlying rows, not just the integrity of each index in isolation.
+    // These INSERT-form checks run only on the private in-memory copy.
+    try {
+      stage.exec(`
+        INSERT INTO posts_search(posts_search, rank) VALUES('integrity-check', 1);
+        INSERT INTO replies_search(replies_search, rank) VALUES('integrity-check', 1);
+      `);
+    } catch {
+      throw new Error("Snapshot failed search index integrity checks.");
+    }
 
     // A valid session in the source is not a valid session after recovery.
     stage.exec("DELETE FROM sessions; PRAGMA query_only = ON;");

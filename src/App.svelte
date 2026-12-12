@@ -104,7 +104,7 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
-  let pendingSearchFocus: { from: Element | null } | null = channelDestination()
+  let pendingListFocus: { from: Element | null } | null = channelDestination()
     ? { from: document.activeElement }
     : null;
   let focusAuthHeading = $state(false);
@@ -410,14 +410,14 @@
             if (!sameDiscussion) revealFragment();
           } else if (shouldFocus) {
             if (
-              !pendingSearchFocus ||
-              document.activeElement === pendingSearchFocus.from ||
+              !pendingListFocus ||
+              document.activeElement === pendingListFocus.from ||
               (document.activeElement === document.body &&
-                !pendingSearchFocus.from?.isConnected)
+                !pendingListFocus.from?.isConnected)
             )
               mainHeading?.focus();
             shouldFocus = false;
-            pendingSearchFocus = null;
+            pendingListFocus = null;
           }
         }
       }
@@ -614,10 +614,10 @@
         !heading.isConnected ||
         loading ||
         !channelDestination() ||
-        !pendingSearchFocus
+        !pendingListFocus
       )
         return;
-      pendingSearchFocus = null;
+      pendingListFocus = null;
       heading.focus({ preventScroll: true });
       heading.scrollIntoView();
     });
@@ -636,7 +636,7 @@
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
       if (channelDestination()) {
-        pendingSearchFocus = { from: document.activeElement };
+        pendingListFocus = { from: document.activeElement };
         revealFragment();
       }
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
@@ -660,8 +660,12 @@
       ? { href: location.href, from }
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
-    pendingSearchFocus =
-      (shouldFocus && location.pathname === "/discover") || channelDestination()
+    // Feed tabs, like Search, can stay interactive while a route read is
+    // pending. Only finish the heading move if the reader hasn't moved on.
+    pendingListFocus =
+      (shouldFocus &&
+        ["/", "/discussions", "/discover"].includes(location.pathname)) ||
+      channelDestination()
         ? { from }
         : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
@@ -676,6 +680,34 @@
       void tick().then(() => {
         if (!focusDiscussion() && location.hash) revealFragment();
       });
+  }
+
+  // Editable controls also match :focus-visible after a click or tap.
+  // Mark only the field directly targeted, not every subsequent focus.
+  function pointField(event: PointerEvent) {
+    cancelReturn();
+    if (
+      !event.isPrimary ||
+      event.button !== 0 ||
+      !(event.target instanceof Element)
+    )
+      return;
+    // A tap need not focus a button in every browser.
+    if (homeFeed) cancelListFocus();
+    const field =
+      event.target.closest("input, textarea, select, button") ??
+      event.target.closest("label")?.control;
+    if (
+      field?.matches(
+        "textarea, select, input:not([type=checkbox], [type=radio])",
+      )
+    )
+      field.setAttribute("data-pointer-focus", "");
+  }
+
+  function clearPointedField(event: Event) {
+    if (event.target instanceof Element)
+      event.target.removeAttribute("data-pointer-focus");
   }
 
   function intercept(event: MouseEvent) {
@@ -1041,10 +1073,9 @@
     }
   }
 
-  function cancelSearchFocus() {
-    if (!pendingSearchFocus) return;
-    // Editing, including an uncommitted IME candidate, owns the field.
-    pendingSearchFocus = null;
+  function cancelListFocus() {
+    if (!pendingListFocus) return;
+    pendingListFocus = null;
     shouldFocus = false;
   }
 
@@ -1056,7 +1087,7 @@
       event.key === "End" ||
       ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")
     )
-      cancelSearchFocus();
+      cancelListFocus();
   }
 
   function search(event: SubmitEvent) {
@@ -1085,7 +1116,9 @@
 </svelte:head>
 <svelte:window
   onclick={intercept}
-  onpointerdown={cancelReturn}
+  onpointerdown={pointField}
+  onpointercancel={clearPointedField}
+  onfocusout={clearPointedField}
   onwheel={cancelReturn}
   onpagehide={() => {
     latestOrigin = undefined;
@@ -1096,12 +1129,12 @@
     // A reader may move away and back before results arrive. Remember the
     // transfer; comparing only the final active element would lose that intent.
     if (
-      pendingSearchFocus &&
+      pendingListFocus &&
       event.target instanceof HTMLElement &&
       event.target !== document.body &&
-      event.target !== pendingSearchFocus.from
+      event.target !== pendingListFocus.from
     )
-      cancelSearchFocus();
+      cancelListFocus();
   }}
   onpopstate={() => {
     const origin = latestOrigin;
@@ -1109,7 +1142,7 @@
     cancelReturn();
     const returning = origin && path === origin.path && thread?.id === postId;
     const wasLatest = home && view === "latest";
-    cancelSearchFocus();
+    cancelListFocus();
     pendingDiscussionFocus = null;
     updateLocation();
     // Fragment-only traversal within Latest should only move browser focus.
@@ -1118,6 +1151,12 @@
   }}
   onkeydown={(event) => {
     cancelReturn();
+    // Tab can move between native date segments without blurring the input.
+    // It can also follow a cancelled tap on a label.
+    if (event.key === "Tab")
+      document
+        .querySelectorAll("[data-pointer-focus]")
+        .forEach((field) => field.removeAttribute("data-pointer-focus"));
     if (event.key === "Escape") {
       const activeMenu = document.activeElement?.closest<HTMLDetailsElement>(
         "details[data-dismissable][open], details.inline-discovery[open]",
@@ -1142,8 +1181,11 @@
       if (!discover) navigate("/discover");
       // The shortcut starts typing, unlike a link to the Search page.
       // Focus as soon as the field mounts, without waiting for results.
-      cancelSearchFocus();
-      void tick().then(() => searchBox?.focus());
+      cancelListFocus();
+      void tick().then(() => {
+        searchBox?.removeAttribute("data-pointer-focus");
+        searchBox?.focus();
+      });
     }
   }}
 />
@@ -1296,7 +1338,7 @@
     {/await}
   {/key}
 {:else if landing}
-  <Landing showCog={signedOutKnown} reserveCogSpace={!ready} />
+  <Landing showCog={signedOutKnown} pending={!ready} />
 {:else}
   <div class="product-shell">
     <header class="site-header">
@@ -1323,7 +1365,7 @@
               <a href="/settings">Settings</a><a href="/support">Support us</a>
             </nav>
           </details>
-        {:else}
+        {:else if signedOutKnown}
           <a href="/sign-in" class="text-button">Sign in</a>
         {/if}
       </div>
@@ -1362,6 +1404,7 @@
                 class="icon-button"
                 aria-label="New post"
                 title="New post"
+                disabled={!ready}
                 onclick={() => gate("compose")}
               >
                 <Plus size={21} />
@@ -1418,9 +1461,9 @@
               placeholder="Try @username"
               bind:this={searchBox}
               onkeydown={onSearchKey}
-              onpointerdown={cancelSearchFocus}
-              oninput={cancelSearchFocus}
-              oncompositionstart={cancelSearchFocus}
+              onpointerdown={cancelListFocus}
+              oninput={cancelListFocus}
+              oncompositionstart={cancelListFocus}
               bind:value={searchValue}
               maxlength="100"
             /><button
