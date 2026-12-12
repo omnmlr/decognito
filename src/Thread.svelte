@@ -31,6 +31,7 @@
       (draftOwner.viewer === account?.id && draftOwner.post === id),
   );
   function claimDraft() {
+    posted = null;
     if (account) draftOwner ??= { viewer: account.id, post: id };
   }
   type Byline = "named" | "anonymous";
@@ -72,7 +73,19 @@
     deleted: "Reply deleted.",
   };
   type Change = keyof typeof confirmations | null;
-  let readFailure = $state<{ page: number; confirmed: Change } | null>(null);
+  let readFailure = $state<{
+    page: number;
+    through: number;
+    confirmed: Change;
+  } | null>(null);
+  const retryAtEditor = $derived(
+    readFailure && (readFailure.page === 1 || readFailure.confirmed !== null),
+  );
+  let posted = $state<{ id: string; paged: boolean } | null>(null);
+  const postedId = $derived(posted?.id);
+  const canView = $derived(
+    postedId && replies.some((item) => item.id === postedId && item.author),
+  );
   let error = $state("");
   let editor = $state<HTMLTextAreaElement>();
   const ordered = $derived.by(() => {
@@ -128,6 +141,7 @@
     page = 1;
     next = false;
     readFailure = null;
+    posted = null;
     error = "";
     void untrack(() => {
       if (!draftOwner) byline = "named";
@@ -141,6 +155,11 @@
     target: number,
     confirmed: Change = null,
     retry?: HTMLButtonElement,
+    // Only refresh an already opened prefix. Never walk to the last page
+    // to find a receipt, even on a discussion with thousands of replies.
+    through = confirmed === "posted" && target === 1
+      ? Math.min(page, 3)
+      : target,
   ) {
     const version = ++loadVersion;
     const viewer = account?.id;
@@ -150,26 +169,34 @@
       account?.id === viewer &&
       version === loadVersion;
     loadingReplies = true;
+    const received: Reply[] = [];
+    function applyPages() {
+      // Offset pages can overlap. Merge with any interaction changes that
+      // arrived while a reader-requested next page was in flight.
+      const rows = new Map<string, Reply>();
+      if (target > 1) for (const item of replies) rows.set(item.id, item);
+      for (const item of received) rows.set(item.id, item);
+      replies = [...rows.values()];
+    }
+    let requested = target;
     try {
-      const result = await request<{ replies: Reply[]; next: boolean }>(
-        `/posts/${post}/replies?page=${target}`,
-      );
-      if (!current()) return;
-      if (!Array.isArray(result.replies) || typeof result.next !== "boolean")
-        throw new Error("Invalid reply page.");
+      while (true) {
+        const result = await request<{ replies: Reply[]; next: boolean }>(
+          `/posts/${post}/replies?page=${requested}`,
+        );
+        if (!current()) return;
+        if (!Array.isArray(result.replies) || typeof result.next !== "boolean")
+          throw new Error("Invalid reply page.");
+        received.push(...result.replies);
+        if (!result.next || requested >= through) {
+          next = result.next;
+          break;
+        }
+        requested++;
+      }
       const ownedFocus = document.activeElement === retry;
-      const existing = new Set(
-        target === 1 ? [] : replies.map((reply) => reply.id),
-      );
-      replies =
-        target === 1
-          ? result.replies
-          : [
-              ...replies,
-              ...result.replies.filter((reply) => !existing.has(reply.id)),
-            ];
-      next = result.next;
-      page = target;
+      applyPages();
+      page = requested;
       ready = true;
       readFailure = null;
       await tick();
@@ -177,7 +204,7 @@
       if (retry) {
         if (ownedFocus && document.activeElement === document.body)
           document.getElementById("replies")?.focus();
-      } else if (location.hash.startsWith("#reply-"))
+      } else if (!confirmed && !postedId && location.hash.startsWith("#reply-"))
         document
           .getElementById(location.hash.slice(1))
           ?.scrollIntoView({ block: "nearest" });
@@ -192,8 +219,18 @@
       if (stale) {
         replies = [];
         next = false;
+        page = 1;
+        posted = null;
+      } else if (requested > target) {
+        // Keep the fresh prefix, not the superseded tail. Explicit recovery
+        // resumes at the failed read without repeating the publication.
+        applyPages();
+        page = requested - 1;
+        next = true;
       }
-      readFailure = { page: stale ? 1 : target, confirmed };
+      readFailure = stale
+        ? { page: 1, through: 1, confirmed }
+        : { page: requested, through, confirmed };
     } finally {
       if (current()) loadingReplies = false;
     }
@@ -206,7 +243,19 @@
       readFailure.page,
       readFailure.confirmed,
       event.currentTarget as HTMLButtonElement,
+      readFailure.through,
     );
+  }
+
+  function followPublication() {
+    if (busy || loadingReplies || !postedId) return;
+    if (!canView) {
+      if (next) void load(id, page + 1, "posted");
+      return;
+    }
+    const row = document.getElementById(`reply-${postedId}`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
   }
 
   async function refreshInteractions(replyId: string) {
@@ -260,6 +309,7 @@
     const viewer = account.id;
     const post = id;
     let dispatched = false;
+    let receiptId = "";
     try {
       if (editing) {
         if (!editing.canManage) return;
@@ -338,8 +388,12 @@
           )
         )
           throw new Error("The publication receipt was not confirmed.");
+        receiptId = created.id;
       }
       if (!active || account?.id !== viewer || id !== post) return;
+      // A fresh read may now fit on one page. Keep the confirmation, not
+      // the old rows: only offer View if this receipt actually came back.
+      posted = receiptId ? { id: receiptId, paged: page > 1 || next } : null;
       attempt = null;
       uncertain = false;
       parent = previous?.parent ?? null;
@@ -390,6 +444,7 @@
     busy = true;
     const viewer = account?.id;
     const post = id;
+    posted = null;
     error = "";
     if (readFailure) readFailure.confirmed = null;
     try {
@@ -491,7 +546,22 @@
     this draft.
   </p>
 {/if}
-{#if readFailure?.page === 1}
+{#if posted && !readFailure && (posted.paged || page > 1 || next)}
+  <div class="button-row">
+    <small class="muted" role="status">Reply posted.</small>
+    {#if !busy && (canView || next)}
+      <button
+        class="text-button"
+        aria-disabled={loadingReplies}
+        aria-busy={loadingReplies}
+        onclick={followPublication}
+      >
+        {canView ? "View reply" : "Load more replies"}
+      </button>
+    {/if}
+  </div>
+{/if}
+{#if readFailure && retryAtEditor}
   <p class="error" role="alert">
     {readFailure.confirmed
       ? `${confirmations[readFailure.confirmed]} Couldn’t refresh replies.`
@@ -509,7 +579,11 @@
   <p class="loading" role="status">Loading replies…</p>
 {/if}
 {#each ordered as { item, depth } (item.id)}
-  <article id={`reply-${item.id}`} class="reply depth-{Math.min(depth, 3)}">
+  <article
+    id={`reply-${item.id}`}
+    tabindex="-1"
+    class="reply depth-{Math.min(depth, 3)}"
+  >
     <header>
       {#if item.authorKind === "anonymous"}<span class="post-author">
           <span class="avatar neutral-author" aria-hidden="true">n</span> @nobody
@@ -588,10 +662,10 @@
       No replies yet.
     </p>{/if}
 {/each}
-{#if readFailure && readFailure.page > 1}
+{#if readFailure && !retryAtEditor}
   <p class="error" role="alert">Couldn’t load more replies.</p>
 {/if}
-{#if next && readFailure?.page !== 1}<button
+{#if next && !retryAtEditor}<button
     class="button subtle align-left"
     disabled={busy || loadingReplies}
     onclick={() => load(id, page + 1)}
