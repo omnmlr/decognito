@@ -1,0 +1,241 @@
+/* Keep this stylesheet in the application bundle so editor load failures remain independently retryable. */
+.dialog-body.composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding-top: 14px;
+  overflow-wrap: anywhere;
+  p {
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+  .audience {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .audience svg {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
+  label:not(.check),
+  legend {
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+  label:not(.check) {
+    gap: 7px;
+    min-width: 0;
+  }
+  textarea,
+  select,
+  input:not([type="radio"], [type="checkbox"]) {
+    min-height: 44px;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.5;
+    border-radius: var(--radius);
+    background-color: var(--panel);
+  }
+  textarea {
+    field-sizing: content;
+    min-height: calc(3lh + 20px);
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  @supports (field-sizing: content) {
+    textarea {
+      resize: none;
+    }
+  }
+  .writing {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    border: 1px solid var(--strong-stroke);
+    border-radius: var(--radius);
+    background-color: var(--bg);
+  }
+  .writing label {
+    position: relative;
+    padding: 12px 14px;
+  }
+  .writing label + label {
+    border-top: 1px solid var(--stroke);
+  }
+  .writing label > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .writing label:focus-within::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    inset-block: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--focus);
+  }
+  .writing:focus-within {
+    border-color: var(--text);
+  }
+  .writing textarea {
+    color: var(--text);
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    min-height: 3lh;
+    border-radius: 0;
+  }
+  .writing .heading {
+    min-height: 1lh;
+    font-weight: 630;
+    font-size: 1.25rem;
+    line-height: 1.3;
+    letter-spacing: -0.025em;
+  }
+  @media not (forced-colors: active) {
+    .writing textarea:focus-visible {
+      outline: none;
+    }
+  }
+  .metadata,
+  .channels {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .choice > span:first-child {
+    flex: 1 0 6.5rem;
+  }
+  .picker {
+    position: relative;
+    flex: 0 0 min(100%, 13rem);
+  }
+  .choice select {
+    appearance: none;
+    width: 100%;
+    padding-inline: 12px 32px;
+  }
+  .picker svg {
+    position: absolute;
+    pointer-events: none;
+    top: 50%;
+    right: 12px;
+    transform: translateY(-50%);
+    color: var(--muted);
+  }
+  @media (forced-colors: active) {
+    .choice select {
+      appearance: auto;
+      padding-inline: 8px;
+    }
+    .picker svg {
+      display: none;
+    }
+  }
+  .chip-list .chip {
+    font-size: 0.875rem;
+    font-weight: 500;
+    min-height: 44px;
+    max-width: 100%;
+    border-color: var(--stroke);
+  }
+  .poll-options {
+    padding: 0;
+    border: 0;
+    margin: 0;
+    gap: 8px;
+    min-width: 0;
+  }
+  .poll-options legend {
+    margin-bottom: 8px;
+    padding: 0;
+  }
+  .option-row .icon-button {
+    flex-shrink: 0;
+  }
+  .poll-options .text-button,
+  & > .text-button {
+    justify-self: start;
+    padding-inline: 0 8px;
+  }
+  .poll-options label {
+    margin-top: 4px;
+  }
+  .publish {
+    border-top: 1px solid var(--stroke);
+    padding-top: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .publish p {
+    min-width: 0;
+    color: var(--muted);
+  }
+  .publish strong {
+    display: block;
+    color: var(--text);
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .publish button {
+    min-height: 48px;
+    margin-left: auto;
+    border-radius: var(--radius);
+    padding-inline: 16px;
+  }
+  .closing,
+  .choice {
+    container-type: inline-size;
+  }
+  .readback {
+    display: none;
+  }
+  /* The native controls remain editable at large text sizes; show a wrapping read-back where a closed value may be clipped. */
+  @container (width < 12.75rem) {
+    .readback {
+      flex-basis: 100%;
+      display: block;
+      font-weight: 400;
+      font-size: 0.9rem;
+    }
+  }
+  .byline-choice {
+    min-width: 0;
+  }
+  .byline-choice .check input {
+    flex: none;
+  }
+  @media (max-width: 435px) {
+    .picker {
+      flex-grow: 1;
+      flex-basis: min(100%, 12.75rem);
+    }
+    & {
+      padding-inline: 16px;
+      gap: 16px;
+    }
+    .publish button {
+      flex: 1 0 auto;
+      max-width: 100%;
+    }
+  }
+  @media (max-width: 319px) {
+    .poll-options {
+      margin-inline: -6px;
+    }
+  }
+}
