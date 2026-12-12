@@ -315,6 +315,85 @@ test("touch pagination never hands focus to a discussion title", async ({
   }
 });
 
+test("native feed filters fit their longest options when the panel wraps", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/discussions");
+  await page.getByRole("button", { name: "Filter posts" }).click();
+  const filters = page.locator(".filter-panel select");
+  await page.getByLabel("Post type").selectOption("Recommendation");
+  await page
+    .getByRole("combobox", { name: "Discussion" })
+    .selectOption("unanswered");
+  await page.getByLabel("Sort by").selectOption("popular");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  for (const width of [320, 390, 520, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const sizes = await filters.evaluateAll((controls) =>
+      controls.map((control) => {
+        // Page overflow misses clipping inside a closed native select.
+        const probe = control.cloneNode(true) as HTMLSelectElement;
+        probe.style.cssText =
+          "position:absolute;visibility:hidden;width:max-content";
+        control.after(probe);
+        const natural = probe.getBoundingClientRect().width;
+        probe.remove();
+        const rect = control.getBoundingClientRect();
+        return { natural, width: rect.width, top: rect.top };
+      }),
+    );
+    expect(sizes).toHaveLength(3);
+    for (const size of sizes)
+      expect
+        .soft(size.width + 1, `filter at ${width}px`)
+        .toBeGreaterThanOrEqual(size.natural);
+    if (width === 1280)
+      expect(new Set(sizes.map((size) => size.top)).size).toBe(1);
+  }
+});
+
+test("keyboard focus on Sort clears the fixed mobile navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const account = {
+    id: "reader",
+    username: "reader",
+    bio: "",
+    feedEnabled: true,
+  };
+  await page.route("**/api/v1/me", (route) =>
+    route.fulfill({ json: { account } }),
+  );
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({ json: { posts: [], next: false } }),
+  );
+  await page.goto("/?view=latest");
+  await page.getByRole("button", { name: "Filter posts" }).press("Enter");
+  const sort = page.getByLabel("Sort by");
+  await expect(sort).toBeVisible();
+  await expect(page.locator(".bottom-navigation")).toBeVisible();
+  const clearance = () =>
+    sort.evaluate((select) => {
+      const bar = document.querySelector(".bottom-navigation")!;
+      return (
+        bar.getBoundingClientRect().top - select.getBoundingClientRect().bottom
+      );
+    });
+  // Align the field's bottom edge with the bar across system fonts.
+  const height = Math.floor(700 - (await clearance()));
+  await page.setViewportSize({ width: 320, height });
+  await page.getByRole("combobox", { name: "Discussion" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(sort).toBeFocused();
+  // Leave room for the 2px outline and 3px offset.
+  await expect.poll(clearance).toBeGreaterThanOrEqual(5);
+});
+
 test("long titles and Find people both fit the public feed as it reflows", async ({
   page,
 }) => {

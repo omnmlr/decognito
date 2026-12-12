@@ -796,7 +796,8 @@ p.auth-callout,
   background: var(--panel);
 }
 .filter-panel label {
-  min-width: 105px;
+  /* Wrap before a native select loses room for its options and arrow. */
+  min-width: fit-content;
   flex: 1;
 }
 
@@ -1625,6 +1626,11 @@ fieldset {
     padding: 7px max(var(--gutter), env(safe-area-inset-right))
       calc(7px + env(safe-area-inset-bottom))
       max(var(--gutter), env(safe-area-inset-left));
+  }
+  /* Gecko can stop with the ring behind the bar. The unprefixed selector
+     also shifts the page on pointer activation in other engines. */
+  .filter-panel select:-moz-focusring {
+    scroll-margin-block-end: 0.75em;
   }
   .product-footer {
     margin-bottom: calc(61px + env(safe-area-inset-bottom));
