@@ -1,3 +1,5 @@
+@import "./composer.css";
+
 @font-face {
   font-family: Recursive;
   src: url("./fonts/recursive-latin-punctuation.woff2") format("woff2");
