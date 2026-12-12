@@ -526,3 +526,93 @@ test("modified chords and an open composer keep their own keyboard context", asy
   await expect(page).toHaveURL("/?view=latest");
   expect(fixture.attempts()).toBe(0);
 });
+
+test.describe("Channels arrival", () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+
+  async function channels(page: Page, waitForCatalog?: Promise<void>) {
+    const fixture = await discovery(page, false);
+    await page.route("**/api/v1/channels", async (route) => {
+      await waitForCatalog;
+      await route.fulfill({
+        json: {
+          channels: Array.from({ length: 12 }, (_, i) => ({
+            slug: "channel-" + i,
+            name: "Channel " + i,
+            description: "A public discussion.",
+          })),
+        },
+      });
+    });
+    return fixture;
+  }
+
+  async function visitFromMenu(page: Page) {
+    await page.getByLabel("Profile and settings").press("Enter");
+    await page
+      .getByRole("link", { name: "Channels", exact: true })
+      .press("Enter");
+  }
+
+  test("a deep link waits for the catalog and selecting Channels again returns to its heading", async ({
+    page,
+  }) => {
+    const catalog = Promise.withResolvers<void>();
+    const fixture = await channels(page, catalog.promise);
+    try {
+      await page.goto("/discover#channels");
+      await expect.poll(fixture.attempts).toBe(1);
+      fixture.release(1);
+      await expect(page.locator(".person-row")).toBeVisible();
+      catalog.resolve();
+      const heading = page.getByRole("heading", { name: "Channels" });
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport();
+      await page.keyboard.press("Tab");
+      await expect(page.locator(".channel-result").first()).toBeFocused();
+      await visitFromMenu(page);
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport();
+      expect(fixture.attempts()).toBe(1);
+    } finally {
+      catalog.resolve();
+    }
+  });
+
+  test("the menu waits for people when a catalog is already present", async ({
+    page,
+  }) => {
+    const fixture = await channels(page);
+    const first = page.waitForResponse("**/api/v1/channels");
+    await page.goto("/messages");
+    await first;
+    await visitFromMenu(page);
+    await expect.poll(fixture.attempts).toBe(1);
+    fixture.release(1);
+    const heading = page.getByRole("heading", { name: "Channels" });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".channel-result").first()).toBeFocused();
+  });
+
+  test("a late list cannot scroll an edited Search field out of view", async ({
+    page,
+  }) => {
+    const fixture = await channels(page);
+    await page.goto("/messages");
+    await visitFromMenu(page);
+    await expect.poll(fixture.attempts).toBe(1);
+    const field = page.getByRole("searchbox");
+    await field.fill("not submitted");
+    await field.press("ArrowLeft");
+    fixture.release(1);
+    await expect(page.locator(".channel-result")).toHaveCount(12);
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await page.keyboard.type("x");
+    await expect(field).toHaveValue("not submittexd");
+    expect(new URL(page.url()).hash).toBe("#channels");
+    expect(fixture.attempts()).toBe(1);
+  });
+});

@@ -108,7 +108,9 @@
   let searchBox = $state<HTMLInputElement>();
   let mainHeading = $state<HTMLElement>();
   let shouldFocus = false;
-  let pendingSearchFocus: { from: Element | null } | null = null;
+  let pendingSearchFocus: { from: Element | null } | null = channelDestination()
+    ? { from: document.activeElement }
+    : null;
   let focusAuthHeading = $state(false);
   let pendingDiscussionFocus: { href: string; from: Element | null } | null =
     null;
@@ -396,8 +398,7 @@
         ) {
           if (location.hash) {
             // A count refresh is not a new visit to an old reply link.
-            if (!sameDiscussion)
-              document.getElementById(location.hash.slice(1))?.scrollIntoView();
+            if (!sameDiscussion) revealFragment();
           } else if (shouldFocus) {
             if (
               !pendingSearchFocus ||
@@ -590,11 +591,45 @@
     return true;
   }
 
+  function channelDestination() {
+    return location.pathname === "/discover" && location.hash === "#channels";
+  }
+
+  // The catalog and people load independently. Honor a Channels visit once,
+  // when the heading mounts or an existing list is selected, unless the
+  // reader has since taken over Search (including caret or IME activity).
+  function focusChannels(heading: HTMLElement) {
+    // A cached catalog can mount briefly before the people read starts.
+    void tick().then(() => {
+      if (
+        !heading.isConnected ||
+        loading ||
+        !channelDestination() ||
+        !pendingSearchFocus
+      )
+        return;
+      pendingSearchFocus = null;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    });
+  }
+
+  function revealFragment() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    if (channelDestination()) focusChannels(target);
+    else target.scrollIntoView();
+  }
+
   function navigate(url: string, fromCard = false) {
     latestOrigin = undefined;
     cancelReturn();
     if (url === location.pathname + location.search + location.hash) {
       if (accountMenu) accountMenu.open = false;
+      if (channelDestination()) {
+        pendingSearchFocus = { from: document.activeElement };
+        revealFragment();
+      }
       if (location.pathname.startsWith("/p/") && location.hash === "#replies")
         document.getElementById("replies")?.focus();
       return;
@@ -617,7 +652,9 @@
       : null;
     shouldFocus = !location.hash && !discussionNavigation;
     pendingSearchFocus =
-      shouldFocus && location.pathname === "/discover" ? { from } : null;
+      (shouldFocus && location.pathname === "/discover") || channelDestination()
+        ? { from }
+        : null;
     focusAuthHeading = path !== location.pathname && shouldFocus;
     // Home tabs share live filters. Latest can inherit a selection without
     // the reader ever touching a control on that entry.
@@ -628,8 +665,7 @@
     if (!location.hash) window.scrollTo(0, 0);
     if (discussionNavigation || location.hash)
       void tick().then(() => {
-        if (!focusDiscussion() && location.hash)
-          document.getElementById(location.hash.slice(1))?.scrollIntoView();
+        if (!focusDiscussion() && location.hash) revealFragment();
       });
   }
 
@@ -1797,8 +1833,8 @@
                   )}{/each}
               </section>{/if}
             {#if visibleChannels.length}
-              <section class="panel discovery-section" id="channels">
-                <h2>Channels</h2>
+              <section class="panel discovery-section">
+                <h2 id="channels" tabindex="-1" use:focusChannels>Channels</h2>
                 {#each [...visibleChannels].sort((a, b) => Number(b.pinned) - Number(a.pinned)) as item (item.slug)}
                   <a class="channel-result" href={`/c/${item.slug}`}>
                     <span class="channel-icon"><Hash size={17} /></span><span>
