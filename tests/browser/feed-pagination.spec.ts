@@ -314,3 +314,41 @@ test("touch pagination never hands focus to a discussion title", async ({
     await context.close();
   }
 });
+
+test("long titles and Find people both fit the public feed as it reflows", async ({
+  page,
+}) => {
+  const title = "readingclub".repeat(10);
+  await page.route("**/api/v1/posts?**", (route) =>
+    route.fulfill({
+      json: { posts: [{ ...post("club", "Discussion"), title }], next: false },
+    }),
+  );
+  await page.goto("/discussions");
+  const heading = page.getByRole("heading", { name: title });
+  const inline = page.locator(".inline-discovery summary");
+  const friend = page.getByRole("link", { name: /Find a friend/ });
+  await expect(heading).toBeVisible();
+
+  for (const width of [320, 390, 799, 800, 959, 960, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const collapsed = await inline.isVisible();
+    if (collapsed) await inline.press("Enter");
+    await expect(friend).toBeVisible();
+    for (const element of [heading, friend, page.locator("html")]) {
+      const overflow = await element.evaluate(
+        (node) => node.scrollWidth - node.clientWidth,
+      );
+      expect.soft(overflow, `${element} at ${width}px`).toBeLessThanOrEqual(1);
+    }
+    if (collapsed) await inline.press("Enter");
+  }
+
+  await expect(
+    page.getByRole("complementary", { name: "Discovery" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toHaveAttribute(
+    "href",
+    "/p/club",
+  );
+});
