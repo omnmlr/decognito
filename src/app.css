@@ -329,7 +329,7 @@ svg {
 }
 .product-content.with-discovery {
   display: grid;
-  grid-template-columns: minmax(0, 690px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 690px) minmax(264px, 1fr);
   gap: clamp(26px, 7vw, 96px);
 }
 .product-content.with-discovery .main-column {
@@ -353,6 +353,7 @@ svg {
 }
 .find-people > a {
   display: grid;
+  overflow-wrap: anywhere;
   grid-template-columns: 23px minmax(0, 1fr) 16px;
   align-items: center;
   gap: 12px;
@@ -891,6 +892,7 @@ p.auth-callout,
   color: var(--success);
 }
 .post-card h2 {
+  overflow-wrap: anywhere;
   font-size: clamp(19px, 1.66vw, 24px);
   line-height: 1.24;
 }
@@ -1572,6 +1574,22 @@ fieldset {
   box-shadow: 0 6px 18px #0004;
 }
 
+/* Fold discovery before its labels crowd the reading column.
+   The primary navigation has its own, narrower breakpoint. */
+@media (width < 60em), (width < 800px) {
+  .product-content.with-discovery {
+    display: block;
+  }
+  .product-content.with-discovery .main-column {
+    margin-inline: auto;
+  }
+  .feed-discovery {
+    display: none;
+  }
+  .inline-discovery {
+    display: block;
+  }
+}
 @media (max-width: 799px) {
   html {
     scroll-padding-top: calc(16px + env(safe-area-inset-top));
@@ -1601,15 +1619,6 @@ fieldset {
     padding: 7px max(var(--gutter), env(safe-area-inset-right))
       calc(7px + env(safe-area-inset-bottom))
       max(var(--gutter), env(safe-area-inset-left));
-  }
-  .product-content.with-discovery {
-    display: block;
-  }
-  .feed-discovery {
-    display: none;
-  }
-  .inline-discovery {
-    display: block;
   }
   .product-footer {
     margin-bottom: calc(61px + env(safe-area-inset-bottom));
