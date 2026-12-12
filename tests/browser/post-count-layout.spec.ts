@@ -25,7 +25,7 @@ async function discussion(page: Page, initial: number, chips = 0) {
     muted: false,
     reactions: emojis
       .slice(0, chips)
-      .map((emoji) => ({ emoji, count: 1, active: true })),
+      .map((emoji, index) => ({ emoji, count: 1, active: index === 0 })),
     poll: [],
   };
   await page.route("**/api/v1/**", async (route) => {
@@ -243,3 +243,31 @@ for (const chips of [0, 4, 6])
     );
     await expect(picker).toBeHidden();
   });
+
+test("selected post reactions keep a distinct edge in forced colors without shifting the row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await discussion(page, 0, 2);
+  await page.goto("/p/thread");
+  const row = page.getByRole("group", { name: "Reactions", exact: true });
+  const chosen = row.getByRole("button", { pressed: true });
+  const other = row.getByRole("button", { pressed: false });
+  await expect(chosen).toHaveCSS("border-top-style", "solid");
+  await page.evaluate(() => document.fonts.ready);
+  const add = row.getByLabel("Add reaction", { exact: true });
+  const before = await chosen.boundingBox();
+  const otherBefore = await other.boundingBox();
+  const addBefore = await add.boundingBox();
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(chosen).toHaveCSS("border-top-style", "double");
+  await expect(other).toHaveCSS("border-top-style", "solid");
+  expect(await chosen.boundingBox()).toEqual(before);
+  expect(await other.boundingBox()).toEqual(otherBefore);
+  expect(await add.boundingBox()).toEqual(addBefore);
+  await chosen.focus();
+  await expect(chosen).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
+  await expect(other).toBeFocused();
+  await expect(chosen).toHaveCSS("border-top-style", "double");
+});

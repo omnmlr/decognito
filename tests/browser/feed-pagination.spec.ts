@@ -352,3 +352,85 @@ test("long titles and Find people both fit the public feed as it reflows", async
     "/p/club",
   );
 });
+
+for (const width of [320, 1280]) {
+  test(`Home bookmark keeps keyboard intent through failure and retry at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const saved = width === 1280;
+    const card = { ...post("bookmark-fixture", "Question"), saved };
+    const writes: boolean[] = [];
+    const reject = Promise.withResolvers<void>();
+    const confirm = Promise.withResolvers<void>();
+    await page.route("**/api/v1/me", (route) =>
+      route.fulfill({
+        json: {
+          account: {
+            id: "reader",
+            username: "reader",
+            bio: "",
+            feedEnabled: true,
+          },
+        },
+      }),
+    );
+    await page.route("**/api/v1/posts?**", (route) =>
+      route.fulfill({ json: { posts: [card], next: false } }),
+    );
+    await page.route(
+      "**/api/v1/posts/bookmark-fixture/preferences",
+      async (route) => {
+        writes.push(route.request().postDataJSON().saved);
+        if (writes.length === 1) {
+          await reject.promise;
+          return route.fulfill({
+            status: 503,
+            json: { error: "Could not save." },
+          });
+        }
+        return route.fulfill({ json: { ok: true } });
+      },
+    );
+    await page.route("**/api/v1/posts/bookmark-fixture", async (route) => {
+      await confirm.promise;
+      return route.fulfill({ json: { post: { ...card, saved: !saved } } });
+    });
+    const bookmark = page.getByRole("button", {
+      name: /Save discussion|Remove bookmark/,
+    });
+    try {
+      await page.goto("/?view=latest");
+      await bookmark.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => writes).toEqual([!saved]);
+      await expect(bookmark).toBeDisabled();
+      await expect(bookmark).toBeFocused();
+      await page.keyboard.press("Space");
+      await page.keyboard.press("Enter");
+      reject.resolve();
+      await expect(page.getByRole("status")).toHaveText("Could not save.");
+      await expect(bookmark).toBeFocused();
+      await expect(bookmark).toHaveAttribute("aria-pressed", String(saved));
+      expect(writes).toEqual([!saved]);
+
+      const read = page.waitForRequest("**/api/v1/posts/bookmark-fixture");
+      await page.keyboard.press("Enter");
+      await read;
+      await expect(bookmark).toBeDisabled();
+      await expect(bookmark).toBeFocused();
+      await expect(bookmark).toHaveAttribute("aria-pressed", String(saved));
+      if (saved) await page.keyboard.press("Tab");
+      confirm.resolve();
+      await expect(bookmark).toHaveAttribute("aria-pressed", String(!saved));
+      await expect(bookmark).toBeEnabled();
+      await expect(
+        saved ? page.getByRole("button", { name: "Copy link" }) : bookmark,
+      ).toBeFocused();
+      expect(writes).toEqual([!saved, !saved]);
+    } finally {
+      reject.resolve();
+      confirm.resolve();
+    }
+  });
+}

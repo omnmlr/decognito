@@ -981,6 +981,7 @@
         post={item}
         permissionViewer={item.permissionViewer}
         pending={pendingPosts.has(item.id)}
+        keepBookmarkFocus={home}
         {account}
         {mutate}
         edit={(item) => open("edit", item)}

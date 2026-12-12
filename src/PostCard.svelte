@@ -29,6 +29,7 @@
     permissionViewer = null,
     full = false,
     pending = false,
+    keepBookmarkFocus = false,
     mutate,
     edit,
     remove,
@@ -40,6 +41,7 @@
     permissionViewer?: string | null;
     full?: boolean;
     pending?: boolean;
+    keepBookmarkFocus?: boolean;
     mutate: (id: string, action: string, payload: unknown) => void;
     edit: (post: Post) => void;
     remove: (post: Post) => void;
@@ -187,8 +189,10 @@
             active: !reaction.active,
           })}
       >
-        {reaction.emoji}
-        {reaction.count}
+        <span>
+          <span class="reaction-symbol">{reaction.emoji}</span>
+          {reaction.count}
+        </span>
       </button>
     {/each}
     <details class="emoji-action" data-dismissable bind:this={emojiMenu}>
@@ -256,8 +260,11 @@
       title={post.saved ? "Remove bookmark" : "Save discussion"}
       aria-label={post.saved ? "Remove bookmark" : "Save discussion"}
       aria-pressed={post.saved}
-      disabled={pending}
-      onclick={() => mutate(post.id, "preferences", { saved: !post.saved })}
+      disabled={pending && !keepBookmarkFocus}
+      aria-disabled={keepBookmarkFocus ? pending : undefined}
+      onclick={() => {
+        if (!pending) mutate(post.id, "preferences", { saved: !post.saved });
+      }}
     >
       <Bookmark size={17} />
     </button>
@@ -337,6 +344,19 @@
     left: auto;
     right: 0;
     translate: min(0px, 100% - 100cqi);
+  }
+  .reaction-symbol {
+    /* Forced colors can replace a color emoji with a narrower text glyph. */
+    display: inline-block;
+    inline-size: 1.25em;
+    text-align: center;
+  }
+  @media (forced-colors: active) {
+    .reactions .chip[aria-pressed="true"] {
+      /* Trade padding for the extra border so selection never moves a target. */
+      border: 3px double currentColor;
+      padding: 2px 6px;
+    }
   }
   .post-reply-count > span {
     font-variant-numeric: tabular-nums;
