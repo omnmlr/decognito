@@ -58,20 +58,6 @@
   font-weight: 435;
   letter-spacing: -0.045em;
 }
-/* Arrival after a step: keep focus and announcement on the heading, without framing the whole line like a control. */
-.auth-step h1[tabindex="-1"]:focus-visible {
-  outline: none;
-  position: relative;
-}
-.auth-step h1[tabindex="-1"]:focus-visible::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-end: -9px;
-  width: 1.25em;
-  border-block-end: 3px solid var(--focus);
-  border-radius: 2px;
-}
 .auth-lede {
   color: var(--muted);
   line-height: 1.5;
@@ -126,12 +112,6 @@
   .auth-entry input:focus-visible {
     outline: none;
   }
-}
-.auth-entry:has(input:focus-visible),
-.auth-step textarea:focus-visible {
-  border-color: var(--focus);
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 .auth-entry .icon-button:focus-visible {
   outline-offset: -3px;
@@ -269,7 +249,7 @@
 }
 .auth-step .error[tabindex]:focus-visible {
   outline: none;
-  border-inline-start-width: 5px;
+  border-inline-start-width: 4px;
   color: var(--error);
   font-weight: 580;
 }
@@ -405,9 +385,6 @@
   }
 }
 @media (forced-colors: active) {
-  .auth-step h1[tabindex="-1"]:focus-visible::before {
-    border-color: CanvasText;
-  }
   .auth-step .error[tabindex]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 3px;

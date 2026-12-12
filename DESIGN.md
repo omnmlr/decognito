@@ -30,11 +30,13 @@ Use a neutral charcoal canvas across the defining dark theme. Keep secondary sur
 | Muted text                  | `#B9B9B9` | `#525252` |
 | Decorative rule             | `#595959` | `#C8C6C2` |
 | Control outline             | `#8C8C8C` | `#76736D` |
-| Focus ring                  | `#F3F4F6` | `#212121` |
+| Focus indicator             | `#ACACAC` | `#606060` |
 | Outgoing / solid control    | `#DADCE0` | `#343434` |
 | On outgoing                 | `#252525` | `#F4F4F4` |
 
 The reference values come from the design brief. Dark primary text on canvas is 7.9:1, muted on canvas 5.5:1 and control outline on canvas 3.2:1. Treat decorative rules as visual separation only. Pair semantic colours with words or recognizable controls.
+
+Give each focused target one visible cue. Follow native keyboard focus with a 2 px ring, separated from filled actions. Draw over a field’s resting border, including after a tap, or mark only the active writing area within a shared editor. Password reveal owns its own ring instead of lighting up the whole field. Mark a focused heading with a short underline and a status destination with a leading rule. Keep native picker selection, pressed state and validation distinct, and use system colors in forced colors.
 
 ## Type
 

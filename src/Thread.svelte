@@ -788,13 +788,13 @@
       outline: none;
     }
     .reply-surface:has(textarea:focus-visible) {
-      border-color: var(--text);
       position: relative;
     }
     .reply-surface:has(textarea:focus-visible)::before {
       content: "";
       position: absolute;
-      inset: 10px auto 10px -1px;
+      inset: 10px auto auto -1px;
+      height: 3rem;
       border-inline-start: 3px solid var(--focus);
       border-radius: 2px;
     }

@@ -674,6 +674,30 @@ test("a wrapping title keeps writing separate from deliberate publication", asyn
   expect(writes[1]).toEqual(writes[0]);
 });
 
+test("the active poll field uses one integrated stroke, including native date segments", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 690 });
+  await setup(page, () => false);
+  const dialog = await composer(page);
+  await dialog.getByLabel("Post type").selectOption("Poll");
+  const option = dialog.getByLabel("Option 2", { exact: true });
+  await option.click();
+  await expect(option).toBeFocused();
+  await expect(option).toHaveCSS("outline-offset", "-2px");
+  await page.keyboard.press("Tab");
+  const add = dialog.getByRole("button", { name: "Add option" });
+  await expect(add).toBeFocused();
+  await expect(add).toHaveCSS("outline-style", "solid");
+  await expect(option).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Tab");
+  const closing = dialog.getByLabel("Closes on (optional)");
+  await expect(closing).toBeFocused();
+  await expect(closing).toHaveCSS("outline-style", "solid");
+  await expect(closing).toHaveCSS("outline-offset", "-2px");
+  await expect(closing).toHaveCSS("outline-width", "2px");
+});
+
 test("poll and context additions keep keyboard focus in the editor", async ({
   page,
 }) => {
@@ -687,15 +711,26 @@ test("poll and context additions keep keyboard focus in the editor", async ({
   await expect(dialog.getByRole("textbox", { name: "Option 3" })).toBeFocused();
   await page.keyboard.insertText("A bookshop");
   await dialog.getByRole("button", { name: "Add context" }).press("Space");
-  await expect(
-    dialog.getByRole("textbox", { name: "Context (optional)" }),
-  ).toBeFocused();
+  const context = dialog.getByRole("textbox", { name: "Context (optional)" });
+  await expect(context).toBeFocused();
   await page.keyboard.insertText("On the first Saturday of each month.");
   await expect(
     dialog.getByText("@quiet-reader", { exact: true }),
   ).toBeVisible();
-  await question.press("Shift+Tab");
+  // Native date segments add a browser-specific number of stops. Walk back
+  // from Context instead of programmatically jumping over the scrolled form.
+  await expect(context).toBeFocused();
+  const post = dialog.getByRole("textbox", { name: "Post", exact: true });
   const close = dialog.getByRole("button", { name: "Close dialog" });
+  for (let step = 0; step < 36; step++) {
+    await page.keyboard.press("Shift+Tab");
+    if (await post.evaluate((el) => el === document.activeElement)) break;
+    await expect(close).not.toBeFocused();
+  }
+  await expect(post).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(question).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(close).toBeFocused();
   await expect(close).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Escape");
