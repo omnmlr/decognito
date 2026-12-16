@@ -744,6 +744,14 @@
   }
 </script>
 
+{#snippet publicNavigation()}
+  {#if feedOn}
+    <a href="/discover" class="button primary">Find a friend</a>
+  {:else}
+    <a href="/settings" class="button subtle">Settings</a>
+  {/if}
+{/snippet}
+
 {#if availability === "loading"}
   <p class="loading" role="status">Loading chats…</p>
 {:else if availability === "disabled"}
@@ -754,14 +762,16 @@
         ? "You can look up a public profile by username."
         : "Your public feed is off."}
     </p>
-    {#if feedOn}<a href="/discover" class="button primary">Find a friend</a>
-    {:else}<a href="/settings" class="button subtle">Settings</a>{/if}
+    {@render publicNavigation()}
   </div>
 {:else if availability === "unavailable"}
   <div class="discovery-notice">
     <h2>Chats are unavailable</h2>
     <p>Couldn’t confirm access to private chats.</p>
-    <button class="button subtle" onclick={initialize}>Try again</button>
+    <div class="button-row">
+      {@render publicNavigation()}
+      <button class="button subtle" onclick={initialize}>Try again</button>
+    </div>
   </div>
 {:else}
   {#if error}<p class="error chat-alert" role="alert">{error}</p>{/if}
