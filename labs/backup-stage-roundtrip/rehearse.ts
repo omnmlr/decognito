@@ -1,4 +1,4 @@
-// Fixed synthetic v7 exercise. No CLI paths, remote witness, installation or server.
+// Fixed synthetic v9 exercise. No CLI paths, remote witness, installation or server.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -35,6 +35,7 @@ const run = promisify(execFile);
 const captureCli = fileURLToPath(
   new URL("../../scripts/capture-sqlite.ts", import.meta.url),
 );
+const schemaVersion = 9;
 const origin = "https://localhost";
 const now = 1_800_000_000_000;
 const clock = () => now;
@@ -100,7 +101,10 @@ async function exercise() {
   const live = join(src, "source.sqlite");
   closeSync(openSync(live, "wx", 0o600));
   using db = openDatabase(live);
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
+  assert.equal(
+    db.prepare("PRAGMA user_version").get()?.user_version,
+    schemaVersion,
+  );
   db.exec("PRAGMA wal_autocheckpoint=0");
   const liveApp = createApp(db, origin, clock);
   const survivor = await register(liveApp, "elmtrail");
@@ -140,7 +144,31 @@ async function exercise() {
     return { file, bytes: readFileSync(file) };
   }
 
+  for (const [member, target] of [
+    [survivor, "fernpath"],
+    [retiring, "elmtrail"],
+  ] as const) {
+    assert.equal(
+      (
+        await api(liveApp, `/people/${target}/reports`, "POST", member.cookie, {
+          reason: "Synthetic evidence for the recovery rehearsal.",
+        })
+      ).status,
+      201,
+    );
+  }
+  const subjectCount = (source: DatabaseSync) =>
+    source.prepare("SELECT count(*) AS n FROM moderation_subject_reports").get()
+      ?.n;
+  assert.equal(subjectCount(db), 2);
   const older = await capture("before");
+  {
+    using oldCapture = new DatabaseSync(older.file, {
+      readOnly: true,
+      allowExtension: false,
+    });
+    assert.equal(subjectCount(oldCapture), 2);
+  }
   assert.equal(await owner(liveApp, retiring.cookie), "fernpath");
   assert.equal(
     (
@@ -151,6 +179,7 @@ async function exercise() {
     200,
   );
   assert.equal(await owner(liveApp, retiring.cookie), null);
+  assert.equal(subjectCount(db), 0);
   assert.equal(await owner(liveApp, survivor.cookie), "elmtrail");
   const sourceLayout = () => {
     const entries = readdirSync(src).sort();
@@ -204,7 +233,12 @@ async function exercise() {
       return p;
     };
     {
-      using stage = openRecoveryRehearsal(bytes, 7, pinnedReader, clock);
+      using stage = openRecoveryRehearsal(
+        bytes,
+        schemaVersion,
+        pinnedReader,
+        clock,
+      );
       assert.equal(countSessions(stage), 0);
       closeSync(openSync(file, "wx", 0o600));
       await backup(stage, file);
@@ -216,7 +250,7 @@ async function exercise() {
     {
       using corroboration = openRecoveryRehearsal(
         bytes,
-        7,
+        schemaVersion,
         pinnedReader,
         clock,
       );
@@ -244,7 +278,7 @@ async function exercise() {
     reopened++;
     assert.equal(
       readonly.prepare("PRAGMA user_version").get()?.user_version,
-      7,
+      schemaVersion,
     );
     assert.equal(
       readonly.prepare("PRAGMA integrity_check(1)").get()?.integrity_check,
@@ -252,6 +286,7 @@ async function exercise() {
     );
     assert.equal(readonly.prepare("PRAGMA foreign_key_check").get(), undefined);
     assert.equal(countSessions(readonly), 0);
+    assert.equal(subjectCount(readonly), 0);
     const retired = readonly
       .prepare(
         "SELECT password, deleted_at FROM identities WHERE username='fernpath'",
@@ -329,6 +364,7 @@ async function exercise() {
     allowExtension: false,
   });
   assert.equal(countSessions(raw), 1);
+  assert.equal(subjectCount(raw), 0);
   for (const candidate of [older, current]) {
     assert.deepEqual(readdirSync(dirname(candidate.file)), [
       "candidate.sqlite",
@@ -338,7 +374,7 @@ async function exercise() {
   return {
     rootPath: root.path,
     report: {
-      schema: 7,
+      schema: schemaVersion,
       rawCandidateBytes: current.bytes.length,
       reopenedStageBytes: stageSize,
       staleOrUnavailableAttemptsRejected: 4,
@@ -346,6 +382,8 @@ async function exercise() {
       liveSessions: 1,
       rawSessions: 1,
       reopenedSessions: 0,
+      accountReportsBeforeRetirement: 2,
+      reopenedAccountReportsAfterRetirement: 0,
       pathsLeftInStageWorkspace: readdirSync(inspections).length,
       sourceDbAndWalHashesUnchanged: true,
       rawCaptureHashesUnchanged: true,
