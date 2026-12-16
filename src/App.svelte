@@ -1847,7 +1847,7 @@
               </p>
               <p>
                 A report is not a penalty. A moderator reviews it before taking
-                action. The public appeal and private contact details will be
+                action. Private contact details and how to appeal will be
                 published before registration opens for the beta.
               </p>
             {:else if path === "/terms"}
