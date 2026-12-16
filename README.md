@@ -1,58 +1,115 @@
-# Decognito
+# <picture><source media="(prefers-color-scheme: dark)" srcset="public/brand/cog-dark.svg"><img src="public/brand/cog-light.svg" alt="Cog" width="28" height="28"></picture> decognito
 
-Decognito is a text-only public discussion platform built around independent, pseudonymous identities. Private messaging is part of the product design and is currently disabled pending cryptographic and operational validation. This repository contains a functioning local foundation, not a public-release build.
+**Privacy-first social media. Built for the people, by the people.**
+
+Pick a permanent username and join a discussion. No email, phone number, or
+real name required. Follow the topics you choose, see how the feed is ranked,
+and set your own boundaries with block, mute, and report.
+
+**Go decognito.**
+
+[Run locally](#run-locally) · [How your feed works](docs/algorithms.md) ·
+[Self-host](#self-host) · [Contribute](#contribute)
+
+## What you can do
+
+- **Find your people and topics.** Explore channels, find public profiles, add
+  friends, save discussions, and set private interests.
+- **Join the conversation.** Start discussions, ask or answer questions, make
+  polls, and add threaded replies, votes, or reactions. Public discussions can
+  be read without an account.
+- **Choose how to appear.** A named post shows your pseudonym. Where anonymous
+  publishing is enabled, a post or reply has a neutral byline instead of linking
+  to your profile. **Anonymous to other readers does not mean anonymous to the
+  service operator.** The service keeps the account link to enforce ownership,
+  blocks, and moderation. What you write or when you post can still identify you.
+- **Make it yours.** Choose dark, light, or system appearance, change settings,
+  or delete your account.
+
+**Public beta status:** No public beta URL has been announced. Hosted registration
+and anonymous publishing are separate opt-ins, off by default. Private messaging
+and Match are not enabled for public use. The
+[messaging research](labs/matrix-two-identity/README.md) does not establish live chat or its protections in the public application.
+
+## See the app
+
+![Public discussions on desktop in the light theme, showing a single sample question and a link to find people](docs/frontend-review/beta-preview/discussions-desktop.png)
+
+These are screenshots of the compiled app on a disposable local instance.
+The discussion and account are synthetic, not live beta activity.
+[See the mobile landing screen](docs/frontend-review/beta-preview/landing-mobile.png).
+
+## Honest recommendations
+
+The default World feed ranks recent posts by age and community votes. Interests
+also boosts channels you explicitly follow. Neither uses your browsing history.
+Use Latest whenever you want chronological discussion instead.
+
+The [ranking and Match index](docs/algorithms.md) links to the actual production
+queries, formulas, eligibility rules and reproducible experiments. Synthetic
+comparisons are not estimates of real-world satisfaction or fairness.
+
+## The name and the mark
+
+**decognito** is a take on _incognito_: show up as yourself without giving up
+your real-world name. **Cog**, the mythical creature in the original logo, marks
+that choice. The [brand guide](public/brand/README.md) explains the original
+artwork, lowercase wordmark and how to represent an independent fork without
+implying endorsement.
 
 ## Run locally
 
-Use Node.js 24.22 or later in the Node 24 line and npm. No accounts with external services are needed.
+Use Node.js **24.22 or later in the Node 24 line** and npm. You don't need a
+third-party account.
 
 ```sh
+git clone https://github.com/omnmlr/decognito.git
+cd decognito
 npm ci --ignore-scripts
 npm run dev
 ```
 
-Open `http://localhost:3000`. The development process starts Vite on port 3000 and a Hono API on port 3101. The database migrates automatically on first open and defaults to `.data/decognito.sqlite`.
-
-New accounts can be created only when the configured HTTP(S) origin uses `localhost`, `127.0.0.1` or `[::1]`. Other origins refuse registration; existing accounts can still sign in. This is an application-level gate, not network isolation. Keep the preview on loopback and do not publish it through a proxy or tunnel.
-
-Schema version 4 reserved `nobody` and the variants covered by the shared username rules. The version 5 migration preserves that reservation and keeps prior posts and replies named. It does not create a shared account. The [anonymous publishing preview](docs/product.md#anonymous-publishing-opt-in-loopback-only), including its separate API and composer controls, is disabled by default and available only for explicit loopback testing. Before upgrading a version 1, 2 or 3 database, stop the service and run `node scripts/check-usernames.ts /path/to/database.sqlite` locally. This read-only check lists incompatible **active** names. Keep its output private.
-
-If the check finds a conflict, keep the service offline for operator review. Startup reports only a count; it does not rename, retire or reassign anyone. On failure the migration leaves logical rows, schema and version unchanged, although SQLite may initialize WAL bookkeeping when opening the file. A successful upgrade preserves retired handles and historical reserved terms.
-
-For a development walkthrough with clearly labeled fictional sample discussions, use a separate preview database and open `/discussions`. Keep preview databases out of production.
+Open <http://localhost:3000>. The Svelte app and Hono API run on loopback,
+with SQLite at `.data/decognito.sqlite` by default. New installations start
+without sample accounts or discussions. For a **disposable loopback preview**
+only, seed a separate database:
 
 ```sh
-npm run seed
+DECOGNITO_DB=.data/preview.sqlite npm run seed
 DECOGNITO_DB=.data/preview.sqlite npm run dev
 ```
 
-Use `npm run build && npm start` to run the built application on loopback. Use `.env.example` as a reference for shell environment variables. To load a file directly, run `node --env-file=.env server/index.ts` after building. For a small local database, the [operator capture command](docs/operations/online-capture.md) uses SQLite’s Online Backup API to create a private, unpromoted candidate. Do not copy the main file from a running WAL database; a backup is sensitive and is not authority to restore it.
+Never seed shared or public infrastructure, or expose the dev server through a
+tunnel. Refer to [local builds and upgrades](docs/operations/local-release.md)
+for existing databases and the packaged server.
 
-Before creating or migrating the database, the launcher checks the configured port and origin, the optional offline password blocklist, and (outside development) that `dist/index.html` is readable and nonempty. `PORT=0` requests an ephemeral port. It binds the requested TCP address once before opening SQLite, and attaches the HTTP handler only after database initialization succeeds. A refused prerequisite or occupied address leaves the database untouched. A failed database initialization closes the listener without announcing readiness; opening SQLite can still create files or initialize WAL bookkeeping. This is not a release artifact integrity check or a guarantee that storage will remain healthy after startup. To compare a staged frontend package against a fresh local Vite build, use the [optional build-machine package check](docs/operations/release-assets.md).
+## Self-host
 
-Once the packaged server is ready, `SIGTERM` or `SIGINT` stops new TCP connections and stops admitting new HTTP requests. It waits for both connection closure and in-flight handlers before closing SQLite once. Logs distinguish a clean stop from a timeout and do not identify requests. A ten-second timer starts when the signal handler runs. If work is still pending when that timer fires, the process exits nonzero without closing SQLite in live application code. The OS releases descriptors; reopening SQLite is normal crash recovery, not a graceful stop or a backup. Repeated signals do not extend or shorten the grace period. Configure any future supervisor with a longer stop allowance. Synchronous work can delay signal/timer dispatch; `SIGKILL`, power loss and external proxy draining are outside this guarantee. This covers the current single-process HTTP server, not future detached background jobs or messaging.
+Start with the [single-host HTTPS runbook](docs/operations/single-host.md).
+It covers a private rehearsal, one durable SQLite writer, trusted ingress,
+backups, restart verification, and gates to open registration. Use a separate
+[moderator account and dashboard](docs/operations/moderation.md); ordinary
+accounts do not get administrative access.
 
-## Verify
+Before exposing an instance, independently review its security, registration
+controls, and policy obligations. The
+[policy drafts](docs/policies.md) do not establish the operator, contact,
+jurisdiction, or provider for your deployment.
 
-```sh
-npm run format
-npm run lint
-npm run check
-npm test
-npm run build
-npx playwright install chromium
-npm run test:browser
-```
+## Contribute
 
-Set `PLAYWRIGHT_CHROMIUM_PATH` to use an installed Chromium binary. Browser tests launch a separate application with an in-memory database. Scripts in `scripts/` include reproducible, local benchmarks for the password KDF and representative public queries.
+Fork the repository, run the local app, and use issues or pull requests for
+reproducible bugs, focused changes, or feature proposals. The
+[project guide](AGENTS.md) explains the build, verification commands and
+repository boundaries. Useful areas for future work include device validation,
+narrowly scoped moderation improvements, and further independent review of
+[private messaging](labs/matrix-two-identity/README.md) and [Match](docs/algorithms.md#match-research-is-not-the-public-feed).
 
-- [December 12 backend continuation and private rehearsal](docs/handoffs/2026-12-12-backend.md)
-- [December 11 engineering checkpoint and test handoff](docs/handoffs/2026-12-11-checkpoint.md)
-- [Product and architecture](docs/product.md)
-- [Security decisions and release checks](docs/security.md)
-- [Privacy, community principles and terms draft](docs/policies.md)
-- [Versioned API contract](docs/openapi.yaml)
-- [Brand assets and usage](public/brand/README.md)
-- [Production frontend review and screenshots](docs/frontend-review/README.md)
+[Product](docs/product.md) · [Security and release checks](docs/security.md) ·
+[API contract](docs/openapi.yaml) · [Brand and font notices](public/brand/README.md) ·
+[Frontend verification](docs/frontend-review/README.md)
 
-Source is licensed under [AGPL-3.0-only](LICENSE). The official Decognito name and Cog artwork are addressed separately in the branding policy.
+Source is licensed under [AGPL-3.0-only](LICENSE). You can use, study, modify
+and run independent versions under that license, including for commercial use.
+The official name and Cog artwork are covered by the separate
+[brand policy](public/brand/README.md).
