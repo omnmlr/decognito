@@ -22,6 +22,27 @@ async function feed(page: Page) {
   return { reads, disable: () => (enabled = false) };
 }
 
+test("the feed explains ranking without changing the feed request", async ({
+  page,
+}) => {
+  const { reads } = await feed(page);
+  await page.goto("/");
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  const initialized = reads.slice();
+  const filter = page.getByRole("button", { name: "Filter posts" });
+  await filter.press("Enter");
+  const help = page.getByText("How your feed works", { exact: true });
+  await expect(help).toBeVisible();
+  const copy = page.getByText("Your browsing history is not used", {
+    exact: false,
+  });
+  await expect(copy).not.toBeVisible();
+  await help.press("Enter");
+  await expect(copy).toBeVisible();
+  await expect(help).toBeFocused();
+  expect(reads).toEqual(initialized);
+});
+
 test("Latest restores only its own filters before one fresh read per traversal", async ({
   page,
 }) => {
