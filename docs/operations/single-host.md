@@ -140,10 +140,27 @@ a fresh owner-private database; keep the rehearsal volume isolated. Match
 `DECOGNITO_ORIGIN` exactly to the approved hostname in the
 [public template](../../deploy/single-host/Caddyfile.public.example), and
 configure the firewall for Caddy's intended public HTTP(S) ports only.
-Keep registration closed until the deployed HTTPS, admin and privacy
-checks pass; then use the reviewed application registration control.
-Verify the public URL from a separate ordinary client. No synthetic
-accounts, reports, content or preflight credentials should be public.
+Open registration in this order so a restart cannot open it prematurely:
+
+1. Start on the fresh, access-restricted volume with
+   `DECOGNITO_BETA_REGISTRATION` unset or `0`. Provision the separate
+   administrator as described in [the moderation runbook](moderation.md).
+   Sign in at `/admin`, select **Pause registration**, and confirm the
+   dashboard shows it paused. This setting is saved in the database even
+   while the process flag is off.
+2. If public signup is approved, set `DECOGNITO_BETA_REGISTRATION=1`
+   and restart on that same volume. Sign in to `/admin` again and confirm
+   the pause is still set. From a separate ordinary client, confirm
+   `GET /api/v1/status` on the intended HTTPS origin returns
+   `registrationOpen: false`. If either check fails, keep access
+   restricted and return the flag to off before investigating.
+3. Only after the hosted HTTPS, moderation, privacy and recovery checks
+   pass, remove the rehearsal access restriction as approved and use
+   **Reopen registration** in `/admin`. Check that the public URL works
+   and `/api/v1/status` now returns `registrationOpen: true` from a
+   separate ordinary client. No synthetic accounts, reports, content or
+   preflight credentials should be public. If signup is not approved,
+   leave the process flag off and registration paused.
 
 ## Updates, incidents, and rollback
 
