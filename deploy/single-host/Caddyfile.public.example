@@ -1,0 +1,18 @@
+# Render this only after private acceptance and the public launch decision.
+{
+	admin off
+
+	log default {
+		exclude http.log.access http.log.error
+	}
+}
+
+https://decognito.example.invalid {
+	reverse_proxy 127.0.0.1:3000 {
+		header_up -Forwarded
+		header_up X-Decognito-Proxy-Token {file./run/credentials/caddy.service/proxy-token}
+		header_up X-Decognito-Client-IP {remote_host}
+		header_down -X-Decognito-Proxy-Token
+		header_down -X-Decognito-Client-IP
+	}
+}

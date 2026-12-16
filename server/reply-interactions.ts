@@ -2,6 +2,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { emojis, type ReplyInteractions } from "../src/model.ts";
 import { row, rows, transaction } from "./db.ts";
+import {
+  isModerationRestricted,
+  postNotModerated,
+} from "./moderation-policy.ts";
 
 const voteInput = z.object({
   value: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
@@ -16,7 +20,12 @@ type WriteResult =
   | { ok: true }
   | {
       ok: false;
-      reason: "invalid-input" | "sign-in" | "unavailable" | "self-vote";
+      reason:
+        | "invalid-input"
+        | "sign-in"
+        | "unavailable"
+        | "self-vote"
+        | "restricted";
     };
 
 // The selector is internal, never client-provided. ?1 is the parent and ?3 the verified viewer.
@@ -26,7 +35,7 @@ const visibleTarget = (target: "one" | "page") => `
   JOIN identities post_author ON post_author.id = p.author
   JOIN identities reply_author ON reply_author.id = r.author
   WHERE p.id = ?1 AND ${target === "one" ? "r.id = ?2" : "r.id IN (SELECT value FROM json_each(?2))"}
-    AND r.deleted_at IS NULL
+    AND r.deleted_at IS NULL AND ${postNotModerated}
     AND post_author.deleted_at IS NULL AND reply_author.deleted_at IS NULL
     AND NOT EXISTS (
       SELECT 1 FROM blocks
@@ -118,6 +127,8 @@ function mutate(
       )
     )
       return { ok: false, reason: "sign-in" };
+    if (isModerationRestricted(db, viewer))
+      return { ok: false, reason: "restricted" };
     const match = row<{ author: string }>(
       db,
       `SELECT r.author ${visibleTarget("one")}`,

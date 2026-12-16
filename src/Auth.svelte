@@ -18,6 +18,7 @@
   let {
     mode,
     signedIn,
+    registrationClosed,
     focusOnOpen,
     channels,
     registered,
@@ -25,6 +26,7 @@
   }: {
     mode: "join" | "signin";
     signedIn: boolean;
+    registrationClosed: boolean;
     focusOnOpen: boolean;
     channels: Channel[];
     registered: (account: Account) => void;
@@ -618,6 +620,16 @@
             {busy ? "Entering…" : "Enter Decognito"}
           </button>
         {/if}
+      </div>
+    </section>
+  {:else if mode === "join" && step === 0 && registrationClosed}
+    <section class="auth-step">
+      <h1 class="expressive" bind:this={stageHeading} tabindex="-1">
+        New registrations are closed right now.
+      </h1>
+      <p class="auth-lede">Existing identities can still sign in.</p>
+      <div class="auth-actions">
+        <a class="button primary" href="/sign-in">Sign in</a>
       </div>
     </section>
   {:else}

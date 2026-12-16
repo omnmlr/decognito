@@ -1,5 +1,5 @@
 import { createServer } from "node:net";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -188,6 +188,7 @@ it("preserves the release privacy gates through the real loopback listener", asy
       expect(status.status).toBe(200);
       expect(await status.json()).toEqual({
         anonymousPublishing: false,
+        registrationOpen: false,
         previewData: false,
       });
       checkReleaseHeaders(status);
@@ -203,7 +204,7 @@ it("preserves the release privacy gates through the real loopback listener", asy
       expect(registration.status).toBe(403);
       expect(registration.headers.get("Set-Cookie")).toBeNull();
       expect(await registration.json()).toEqual({
-        error: "Registration is only available in the local preview.",
+        error: "New registrations are closed right now.",
       });
       checkReleaseHeaders(registration);
 
@@ -541,6 +542,7 @@ it("starts fresh with valid release inputs and keeps registration and ranking pr
         expect(status.status).toBe(200);
         expect(await status.json()).toEqual({
           anonymousPublishing: false,
+          registrationOpen: false,
           previewData: false,
         });
         expect((await at("/api/v1/preview/interests/opportunity")).status).toBe(
@@ -664,3 +666,209 @@ it("releases the requested address without announcing readiness when storage can
     );
   });
 }, 12_000);
+
+it.skipIf(process.platform === "win32")(
+  "runs account enrollment and anonymous recovery through the opted-in HTTPS-origin release API",
+  async () => {
+    await withRelease(async (directory) => {
+      const proxyCredential = Buffer.alloc(32, 14).toString("base64url");
+      const tokenFile = join(directory, "proxy-token");
+      await writeFile(tokenFile, proxyCredential, { mode: 0o400 });
+      const secret = Buffer.alloc(32, 45).toString("base64url");
+      const options = {
+        DECOGNITO_BETA_REGISTRATION: "1",
+        DECOGNITO_BETA_ANONYMOUS: "1",
+        DECOGNITO_PROXY_TOKEN_FILE: tokenFile,
+        DECOGNITO_MODERATION_SECRET_SHA256: createHash("sha256")
+          .update(secret)
+          .digest("hex"),
+      };
+      const runTrusted = <T>(
+        run: (at: Listener) => Promise<T>,
+        overrides: Record<string, string>,
+      ) =>
+        withListener(
+          directory,
+          (at) =>
+            run((path, init) => {
+              const headers = new Headers(init?.headers);
+              headers.set("X-Decognito-Client-IP", "192.0.2.8");
+              headers.set("X-Decognito-Proxy-Token", proxyCredential);
+              return at(path, { ...init, headers });
+            }),
+          overrides,
+        );
+      function post(at: Listener, path: string, input: object, cookie = "") {
+        return at("/api/v1" + path, {
+          method: "POST",
+          headers: {
+            Origin: configuredOrigin,
+            "Content-Type": "application/json",
+            ...(cookie ? { Cookie: cookie } : {}),
+          },
+          body: JSON.stringify(input),
+        });
+      }
+      const { author, discussionId } = await runTrusted(async (at) => {
+        expect(await (await at("/api/v1/status")).json()).toMatchObject({
+          registrationOpen: true,
+          anonymousPublishing: true,
+        });
+        async function register(handle: string) {
+          const res = await post(at, "/auth/register", enrollment(handle));
+          expect(res.status).toBe(201);
+          const { account } = await res.json();
+          return { ...account, cookie: registeredSession(res) };
+        }
+        const author = await register("masked-fern");
+        const reader = await register("hidden-orbit");
+        const input = {
+          title: "Synthetic beta discussion",
+          body: "A private test run with public-shaped evidence.",
+          type: "Discussion",
+          channels: ["technology"],
+          requestId: randomUUID(),
+        };
+        const created = await post(
+          at,
+          "/anonymous/posts",
+          input,
+          author.cookie,
+        );
+        expect(created.status).toBe(201);
+        const { id: discussionId } = await created.json();
+        const replay = await post(at, "/anonymous/posts", input, author.cookie);
+        expect(replay.status).toBe(200);
+        expect(await replay.json()).toEqual({ id: discussionId });
+        expect((await post(at, "/posts", input, author.cookie)).status).toBe(
+          409,
+        );
+
+        const reply = { body: "A neutral reply.", requestId: randomUUID() };
+        const replyPath = "/anonymous/posts/" + discussionId + "/replies";
+        const posted = await post(at, replyPath, reply, reader.cookie);
+        expect(posted.status).toBe(201);
+        const replayed = await post(at, replyPath, reply, reader.cookie);
+        expect(replayed.status).toBe(200);
+        expect(await replayed.json()).toEqual(await posted.json());
+
+        const guestThread = await (
+          await at("/api/v1/posts/" + discussionId)
+        ).json();
+        expect(guestThread.post).toMatchObject({
+          author: "nobody",
+          authorKind: "anonymous",
+          canManage: false,
+        });
+        const guestReplies = await (
+          await at("/api/v1/posts/" + discussionId + "/replies")
+        ).json();
+        expect(guestReplies.replies).toHaveLength(1);
+        expect(guestReplies.replies[0]).toMatchObject({
+          author: "nobody",
+          authorKind: "anonymous",
+          canManage: false,
+        });
+        const visible = JSON.stringify([guestThread, guestReplies]);
+        for (const account of [author, reader]) {
+          expect(visible).not.toContain(account.id);
+          expect(visible).not.toContain(account.username);
+        }
+        const admin = await post(at, "/admin/session", { secret });
+        expect(admin.status).toBe(200);
+        const cookie = admin.headers.getSetCookie()[0]?.split(";")[0];
+        expect(cookie).toMatch(/^__Host-decognito-admin=/);
+        const paused = await at("/api/v1/admin/controls/registration", {
+          method: "PUT",
+          headers: {
+            Origin: configuredOrigin,
+            "Content-Type": "application/json",
+            Cookie: cookie!,
+          },
+          body: JSON.stringify({
+            paused: true,
+            secret,
+            reason: "Synthetic rehearsal pause",
+          }),
+        });
+        expect(paused.status).toBe(200);
+        expect(await (await at("/api/v1/status")).json()).toMatchObject({
+          registrationOpen: false,
+          anonymousPublishing: true,
+        });
+        expect(
+          (await post(at, "/auth/register", enrollment("closed-in-rehearsal")))
+            .status,
+        ).toBe(403);
+        return { author, discussionId };
+      }, options);
+      // Closing enrollment does not close the anonymous route or remove the
+      // existing session. The restarted release reads the same durable SQLite.
+      await runTrusted(
+        async (at) => {
+          expect(await (await at("/api/v1/status")).json()).toMatchObject({
+            registrationOpen: false,
+            anonymousPublishing: true,
+          });
+          expect(
+            (await post(at, "/auth/register", enrollment("not-enrolled")))
+              .status,
+          ).toBe(403);
+          expect(
+            await (
+              await at("/api/v1/me", { headers: { Cookie: author.cookie } })
+            ).json(),
+          ).toMatchObject({ account: { username: "masked-fern" } });
+          const posted = await post(
+            at,
+            "/anonymous/posts/" + discussionId + "/replies",
+            { body: "A reply after restart.", requestId: randomUUID() },
+            author.cookie,
+          );
+          expect(posted.status).toBe(201);
+        },
+        { ...options, DECOGNITO_BETA_REGISTRATION: "0" },
+      );
+    });
+  },
+  15_000,
+);
+it.skipIf(process.platform === "win32")(
+  "accepts a normal API session and JSON body through the direct proxy boundary",
+  async () => {
+    await withRelease(async (directory, dbPath) => {
+      await enroll(dbPath, credentials.username);
+      const token = Buffer.alloc(32, 35).toString("base64url");
+      const tokenFile = join(directory, "proxy-token");
+      await writeFile(tokenFile, token, { mode: 0o400 });
+      await withListener(
+        directory,
+        async (at) => {
+          const trusted = {
+            "X-Decognito-Client-IP": "192.0.2.8",
+            "X-Decognito-Proxy-Token": token,
+          };
+          const direct = await at("/api/v1/status");
+          expect(direct.status).toBe(403);
+          expect(direct.headers.get("cache-control")).toBe("no-store");
+          expect(
+            (await at("/api/v1/status", { headers: trusted })).status,
+          ).toBe(200);
+          const response = await at("/api/v1/auth/login", {
+            method: "POST",
+            headers: {
+              ...trusted,
+              Origin: configuredOrigin,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(credentials),
+          });
+          expect(response.status).toBe(200);
+          expect(response.headers.getSetCookie().join(" ")).toContain("Secure");
+          expect(await response.text()).not.toContain(token);
+        },
+        { DECOGNITO_PROXY_TOKEN_FILE: tokenFile },
+      );
+    });
+  },
+);

@@ -8,6 +8,7 @@ const reviewed = new Map([
   [5, "5ecb7240f8c74c93b35824db891d3ad5375ea4eee6978088eac682d3e364c1c1"],
   [6, "cef6f0fa4f608bdac2b8055ada09ade15cad54dbbfa6489bb774ff2e4477a094"],
   [7, "3fe139af6d83dcd7dbf077e11d6eb8fdab77e8d0db69604aaa0bb61e51feb06e"],
+  [8, "a88063cd40b01e3c351732c7f67c5ac629423a7d5956e817150c7c655777c92f"],
 ]);
 
 export function reviewedLayout(version: number) {

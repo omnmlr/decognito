@@ -77,6 +77,7 @@
   let ready = $state(false);
   let loading = $state(true);
   let demo = $state(false);
+  let registrationOpen = $state<boolean | null>(null);
   let page = $state(1);
   let more = $state(false);
   let refresh = $state(0);
@@ -186,12 +187,18 @@
     } catch {
       /* Storage may be disabled. */
     }
-    void request<{ previewData: boolean }>("/status")
+    void request<{ previewData: boolean; registrationOpen?: boolean }>(
+      "/status",
+    )
       .then((status) => {
         demo = status.previewData;
+        registrationOpen =
+          typeof status.registrationOpen === "boolean"
+            ? status.registrationOpen
+            : null;
       })
       .catch(() => {
-        // Preview metadata is optional; it must not decide session state.
+        // Older or unavailable status must not decide session or signup state.
       });
     void initialize();
     return () => clearTimeout(toastTimer);
@@ -1342,6 +1349,7 @@
         mode={authMode}
         focusOnOpen={focusAuthHeading}
         signedIn={ready && Boolean(account?.id)}
+        registrationClosed={signedOutKnown && registrationOpen === false}
         channels={catalog.viewer === null ? catalog.rows : channels}
         registered={acceptAccount}
         finish={authenticated}

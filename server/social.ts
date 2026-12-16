@@ -9,6 +9,7 @@ import type {
   AttributedReply,
 } from "../src/model.ts";
 import { row, rows, transaction } from "./db.ts";
+import { postNotModerated } from "./moderation-policy.ts";
 import { profileDisplayScore } from "./profile-score.ts";
 
 type RawPost = Omit<
@@ -46,6 +47,8 @@ const postSelect = `${postFields} ${postSource}`;
 const visible = `u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM blocks
   WHERE (owner = ?1 AND target = u.id) OR (target = ?1 AND owner = u.id))`;
 
+const visiblePost = `(${visible}) AND ${postNotModerated}`;
+
 const unmutedChannel = `NOT EXISTS (SELECT 1 FROM post_channels pc JOIN channel_settings cs ON cs.channel = pc.channel
       WHERE cs.identity_id = ?1 AND cs.muted = 1 AND pc.post = p.id)`;
 const unmutedPost = "COALESCE(s.muted, 0) = 0";
@@ -53,7 +56,7 @@ const subscribedChannel = `EXISTS (SELECT 1 FROM post_channels pc JOIN channel_s
       ON cs.channel = pc.channel WHERE cs.identity_id = ?1 AND cs.subscribed = 1 AND pc.post = p.id)`;
 const recentOrder = "p.created_at DESC, p.id DESC";
 function recentIds(cutoff: string, key: "id" | "rowid AS postrow") {
-  return `SELECT ${key} FROM posts WHERE created_at >= ${cutoff}
+  return `SELECT ${key} FROM posts p WHERE created_at >= ${cutoff} AND ${postNotModerated}
       ORDER BY created_at DESC, id DESC LIMIT 600`;
 }
 function recentPool(cutoff: string) {
@@ -165,7 +168,7 @@ function expand(db: DatabaseSync, list: RawPost[], viewer: string) {
 export function post(db: DatabaseSync, viewer: string, id: string) {
   const match = row<RawPost>(
     db,
-    `${postSelect} WHERE ${visible} AND p.id = ?2`,
+    `${postSelect} WHERE ${visiblePost} AND p.id = ?2`,
     viewer,
     id,
   );
@@ -190,7 +193,7 @@ export function feed(
     !filters.channel;
   const personalized =
     windowed && !!viewer && filters.view === "interests" && !filters.sort;
-  const clauses = [visible];
+  const clauses = [visiblePost];
   if (filters.author)
     clauses.push(
       `p.anonymous = 0 AND u.username = ${placeholder(filters.author)}`,
@@ -224,10 +227,10 @@ export function feed(
     const query = placeholder(
       terms.map((term) => '"' + term + '"').join(" AND "),
     );
-    clauses.push(`(p.rowid IN (SELECT rowid FROM posts_search WHERE posts_search MATCH ${query} LIMIT 500)
+    clauses.push(`(p.rowid IN (SELECT p.rowid FROM posts_search JOIN posts p ON p.rowid = posts_search.rowid WHERE posts_search MATCH ${query} AND ${postNotModerated} LIMIT 500)
       OR p.id IN (SELECT r.post FROM replies_search
-        JOIN replies r ON r.rowid = replies_search.rowid
-        WHERE replies_search MATCH ${query} AND NOT EXISTS (SELECT 1 FROM blocks
+        JOIN replies r ON r.rowid = replies_search.rowid JOIN posts p ON p.id = r.post
+        WHERE replies_search MATCH ${query} AND ${postNotModerated} AND NOT EXISTS (SELECT 1 FROM blocks
           WHERE (owner = ?1 AND target = r.author) OR (target = ?1 AND owner = r.author)) LIMIT 500))`);
   }
   const cutoff = windowed ? placeholder(now - 30 * 86_400_000) : "";
@@ -278,7 +281,7 @@ const opportunityRanking = `
   WITH RECURSIVE candidates AS MATERIALIZED (
     SELECT p.id, p.created_at, p.type, p.solved, ${netVotes} AS net, ${subscribedChannel} AS subscribed
     ${postSource}
-    WHERE ${recentPool("?2")} AND ${visible} AND ${unmutedChannel} AND ${unmutedPost}
+    WHERE ${recentPool("?2")} AND ${visiblePost} AND ${unmutedChannel} AND ${unmutedPost}
   ), ranked AS MATERIALIZED (
     SELECT p.*, ROW_NUMBER() OVER (ORDER BY ${rankOrder("?3", "p.subscribed", "p.net")}) AS pos FROM candidates p
   ), eligible AS MATERIALIZED (
@@ -332,7 +335,7 @@ export function visibleOpportunitySlice(
       SELECT p.id, j.key AS offset FROM json_each(?2) j
       JOIN posts p ON p.id = j.value JOIN identities u ON u.id = p.author
       LEFT JOIN post_settings s ON s.identity_id = ?1 AND s.post = p.id
-      WHERE j.key >= ?3 AND p.created_at >= ?4 AND ${visible} AND ${unmutedPost} AND ${unmutedChannel}
+      WHERE j.key >= ?3 AND p.created_at >= ?4 AND ${visiblePost} AND ${unmutedPost} AND ${unmutedChannel}
       ORDER BY j.key LIMIT 16
     )
     ${postSelect} JOIN slice ON slice.id = p.id
@@ -380,7 +383,7 @@ export function channels(db: DatabaseSync, viewer: string): Channel[] {
     db,
     `
     SELECT c.*, COALESCE(s.subscribed,0) AS subscribed, COALESCE(s.pinned,0) AS pinned, COALESCE(s.muted,0) AS muted,
-      (SELECT COUNT(*) FROM post_channels pc WHERE pc.channel = c.slug) AS posts
+      (SELECT COUNT(*) FROM post_channels pc JOIN posts p ON p.id = pc.post WHERE pc.channel = c.slug AND ${postNotModerated}) AS posts
     FROM channels c LEFT JOIN channel_settings s ON s.channel = c.slug AND s.identity_id = ?
     ORDER BY s.pinned DESC, c.rowid
   `,
@@ -395,7 +398,7 @@ export function channels(db: DatabaseSync, viewer: string): Channel[] {
 
 const publicPerson = `SELECT u.id, u.username, u.bio, u.created_at AS joined,
   (SELECT COUNT(*) FROM friends WHERE target = u.id) AS friends,
-  (SELECT COUNT(*) FROM posts WHERE author = u.id AND anonymous = 0) AS posts,
+  (SELECT COUNT(*) FROM posts p WHERE author = u.id AND anonymous = 0 AND ${postNotModerated}) AS posts,
   ${profileDisplayScore} AS upvotes,
   EXISTS(SELECT 1 FROM friends WHERE owner = ?1 AND target = u.id) AS added,
   EXISTS(SELECT 1 FROM friends WHERE target = ?1 AND owner = u.id) AS addsViewer,
@@ -415,7 +418,7 @@ function publicProfile(db: DatabaseSync, entry: RawPerson): Person {
     db,
     `
     SELECT pc.channel FROM post_channels pc JOIN posts p ON p.id = pc.post
-    WHERE p.author = ? AND p.anonymous = 0 GROUP BY pc.channel ORDER BY COUNT(*) DESC, pc.channel LIMIT 3`,
+    WHERE p.author = ? AND p.anonymous = 0 AND ${postNotModerated} GROUP BY pc.channel ORDER BY COUNT(*) DESC, pc.channel LIMIT 3`,
     entry.id,
   );
   return {
@@ -449,7 +452,7 @@ export function people(db: DatabaseSync, viewer: string, q: string) {
     `${publicPerson} WHERE ${visible} AND u.id <> ?1 AND instr(u.username, ?2) = 1
     ORDER BY (u.username = ?2) DESC,
     EXISTS(SELECT 1 FROM posts p JOIN post_channels pc ON pc.post = p.id JOIN channel_settings s
-      ON s.channel = pc.channel WHERE p.author = u.id AND p.anonymous = 0 AND s.identity_id = ?1 AND s.subscribed = 1) DESC,
+      ON s.channel = pc.channel WHERE p.author = u.id AND p.anonymous = 0 AND ${postNotModerated} AND s.identity_id = ?1 AND s.subscribed = 1) DESC,
     u.created_at DESC, u.id DESC LIMIT 12`,
     viewer,
     q,
@@ -513,7 +516,8 @@ export function replies(
       CASE WHEN r.deleted_at IS NOT NULL THEN 'deleted' WHEN r.anonymous = 1 THEN 'anonymous' ELSE 'named' END AS authorKind,
       (r.deleted_at IS NULL AND ?1 <> '' AND r.author = ?1) AS canManage, r.body,
     r.created_at AS createdAt, r.edited_at AS editedAt FROM replies r JOIN identities u ON u.id = r.author
-    WHERE r.post = ?2 AND (r.deleted_at IS NOT NULL OR (${visible})) ORDER BY r.created_at, r.id LIMIT 51 OFFSET ?3`,
+    WHERE r.post = ?2 AND EXISTS (SELECT 1 FROM posts p WHERE p.id = r.post AND ${postNotModerated})
+    AND (r.deleted_at IS NOT NULL OR (${visible})) ORDER BY r.created_at, r.id LIMIT 51 OFFSET ?3`,
     viewer,
     id,
     (page - 1) * 50,

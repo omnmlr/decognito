@@ -33,6 +33,11 @@ import { row, rows, transaction } from "./db.ts";
 import { interestSet, readInterests, replaceInterests } from "./interests.ts";
 import { publicationReceipt } from "./publication-receipts.ts";
 import { privateOpportunityWindows } from "./opportunity-windows.ts";
+import { createModeration } from "./moderation.ts";
+import {
+  isModerationRegistrationPaused,
+  isModerationRestricted,
+} from "./moderation-policy.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import { profileScoreHidden, setProfileScoreHidden } from "./profile-score.ts";
 import {
@@ -121,8 +126,11 @@ export function createApp(
   breached?: ReadonlySet<string>,
   options: {
     anonymousPublishing?: boolean;
+    betaPublicRegistration?: boolean;
+    betaAnonymousPublishing?: boolean;
     opportunityFeedPreview?: boolean;
     stableOpportunityPreview?: boolean;
+    moderationSecretSha256?: string | undefined;
   } = {},
 ) {
   const app = new Hono<{
@@ -131,12 +139,24 @@ export function createApp(
   }>().basePath("/api/v1");
   const session = sessions(db, origin.startsWith("https:"), now);
   const limits = admission(now);
-  const localEnrollment = isLocalPreviewOrigin(new URL(origin));
+  const configuredOrigin = new URL(origin);
+  const localEnrollment = isLocalPreviewOrigin(configuredOrigin);
+  const hostedBeta = !localEnrollment && configuredOrigin.protocol === "https:";
+  const hasDemoData = () =>
+    Boolean(row(db, "SELECT 1 FROM metadata WHERE key = 'demo'"));
+  // Public reads also expose demo data, even if both write gates are closed.
+  if (!localEnrollment && hasDemoData())
+    throw new Error("A demo database may only be served on a loopback origin.");
 
-  // Explicit opt-in on a configured loopback origin only. Old servers never
-  // recognize the anonymous write paths, so new clients cannot publish named by accident.
-  const anonymousPublishing =
-    localEnrollment && options.anonymousPublishing === true;
+  const registrationAllowed =
+    localEnrollment || (hostedBeta && options.betaPublicRegistration === true);
+  const registrationOpen = () =>
+    registrationAllowed && !isModerationRegistrationPaused(db);
+  // Keep the loopback switch separate from the hosted explicit opt-in. Old
+  // servers do not recognize these write paths; never retry them as named.
+  const anonymousPublishing = localEnrollment
+    ? options.anonymousPublishing === true
+    : hostedBeta && options.betaAnonymousPublishing === true;
 
   function requireViewer(c: Context) {
     const viewer = session.read(c);
@@ -155,6 +175,11 @@ export function createApp(
       const input = await body(c, schema);
       return transaction(db, () => apply(c, requireViewer(c), input));
     };
+  }
+
+  function requirePublicParticipation(viewer: Viewer) {
+    if (isModerationRestricted(db, viewer.id))
+      fail(403, "Public participation is restricted for this identity.");
   }
 
   function visiblePost(c: Context, viewer: Viewer) {
@@ -273,12 +298,21 @@ export function createApp(
     c.json({ error: "That address could not be found." }, 404),
   );
 
+  if (
+    options.moderationSecretSha256 !== undefined &&
+    (localEnrollment || origin.startsWith("https:"))
+  ) {
+    app.route(
+      "/admin",
+      createModeration(db, origin, options.moderationSecretSha256, now, limits),
+    );
+  }
+
   app.get("/status", (c) =>
     c.json({
+      registrationOpen: registrationOpen(),
       anonymousPublishing,
-      previewData: Boolean(
-        row(db, "SELECT 1 FROM metadata WHERE key = 'demo'"),
-      ),
+      previewData: hasDemoData(),
     }),
   );
   app.get("/me", (c) => {
@@ -287,8 +321,8 @@ export function createApp(
   });
 
   app.post("/auth/register", async (c) => {
-    if (!localEnrollment)
-      fail(403, "Registration is only available in the local preview.");
+    if (!registrationOpen())
+      fail(403, "New registrations are closed right now.");
     const input = await body(c, registration);
     if (session.read(c))
       fail(409, "Sign out before creating another identity.");
@@ -307,6 +341,9 @@ export function createApp(
     if (!digest) return limited(c, 2);
     const id = randomUUID();
     const token = transaction(db, () => {
+      // A moderator may have paused enrollment during the password calculation.
+      if (!registrationOpen())
+        fail(403, "New registrations are closed right now.");
       const inserted = db
         .prepare(
           `INSERT INTO identities(id, username, password, created_at)
@@ -361,6 +398,8 @@ export function createApp(
   app.put(
     "/me",
     write(settingsInput, (c, viewer, input) => {
+      // A restriction prevents new public text, not removing your old bio.
+      if (input.bio) requirePublicParticipation(viewer);
       db.prepare(
         "UPDATE identities SET bio = COALESCE(?, bio), feed_enabled = COALESCE(?, feed_enabled) WHERE id = ?",
       ).run(
@@ -478,6 +517,7 @@ export function createApp(
         "post_settings",
         "poll_votes",
         "hidden_profile_scores",
+        "moderation_restricted_identities",
       ]) {
         db.prepare(`DELETE FROM ${table} WHERE identity_id = ?`).run(viewer.id);
       }
@@ -566,6 +606,7 @@ export function createApp(
     write(bool, (c, viewer, { active }) => {
       const match = target(c, viewer, false);
       if (active) {
+        requirePublicParticipation(viewer);
         if (
           row(
             db,
@@ -688,6 +729,7 @@ export function createApp(
 
   function publishPost(anonymous: boolean) {
     return write(postInput, (c, viewer, input) => {
+      requirePublicParticipation(viewer);
       if (anonymous && !input.requestId)
         fail(400, "A request ID is required for anonymous publishing.");
       const current = now();
@@ -736,6 +778,7 @@ export function createApp(
   app.put(
     "/posts/:id",
     write(postEdit, (c, viewer, input) => {
+      requirePublicParticipation(viewer);
       const match = visiblePost(c, viewer);
       if (!postOwnedBy.get(match.id, viewer.id))
         fail(403, "You can only edit your own posts.");
@@ -760,10 +803,14 @@ export function createApp(
   app.delete("/posts/:id", (c) =>
     transaction(db, () => {
       const viewer = requireViewer(c);
-      const match = visiblePost(c, viewer);
-      if (!postOwnedBy.get(match.id, viewer.id))
+      const id = parse(uuid, c.req.param("id"));
+      // A moderation decision must not erase the author's ability to delete.
+      // For other users, preserve the ordinary visibility and ownership errors.
+      if (!postOwnedBy.get(id, viewer.id)) {
+        visiblePost(c, viewer);
         fail(403, "You can only delete your own posts.");
-      deleteOwnedPosts(viewer.id, match.id);
+      }
+      deleteOwnedPosts(viewer.id, id);
       return c.json({ ok: true });
     }),
   );
@@ -772,6 +819,7 @@ export function createApp(
     write(
       z.object({ value: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
       (c, viewer, { value }) => {
+        requirePublicParticipation(viewer);
         const match = visiblePost(c, viewer);
         if (postOwnedBy.get(match.id, viewer.id))
           fail(422, "You can’t vote on your own post.");
@@ -792,6 +840,7 @@ export function createApp(
     write(
       bool.extend({ emoji: z.enum(emojis) }),
       (c, viewer, { emoji, active }) => {
+        requirePublicParticipation(viewer);
         const match = visiblePost(c, viewer);
         if (active)
           db.prepare(
@@ -810,6 +859,7 @@ export function createApp(
     write(
       z.object({ position: z.number().int().min(0).max(5) }),
       (c, viewer, { position }) => {
+        requirePublicParticipation(viewer);
         const match = visiblePost(c, viewer);
         if (
           match.type !== "Poll" ||
@@ -910,6 +960,7 @@ export function createApp(
   }
   function publishReply(anonymous: boolean) {
     return write(replyInput, (c, viewer, input) => {
+      requirePublicParticipation(viewer);
       if (anonymous && !input.requestId)
         fail(400, "A request ID is required for anonymous publishing.");
       const match = visiblePost(c, viewer);
@@ -959,6 +1010,7 @@ export function createApp(
   app.put(
     "/posts/:id/replies/:reply",
     write(z.strictObject({ body: text(2000) }), (c, viewer, input) => {
+      requirePublicParticipation(viewer);
       const match = visiblePost(c, viewer);
       const id = parse(uuid, c.req.param("reply"));
       const changed = db
@@ -973,13 +1025,14 @@ export function createApp(
   app.delete("/posts/:id/replies/:reply", (c) =>
     transaction(db, () => {
       const viewer = requireViewer(c);
-      const match = visiblePost(c, viewer);
+      const postId = parse(uuid, c.req.param("id"));
       const id = parse(uuid, c.req.param("reply"));
+      // Authorization comes from exact ownership, including in a removed thread.
       const changed = db
         .prepare(
           "UPDATE replies SET body = '', deleted_at = ? WHERE post = ? AND id = ? AND author = ? AND deleted_at IS NULL",
         )
-        .run(now(), match.id, id, viewer.id);
+        .run(now(), postId, id, viewer.id);
       if (!changed.changes) fail(404, "That reply is unavailable.");
       return c.json({ ok: true });
     }),

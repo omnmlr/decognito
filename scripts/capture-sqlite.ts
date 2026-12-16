@@ -90,7 +90,7 @@ function checkShape(db: DatabaseSync, expected: string) {
       typeof count === "number" &&
       count > 0 &&
       count * pageSize <= maxBytes &&
-      db.prepare("PRAGMA user_version").get()?.user_version === 7 &&
+      db.prepare("PRAGMA user_version").get()?.user_version === 8 &&
       layoutDigest(db) === expected,
     layout,
   );
@@ -108,6 +108,11 @@ function checkContents(db: DatabaseSync) {
       !db
         .prepare(
           "SELECT 1 FROM hidden_profile_scores JOIN identities ON identities.id=hidden_profile_scores.identity_id WHERE identities.deleted_at IS NOT NULL LIMIT 1",
+        )
+        .get() &&
+      !db
+        .prepare(
+          "SELECT 1 FROM moderation_restricted_identities m JOIN identities i ON i.id=m.identity_id WHERE i.deleted_at IS NOT NULL LIMIT 1",
         )
         .get(),
     invalid,
@@ -142,10 +147,10 @@ async function capture(source: string, dest: string, dryRun: boolean) {
   // Only the disposable in-memory reference runs application migrations, never the source.
   using reference = openDatabase(":memory:");
   requireCondition(
-    reference.prepare("PRAGMA user_version").get()?.user_version === 7,
+    reference.prepare("PRAGMA user_version").get()?.user_version === 8,
     layout,
   );
-  const expected = reviewedLayout(7);
+  const expected = reviewedLayout(8);
   requireCondition(layoutDigest(reference) === expected, layout);
   const stage = join(dest, pendingName);
   const image = join(stage, finalName);

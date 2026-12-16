@@ -77,7 +77,7 @@ local(
       db.prepare("SELECT value FROM metadata WHERE key='fixture'").get()?.value,
     ).toBe("pending");
     expect(db.prepare("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
-    expect(() => openRecoveryRehearsal(bytes, 7, () => null)).toThrow(
+    expect(() => openRecoveryRehearsal(bytes, 8, () => null)).toThrow(
       /No current recovery witness/,
     );
     db.exec("ROLLBACK");
