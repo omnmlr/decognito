@@ -1,7 +1,11 @@
 // Offline rehearsal only. No file paths, promotion, network listener or runtime imports.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { layoutDigest, reviewedLayout } from "./recovery-schema.ts";
+import {
+  layoutDigest,
+  reviewedLayout,
+  retainsRetiredModerationSubject,
+} from "./recovery-schema.ts";
 
 export interface CurrentRecoveryPoint {
   generation: number;
@@ -104,6 +108,9 @@ export function openRecoveryRehearsal(
         .get()
     )
       throw new Error("Snapshot retains a retired moderation restriction.");
+
+    if (reviewedSchemaVersion >= 9 && retainsRetiredModerationSubject(stage))
+      throw new Error("Snapshot retains a retired moderation subject.");
 
     // FTS5 stores external-content indexes. A rank of 1 checks their agreement
     // with the underlying rows, not just the integrity of each index in isolation.

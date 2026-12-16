@@ -130,7 +130,7 @@ describe("offline recovery preflight", () => {
 
   it("requires an explicit positive supported schema version, not the candidate's own version", () => {
     const bytes = source.serialize();
-    for (const version of [0, -1, 3, 4.5, 9, Number.NaN, 0x80000000])
+    for (const version of [0, -1, 3, 4.5, 10, Number.NaN, 0x80000000])
       expect(() =>
         openRecoveryRehearsal(
           bytes,
@@ -149,7 +149,7 @@ describe("offline recovery preflight", () => {
     ).toThrow(/schema/);
   });
 
-  it.each([4, 5, 6, 7, 8])(
+  it.each([4, 5, 6, 7, 8, 9])(
     "checks the published v%i layout independently of the authorized content",
     (version) => {
       for (let v = 5; v <= version; v++) {
@@ -195,10 +195,10 @@ describe("offline recovery preflight", () => {
   );
 
   it("requires a separately reviewed layout even when the expected and stored version agree", () => {
-    source.exec("PRAGMA user_version = 9");
+    source.exec("PRAGMA user_version = 10");
     const bytes = source.serialize();
     const read = vi.fn(() => witness(bytes));
-    expect(() => openRecoveryRehearsal(bytes, 9, read, () => time)).toThrow(
+    expect(() => openRecoveryRehearsal(bytes, 10, read, () => time)).toThrow(
       /explicitly reviewed/,
     );
     expect(read).not.toHaveBeenCalled();
@@ -282,12 +282,12 @@ describe("offline recovery preflight", () => {
     .prepare("PRAGMA user_version")
     .get()?.user_version;
   reference.close();
-  const approvedAppVersions: readonly number[] = [4, 5, 6, 7, 8];
+  const approvedAppVersions: readonly number[] = [4, 5, 6, 7, 8, 9];
   const approved = approvedAppVersions.find(
     (v) => v === applicationSchemaVersion,
   );
-  it.skipIf(approved !== 8)(
-    "stages the committed posts and saved choice from an online v8 WAL backup, not a pending edit",
+  it.skipIf(approved !== 9)(
+    "stages the committed posts and saved choice from an online v9 WAL backup, not a pending edit",
     async () => {
       using dir = mkdtempDisposableSync(
         join(tmpdir(), "decognito-wal-rehearsal-"),
@@ -370,7 +370,7 @@ describe("offline recovery preflight", () => {
       const inspect = (image: Uint8Array, point: CurrentRecoveryPoint) =>
         openRecoveryRehearsal(
           image,
-          8,
+          9,
           () => point,
           () => time,
         );

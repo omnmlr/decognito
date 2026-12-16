@@ -597,7 +597,7 @@ it("upgrades a v4 file without renaming, re-attributing, or invalidating a legac
       try {
         expect(
           upgraded.prepare("PRAGMA user_version").get()?.user_version,
-        ).toBe(8);
+        ).toBe(9);
         for (const tbl of ["posts", "replies"]) {
           expect(
             upgraded.prepare("SELECT author,anonymous FROM " + tbl).get(),

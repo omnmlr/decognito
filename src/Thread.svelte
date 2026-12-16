@@ -8,6 +8,7 @@
     ChevronDown,
     ChevronRight,
     Pencil,
+    Flag,
     Trash2,
     Reply as ReplyIcon,
   } from "@lucide/svelte";
@@ -21,11 +22,13 @@
     account,
     signin,
     changed,
+    report,
   }: {
     id: string;
     account: Account | null;
     signin: () => void;
     changed: () => void;
+    report: (reply: string) => void;
   } = $props();
   const editClock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
   const editDate = new Intl.DateTimeFormat(undefined, {
@@ -911,6 +914,16 @@
           >
             <ReplyIcon size={14} /> Reply
           </button>
+          {#if !item.canManage}
+            <button
+              class="text-button reply-report"
+              aria-label="Report reply"
+              title="Report reply"
+              onclick={() => report(item.id)}
+            >
+              <Flag size={14} />
+            </button>
+          {/if}
           {#if item.canManage}
             <div class="reply-owner">
               <button

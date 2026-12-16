@@ -84,15 +84,30 @@
   let accountMenu = $state<HTMLDetailsElement>();
   let authReturn = "/";
   let modal = $state<"compose" | "edit" | "delete" | "report" | null>(null);
+  type ReportSubject =
+    | { kind: "reply"; post: string; reply: string }
+    | { kind: "account"; username: string };
   let selectedPost = $state<Post | null>(null);
+  let selectedSubject = $state<ReportSubject | null>(null);
   let reportReason = $state("");
   let actionError = $state("");
   let modalVersion = 0;
   let pendingPetitions = $state(new Set<string>());
+  const reportPath = $derived(
+    selectedSubject?.kind === "reply"
+      ? `/posts/${selectedSubject.post}/replies/${selectedSubject.reply}/reports`
+      : selectedSubject?.kind === "account"
+        ? `/people/${selectedSubject.username}/reports`
+        : selectedPost
+          ? `/posts/${selectedPost.id}/reports`
+          : "",
+  );
   const petitionKey = $derived(
-    account && selectedPost && (modal === "delete" || modal === "report")
-      ? `${account.id}:${modal}:${selectedPost.id}`
-      : "",
+    account && modal === "report" && reportPath
+      ? `${account.id}:report:${reportPath}`
+      : account && modal === "delete" && selectedPost
+        ? `${account.id}:delete:${selectedPost.id}`
+        : "",
   );
   const actionBusy = $derived(pendingPetitions.has(petitionKey));
   let pendingPosts = $state(new Set<string>());
@@ -791,6 +806,7 @@
   function open(
     next: NonNullable<typeof modal> | "join" | "signin",
     post: Post | null = null,
+    subject: ReportSubject | null = null,
   ) {
     if (next === "join" || next === "signin") {
       if (!authMode)
@@ -801,6 +817,7 @@
     }
     const version = ++modalVersion;
     selectedPost = post;
+    selectedSubject = subject;
     modal = null;
     actionError = "";
     reportReason = "";
@@ -813,6 +830,7 @@
     modalVersion++;
     modal = null;
     selectedPost = null;
+    selectedSubject = null;
   }
 
   function closePetition() {
@@ -834,6 +852,10 @@
 
   function gate(next: "compose" | "report", post: Post | null = null) {
     open(account ? next : "signin", post);
+  }
+
+  function reportSubject(subject: ReportSubject) {
+    open(account ? "report" : "signin", null, subject);
   }
 
   function acceptAccount(next: Account) {
@@ -902,10 +924,12 @@
 
   async function petition(event: SubmitEvent) {
     event.preventDefault();
-    if (!petitionKey || actionBusy || !account || !selectedPost) return;
+    if (!petitionKey || actionBusy || !account) return;
     const key = petitionKey;
-    const post = selectedPost.id;
+    const post = selectedPost?.id;
+    const endpoint = reportPath;
     const deleting = modal === "delete";
+    if (deleting ? !post : !endpoint) return;
     const viewer = account.id;
     const session = sessionRevision;
     const version = modalVersion;
@@ -923,7 +947,7 @@
     try {
       if (deleting) await request(`/posts/${post}`, "DELETE");
       else
-        await request(`/posts/${post}/reports`, "POST", {
+        await request(endpoint, "POST", {
           reason: reportReason,
         });
       if (!sameViewer()) return;
@@ -940,7 +964,7 @@
       close();
       if (deleting && postId === post) navigate("/");
       announce(deleting ? "Discussion deleted." : "Report recorded.");
-      refresh++;
+      if (deleting || post) refresh++;
     } catch (cause) {
       if (stillOpen()) actionError = message(cause);
     } finally {
@@ -1700,6 +1724,18 @@
                   >
                     {profile.blocked ? "Unblock" : "Block"}
                   </button>
+                  {#if !profile.blocked}
+                    <button
+                      class="button subtle"
+                      onclick={() =>
+                        reportSubject({
+                          kind: "account",
+                          username: profile!.username,
+                        })}
+                    >
+                      Report account
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -1742,6 +1778,8 @@
                     id={thread.id}
                     {account}
                     signin={() => open("signin")}
+                    report={(reply) =>
+                      reportSubject({ kind: "reply", post: thread!.id, reply })}
                     changed={() => {
                       refresh++;
                     }}
@@ -2020,7 +2058,13 @@
   </Modal>
 {:else if modal === "delete" || modal === "report"}
   <Modal
-    title={modal === "delete" ? "Delete discussion?" : "Report discussion"}
+    title={modal === "delete"
+      ? "Delete discussion?"
+      : selectedSubject?.kind === "reply"
+        ? "Report reply"
+        : selectedSubject?.kind === "account"
+          ? "Report account"
+          : "Report discussion"}
     {close}
   >
     <form class="dialog-body stack" onsubmit={petition}>

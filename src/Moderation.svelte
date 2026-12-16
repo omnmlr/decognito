@@ -4,19 +4,28 @@
 
   type State = "pending" | "dismissed" | "removed";
   type Decision = "dismiss" | "remove" | "reopen" | "restrict";
+  type Queue = "discussions" | "subjects";
+  type Target = {
+    title: string;
+    body: string;
+    byline: string;
+    accountRestricted: boolean | null;
+  };
   type Report = {
     id: string;
+    kind: "discussion" | "reply" | "account";
     state: State;
     reason: string;
     createdAt: number;
-    post: {
-      id: string;
-      title: string;
-      body: string;
-      byline: string;
-      removed: boolean;
-      accountRestricted: boolean | null;
-    };
+    target: Target;
+    removed?: boolean;
+  };
+  type DiscussionReport = Omit<Report, "target" | "kind" | "removed"> & {
+    post: Target & { removed: boolean };
+  };
+  type SubjectReport = Omit<Report, "kind" | "removed" | "state"> & {
+    kind: "reply" | "account";
+    state: "pending" | "dismissed";
   };
   type AuditEntry = {
     id: number;
@@ -52,7 +61,7 @@
     "restrict-account": "Account restricted",
     "reinstate-account": "Account reinstated",
     "pause-registration": "Registration paused",
-    "reopen-registration": "Registration reopened",
+    "resume-registration": "Registration reopened",
   };
   const stateLabel: Record<State, string> = {
     pending: "Pending",
@@ -70,6 +79,7 @@
   let busy = $state(false);
   let notice = $state("");
   let error = $state("");
+  let queue = $state<Queue>("discussions");
   let reports = $state<Report[]>([]);
   let cursor = $state<string | null>(null);
   let registrationPaused = $state<boolean | null>(null);
@@ -83,6 +93,7 @@
   let active: AbortController | undefined;
 
   function clear() {
+    queue = "discussions";
     reports = [];
     cursor = null;
     registrationPaused = null;
@@ -171,13 +182,42 @@
 
   async function fetchReports(signal: AbortSignal, before?: string) {
     const query = before ? `?before=${encodeURIComponent(before)}` : "";
-    const result = await admin<{ reports: Report[]; next: string | null }>(
-      `/reports${query}`,
-      signal,
-    );
+    let rows: Report[];
+    let next: string | null;
+    if (queue === "discussions") {
+      const result = await admin<{
+        reports: DiscussionReport[];
+        next: string | null;
+      }>(`/reports${query}`, signal);
+      rows = result.reports.map(({ post, ...report }) => ({
+        ...report,
+        kind: "discussion",
+        target: post,
+        removed: post.removed,
+      }));
+      next = result.next;
+    } else {
+      const result = await admin<{
+        reports: SubjectReport[];
+        next: string | null;
+      }>(`/subject-reports${query}`, signal);
+      rows = result.reports;
+      next = result.next;
+    }
     if (signal.aborted) return;
-    reports = before ? [...reports, ...result.reports] : result.reports;
-    cursor = result.next;
+    reports = before ? [...reports, ...rows] : rows;
+    cursor = next;
+  }
+
+  function selectQueue(value: Queue) {
+    if (value === queue || busy) return;
+    void run(async (signal) => {
+      closeForms();
+      reports = [];
+      cursor = null;
+      queue = value;
+      await fetchReports(signal);
+    }, "Couldn’t load this report queue. Try refreshing.");
   }
 
   async function fetchControls(signal: AbortSignal) {
@@ -279,12 +319,22 @@
 
   function decisions(report: Report): Decision[] {
     const options: Decision[] =
-      report.state === "pending" ? ["dismiss", "remove"] : ["reopen"];
-    if (report.post.accountRestricted === false) options.push("restrict");
+      report.state === "pending" ? ["dismiss"] : ["reopen"];
+    if (report.kind === "discussion" && report.state === "pending")
+      options.push("remove");
+    if (
+      report.target.accountRestricted === false &&
+      report.target.byline !== "nobody"
+    )
+      options.push("restrict");
     return options;
   }
 
-  function submitDecision(event: SubmitEvent, id: string, action: Decision) {
+  function submitDecision(
+    event: SubmitEvent,
+    report: Report,
+    action: Decision,
+  ) {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const secret = takeSecret(form);
@@ -294,7 +344,7 @@
       return;
     }
     void run(async (signal) => {
-      const endpoint = `/reports/${encodeURIComponent(id)}`;
+      const endpoint = `${report.kind === "discussion" ? "/reports" : "/subject-reports"}/${encodeURIComponent(report.id)}`;
       if (action === "restrict")
         await admin(`${endpoint}/restrict-account`, signal, "POST", {
           reason,
@@ -551,7 +601,7 @@
   {:else}
     <section aria-labelledby="reports-heading">
       <div class="heading">
-        <h2 id="reports-heading">Discussion reports</h2>
+        <h2 id="reports-heading">Reports</h2>
         <button
           class="button subtle"
           type="button"
@@ -561,6 +611,32 @@
           Refresh
         </button>
       </div>
+      <div class="button-row" role="group" aria-label="Report queue">
+        <button
+          class="button subtle"
+          type="button"
+          disabled={busy}
+          aria-pressed={queue === "discussions"}
+          onclick={() => selectQueue("discussions")}
+        >
+          Discussions
+        </button>
+        <button
+          class="button subtle"
+          type="button"
+          disabled={busy}
+          aria-pressed={queue === "subjects"}
+          onclick={() => selectQueue("subjects")}
+        >
+          Replies and accounts
+        </button>
+      </div>
+      {#if queue === "subjects"}
+        <p class="muted">
+          Review a reply or public profile. This queue does not remove replies
+          or reveal anonymous authors.
+        </p>
+      {/if}
       {#if reports.length === 0}
         <p class="muted">
           {busy
@@ -573,16 +649,19 @@
       {#each reports as report (report.id)}
         <article class="report">
           <p class="muted">
-            {stateLabel[report.state]} · {clock.format(report.createdAt)}
+            {#if report.kind !== "discussion"}{report.kind === "reply"
+                ? "Reply report"
+                : "Account report"} ·
+            {/if}{stateLabel[report.state]} · {clock.format(report.createdAt)}
           </p>
-          <h3 dir="auto">{report.post.title}</h3>
-          <p class="muted" dir="auto">@{report.post.byline}</p>
-          <p class="body" dir="auto">{report.post.body}</p>
+          <h3 dir="auto">{report.target.title}</h3>
+          <p class="muted" dir="auto">@{report.target.byline}</p>
+          <p class="body" dir="auto">{report.target.body}</p>
           <p>
             <strong>Reported reason:</strong>
             <span dir="auto">{report.reason}</span>
           </p>
-          {#if report.post.removed}<p class="muted">
+          {#if report.removed}<p class="muted">
               This discussion is hidden.
             </p>{/if}
           {#if selected?.id === report.id}
@@ -599,7 +678,7 @@
               "mod-decision",
               decisionLabel[action],
               details,
-              (event) => submitDecision(event, report.id, action),
+              (event) => submitDecision(event, report, action),
               action === "remove" || action === "restrict",
             )}
           {:else}
