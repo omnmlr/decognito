@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-const origin = "http://localhost:3103";
+const origin = "http://localhost:3104";
+test.use({ baseURL: origin });
+
 async function register(request: APIRequestContext, handle: string) {
   const result = await request.post("/api/v1/auth/register", {
     headers: { Origin: origin },

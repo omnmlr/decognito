@@ -1813,20 +1813,27 @@
           <section class="panel stack prose">
             {#if path === "/privacy"}
               <p>
-                This is a development instance. Your username, bio, posts and
-                replies are public. Other people may save or share copies.
+                Your username, optional bio and named activity are public. If
+                this instance offers anonymous publishing, the shared anonymous
+                byline does not link to your public profile. The service still
+                links the contribution to your account for ownership, blocks and
+                review. Timing, writing style and public copies can still
+                identify you.
               </p>
               <p>
-                Your saved posts, interests, blocks and individual votes stay
-                private from other users. The service stores these, along with
-                password hashes and session records. A service or hosting
-                operator can see connection metadata and public content.
+                Your individual votes, saved posts, interests, blocks and
+                reports aren’t visible to other users. The service stores them
+                with password hashes and session records. How you connect may
+                also be visible to the operator and hosting providers.
               </p>
               <p>
-                We don’t ask for contact details. Delete your identity in
-                Settings to remove your profile and posts. The username stays
-                retired.
+                We don’t ask for an email address or phone number. Delete your
+                identity in Settings to remove your profile and content from
+                Decognito. Your username stays retired. Replies may leave a
+                blank place in the thread; others’ copies and backups are
+                separate.
               </p>
+              <p>Private messaging is not available on this instance.</p>
             {:else if path === "/rules"}
               <p>
                 Decognito is intended for adults 18 and over. Speak for yourself
@@ -1834,12 +1841,14 @@
               </p>
               <p>
                 Serious harassment, credible threats, fraud, exploitation and
-                spam can be reported from a post’s menu. Blocking and muting are
-                available to anyone with an identity.
+                spam can be reported from the relevant post, reply or profile
+                menu. Only submit the context needed to explain the problem.
+                Blocking and muting are available to anyone with an identity.
               </p>
               <p>
-                This preview is for testing. Release terms and review procedures
-                are still in development.
+                A report is not a penalty. A moderator reviews it before taking
+                action. The public appeal and private contact details will be
+                published before registration opens for the beta.
               </p>
             {:else if path === "/terms"}
               <p>
