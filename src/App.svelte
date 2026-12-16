@@ -1284,7 +1284,7 @@
   {/if}
 {/snippet}
 
-{#snippet filters()}
+{#snippet filters(explainFeed = false)}
   {#if filtersOpen}
     <div class="filter-panel" onchange={rememberLatestFilters}>
       <label>
@@ -1308,6 +1308,17 @@
           </option><option value="popular">Most votes</option>
         </select>
       </label>
+      {#if explainFeed}
+        <details class="feed-ranking-help">
+          <summary>How your feed works</summary>
+          <p>
+            By default, World and Interests rank recent discussions using age
+            and votes. Interests also gives a boost to channels you choose to
+            follow. Your browsing history is not used to rank discussions.
+            Latest puts new posts first.
+          </p>
+        </details>
+      {/if}
     </div>
   {/if}
 {/snippet}
@@ -1451,7 +1462,7 @@
               </a>
             </div>
           </div>
-          {@render filters()}
+          {@render filters(true)}
         {:else if discover && feedOn}
           <div class="page-heading discovery-heading">
             <div>
@@ -2034,6 +2045,21 @@
 {/if}
 
 <style>
+  .feed-ranking-help {
+    flex: 0 0 100%;
+    min-width: 0;
+    font-size: 14px;
+  }
+  .feed-ranking-help summary {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-block: 11px;
+    cursor: pointer;
+  }
+  .feed-ranking-help p {
+    margin: 0 0 6px;
+    color: var(--muted);
+  }
   :global(.byline-choice) {
     border: 0;
     padding: 0;
