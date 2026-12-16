@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Context } from "hono";
 import { sessions, type Viewer } from "./auth.ts";
+import { approvedOlmEnvelope } from "./olm-admission.ts";
 
 // Public encryption identity, not key material used to decrypt.
 export type MessageDevice = Readonly<{
@@ -243,6 +244,14 @@ export function createMessageConsent(db: DatabaseSync, options: Options) {
     );
   }
 
+  // A validated copy of the SDK result, not a client-supplied address or
+  // the original request bytes. Requires separate, atomic relay admission.
+  function admitOlmBatch(c: Context, id: string, batch: unknown) {
+    const match = lookup(c, id);
+    if (!match?.entry.accepted) return undefined;
+    return approvedOlmEnvelope(batch, match.own.device, match.other.device);
+  }
+
   // A future block mutation must invoke this in the sole writer's committed
   // lifecycle even if nobody accesses the conversation before an unblock.
   // This is for trusted app code, never the public request surface.
@@ -255,5 +264,5 @@ export function createMessageConsent(db: DatabaseSync, options: Options) {
         entries.delete(id);
   }
 
-  return { request, accept, withdraw, permits, invalidatePair };
+  return { request, accept, withdraw, permits, admitOlmBatch, invalidatePair };
 }

@@ -32,6 +32,21 @@ If the Playwright CDN is unavailable and a trusted local Chromium is installed, 
 
 One machine and one Chromium build with isolated browser profiles are not two physical devices or a cross-engine compatibility result. Login to Matrix is not login to Decognito; a browser decrypting an event is not a durable, verified-device delivery acknowledgment. The standard runs use temporary stores and do not test persistence through restart. See the separate cold-restart test below.
 
+## Private Node consent and Olm rehearsal
+
+Run from the repository root with the root packages and the lab's locked npm and Synapse dependencies installed as above. A browser download is **not** needed for this rehearsal:
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node --no-use-env-proxy --disable-warning=ExperimentalWarning labs/matrix-two-identity/src/run-consent-olm.mjs --private-loopback
+```
+
+Use `SYNAPSE_PYTHON` only to select another trusted local environment installed from the same hash-locked Python requirements. The command disables Node's environment proxy and does not pass ambient proxy or authentication variables to Synapse. Do not supply real accounts or reuse the lab directory as durable storage. The command makes an isolated private Synapse relay on loopback using the existing setup, with separately signed-in synthetic Matrix devices and disposable Node/WASM crypto stores. It cleans up and waits for the relay to exit before emitting the single sanitized JSON result. An uncatchable process or OS crash can prevent cleanup; do not share private scratch contents.
+
+The harness also registers two accounts through the actual Decognito handler against an in-memory database, ends the auto-registration sessions, and starts two independent password sessions. It uses those cookies through an in-process Hono context and a fixture-only enrollment map of exact device public pins. The unmounted Decognito consent boundary denies a real Olm SDK batch while consent is pending, denies a copy with a mismatched device after acceptance, and permits exactly one encrypted request after the recipient agrees. The receiving SDK decrypts the exact marker and observes the expected sender public Curve25519 key. The harness then verifies that a withdrawal and, after fresh acceptance, the peer's ordinary Decognito logout each prevent another submission. No wire request is sent in those denied cases. The tracking room is private and non-federated, and is used to make the stock SDK track the other device, not as a Decognito chat room.
+
+This evidence joins real Node/Synapse encryption and delivery with actual Decognito registration, login, logout and an unmounted consent check. The harness creates the enrollment pairing itself and can address its disposable relay directly; it is **not** a trusted enrollment broker, a relay that enforces Decognito session revocation, a browser/SAS verification run, or independently authenticated/durable delivery. It says nothing about retries, local history, retention, member abuse tools, or public messaging readiness. The relay still learns envelope metadata. Do not mount this harness or point it at an external relay.
+
 ## Reconnect smoke test
 
 With the same dependencies installed and from this directory, run:
