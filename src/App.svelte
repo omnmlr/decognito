@@ -19,6 +19,7 @@
   import Avatar from "./Avatar.svelte";
   import Modal from "./Modal.svelte";
   import LazyPanel from "./LazyPanel.svelte";
+  import LocalChatPrivacy from "./LocalChatPrivacy.svelte";
   import DiscoveryFeedback from "./DiscoveryFeedback.svelte";
   import { mobileNavigation } from "./mobile-navigation";
   import PostCard from "./PostCard.svelte";
@@ -142,7 +143,13 @@
   const homeFeed = $derived((home && Boolean(account)) || publicFeed);
   const discover = $derived(path === "/discover");
   const saved = $derived(path === "/saved");
-  const messages = $derived(path === "/messages" || (!feedOn && home));
+  const chatRoute = $derived(
+    path.match(/^\/messages\/([0-9a-f-]{36})$/u)?.[1] ?? "",
+  );
+  const messages = $derived(
+    path === "/messages" || Boolean(chatRoute) || (!feedOn && home),
+  );
+  let activeChat = $state(false);
   const settings = $derived(path === "/settings");
   const info = $derived(
     path === "/about" ||
@@ -545,6 +552,7 @@
       sort = "";
       filtersOpen = false;
     }
+    if (!nextPath.startsWith("/messages/")) activeChat = false;
     path = nextPath;
     query = new URLSearchParams(location.search).get("q") ?? "";
     searchValue = query;
@@ -1428,7 +1436,13 @@
       class="product-content"
       class:with-discovery={homeFeed && feedOn && posts.length > 0}
     >
-      <main id="main" class="main-column" tabindex="-1">
+      <main
+        id="main"
+        class="main-column"
+        class:chats-page={messages}
+        class:active-chat={messages && activeChat}
+        tabindex="-1"
+      >
         {#if demo}<p class="eyebrow demo-note">Fictional preview data</p>{/if}
         {#if homeFeed && feedOn}
           {#if showWelcome}
@@ -1550,20 +1564,38 @@
           <div class="page-heading discovery-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Chats</h1></div>
           </div>
-          <div class="discovery-notice">
-            <h2>Private messaging is in development</h2>
-            <p>
-              Matchmaking isn’t available yet.
-              {feedOn
-                ? "You can look up a public profile by username."
-                : "Your public feed is off."}
-            </p>
-            {#if feedOn}<a href="/discover" class="button primary">
-                Find a friend
-              </a>{:else}<a href="/settings" class="button subtle">
-                Settings
-              </a>{/if}
-          </div>
+          {#if account && !demo}
+            {@const chatAccount = account.id}
+            {#key chatAccount}
+              <LazyPanel
+                load={() => import("./PrivateChats.svelte")}
+                label="chats"
+              >
+                {#snippet children({ default: PrivateChats })}
+                  <PrivateChats
+                    accountId={chatAccount}
+                    chatId={chatRoute}
+                    {feedOn}
+                    {navigate}
+                    activeChange={(active) => (activeChat = active)}
+                    reportAccount={(username) =>
+                      reportSubject({ kind: "account", username })}
+                  />
+                {/snippet}
+              </LazyPanel>
+            {/key}
+          {:else}
+            <div class="discovery-notice">
+              <h2>Private messaging is in development</h2>
+              <p>Matchmaking isn’t available yet.</p>
+              {#if feedOn}
+                <a href="/discover" class="button primary">Find a friend</a>
+              {:else}
+                <a href="/settings" class="button subtle">Settings</a>
+              {/if}
+            </div>
+          {/if}
+          <LocalChatPrivacy />
         {:else if settings}
           <div class="page-heading settings-heading">
             <div><h1 tabindex="-1" bind:this={mainHeading}>Settings</h1></div>
@@ -2039,9 +2071,11 @@
       {/if}
     </div>
     <footer class="product-footer">{@render policyLinks()}</footer>
-    <nav class="bottom-navigation" aria-label="Primary" use:mobileNavigation>
-      {@render navigation()}
-    </nav>
+    {#if !(messages && activeChat)}
+      <nav class="bottom-navigation" aria-label="Primary" use:mobileNavigation>
+        {@render navigation()}
+      </nav>
+    {/if}
   </div>
 {/if}
 
@@ -2110,6 +2144,18 @@
 {/if}
 
 <style>
+  .chats-page:has(:global(.chats)) {
+    max-width: 940px;
+  }
+  @media (max-width: 799px) {
+    .active-chat > .page-heading {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+  }
   .feed-ranking-help {
     flex: 0 0 100%;
     min-width: 0;
