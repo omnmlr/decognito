@@ -47,6 +47,20 @@ The harness also registers two accounts through the actual Decognito handler aga
 
 This evidence joins real Node/Synapse encryption and delivery with actual Decognito registration, login, logout and an unmounted consent check. The harness creates the enrollment pairing itself and can address its disposable relay directly; it is **not** a trusted enrollment broker, a relay that enforces Decognito session revocation, a browser/SAS verification run, or independently authenticated/durable delivery. It says nothing about retries, local history, retention, member abuse tools, or public messaging readiness. The relay still learns envelope metadata. Do not mount this harness or point it at an external relay.
 
+## Private account-enrollment and revocation rehearsal
+
+Use the same locked Synapse environment and root dependencies as the Node consent rehearsal. This is separate from the encryption and browser runs:
+
+```sh
+node --no-use-env-proxy --disable-warning=ExperimentalWarning labs/matrix-two-identity/src/run-account-enrollment.mjs --private-loopback
+```
+
+This runs a second disposable, loopback-only Synapse 1.167.0 instance with one exclusive random-handle namespace, no ordinary registration or password login, and no operational user accounts. It exercises the version-pinned legacy application-service login with registration `inhibit_login: true`, and exact-device appservice deletion without server-admin credentials or access to the device's bearer. Those operations pass under one configuration; the newer `msc4190_device_management` flag is **not** enabled, since it disables this legacy login path on the pinned version. See [Synapse's login implementation](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/rest/client/login.py), [the exact-device endpoint](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/rest/client/devices.py), and [Matrix application-service device management](https://spec.matrix.org/v1.17/application-service-api/#device-management).
+
+The unmounted broker proves current Decognito session and fresh password, obtains an opaque account/device pair, and checks the provider's authenticated response for that exact non-guest pair. It refuses a second concurrently live app session from replacing the first device. After actual logout, a sweep removes the exact provider device; a fresh valid enrollment receives an unrelated opaque pair. Separate directly-issued provider credentials in the same fixture verify exact-device deletion makes the specific bearer fail, and that a different account's credential still worked after the first account logged out. The broker does not return any provider credential to its callers or offer a send/SDK proxy.
+
+**Not a production authorization or recovery contract.** The association is process-local, checks identity and session rather than browser cryptographic keys, and is not wired to logout, block, browser reauthentication, or background delivery. A failed response can leave uncertain provider state; best-effort deletion does not allow re-enrollment for a quarantined slot and does not prove cancellation of a late provider request. A deployed lifecycle needs durable ownership/reconciliation, shared login work admission, bounded risk on process loss, and explicit expiry for encrypted messages and key traffic. The rehearsal does not exercise browser signup, SAS, server-side inbox expiry, retention, or history recovery. No probe opens an external listener or stores user data.
+
 ## Reconnect smoke test
 
 With the same dependencies installed and from this directory, run:
