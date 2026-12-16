@@ -26,10 +26,25 @@ and set your own boundaries with block, mute, and report.
 - **Make it yours.** Choose dark, light, or system appearance, change settings,
   or delete your account.
 
-**Public beta status:** No public beta URL has been announced. Hosted registration
-and anonymous publishing are separate opt-ins, off by default. Private messaging
-and Match are not enabled for public use. The
-[messaging research](labs/matrix-two-identity/README.md) does not establish live chat or its protections in the public application.
+**Public beta status:** Decognito isn’t deployed. Public registration remains
+closed. Hosted registration and anonymous publishing are separate opt-ins, off by
+default. Private messaging and Match are not available for public use.
+
+## Encrypted chats: local preview
+
+The opt-in preview lets two Decognito identities send a message request, verify
+their devices with a shared Matrix verification code, and exchange end-to-end
+encrypted text. This is part of the real app, but it’s disabled by default and
+only tested on loopback. It isn’t a deployment-ready messaging service.
+
+An offline device can receive pending ciphertext when it reconnects before
+expiry. Readable message history stays in the receiving browser profile, where
+someone with access to that profile may be able to read it. **Chats** can clear
+local copies even after sign-out; this doesn’t erase copies on another device.
+**Queued** means the relay accepted a message, not that anyone received or read it.
+
+[What was tested](docs/engineering/private-messaging-browser-evidence.md) ·
+[Local rehearsal and operator notes](docs/handoffs/private-messaging-preview.md)
 
 ## See the app
 
@@ -103,7 +118,7 @@ reproducible bugs, focused changes, or feature proposals. The
 [project guide](AGENTS.md) explains the build, verification commands and
 repository boundaries. Useful areas for future work include device validation,
 narrowly scoped moderation improvements, and further independent review of
-[private messaging](labs/matrix-two-identity/README.md) and [Match](docs/algorithms.md#match-research-is-not-the-public-feed).
+[private messaging](docs/engineering/private-messaging-browser-evidence.md) and [Match](docs/algorithms.md#match-research-is-not-the-public-feed).
 
 [Product](docs/product.md) · [Security and release checks](docs/security.md) ·
 [API contract](docs/openapi.yaml) · [Brand and font notices](public/brand/README.md) ·

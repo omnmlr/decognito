@@ -38,6 +38,10 @@ import {
   isModerationRegistrationPaused,
   isModerationRestricted,
 } from "./moderation-policy.ts";
+import {
+  createPrivateMessages,
+  type PrivateMessagesSettings,
+} from "./private-messages.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
 import { profileScoreHidden, setProfileScoreHidden } from "./profile-score.ts";
 import {
@@ -143,6 +147,7 @@ export function createApp(
     opportunityFeedPreview?: boolean;
     stableOpportunityPreview?: boolean;
     moderationSecretSha256?: string | undefined;
+    privateMessagesPreview?: PrivateMessagesSettings | undefined;
   } = {},
 ) {
   const app = new Hono<{
@@ -268,6 +273,19 @@ export function createApp(
       .then((result) => ({ ...result, credential }));
   }
 
+  if (options.privateMessagesPreview && (!localEnrollment || hasDemoData()))
+    throw new Error(
+      "Private messaging preview needs a loopback origin and non-demo storage.",
+    );
+  const privateMessages = options.privateMessagesPreview
+    ? createPrivateMessages(db, options.privateMessagesPreview, now, {
+        requireViewer,
+        verifyCurrent,
+        currentPassword: (viewer) => activeCredential(viewer.id)?.password,
+        limited,
+      })
+    : undefined;
+
   function target(c: Context, viewer: Viewer, allowBlocked: boolean) {
     const handle = parse(username, c.req.param("username"));
     const result = row<{ id: string; username: string }>(
@@ -347,6 +365,9 @@ export function createApp(
       createModeration(db, origin, options.moderationSecretSha256, now, limits),
     );
   }
+
+  if (privateMessages) app.route("/private/messages", privateMessages.app);
+  else app.get("/private/messages/status", (c) => c.json({ enabled: false }));
 
   app.get("/status", (c) =>
     c.json({
@@ -690,6 +711,7 @@ export function createApp(
         db.prepare(
           "DELETE FROM friends WHERE (owner = ?1 AND target = ?2) OR (owner = ?2 AND target = ?1)",
         ).run(viewer.id, match.id);
+        privateMessages?.invalidatePair(viewer.id, match.id);
       } else
         db.prepare("DELETE FROM blocks WHERE owner = ? AND target = ?").run(
           viewer.id,
@@ -1089,5 +1111,7 @@ export function createApp(
     }),
   );
 
-  return app;
+  return Object.assign(app, {
+    closePrivateMessages: () => privateMessages?.close(),
+  });
 }

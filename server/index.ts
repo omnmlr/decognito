@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
+import { dirname, isAbsolute } from "node:path";
 import { getRequestListener } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
@@ -101,6 +102,58 @@ if (!development) {
     );
 }
 
+// An explicitly isolated local integration preview only. Public activation
+// stays unavailable; configuring any other relay/port does not enable it.
+const localPrivate = process.env.DECOGNITO_PRIVATE_MESSAGES_PREVIEW === "1";
+function privateSettings() {
+  if (!localPrivate) return;
+  if (
+    !local ||
+    host !== "127.0.0.1" ||
+    (origin.hostname !== "127.0.0.1" && origin.hostname !== "localhost")
+  )
+    throw new Error(
+      "Private messaging preview is restricted to local loopback.",
+    );
+  const path = process.env.DECOGNITO_PRIVATE_MESSAGES_DB;
+  const secret = process.env.DECOGNITO_PRIVATE_MATRIX_APPSERVICE_TOKEN_FILE;
+  const relay = process.env.DECOGNITO_PRIVATE_MATRIX_ORIGIN;
+  const serverName = process.env.DECOGNITO_PRIVATE_MATRIX_SERVER;
+  if (
+    !path ||
+    !isAbsolute(path) ||
+    !secret ||
+    !isAbsolute(secret) ||
+    !relay ||
+    !serverName
+  )
+    throw new Error(
+      "Configure isolated private messaging preview files and relay.",
+    );
+  const parent = lstatSync(dirname(path));
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (
+    !parent.isDirectory() ||
+    (parent.mode & 0o077) !== 0 ||
+    (existing && (!existing.isFile() || (existing.mode & 0o077) !== 0))
+  )
+    throw new Error(
+      "Private messaging storage needs a private directory and private regular file.",
+    );
+  const info = lstatSync(secret);
+  if (!info.isFile() || info.size > 68 || (info.mode & 0o077) !== 0)
+    throw new Error(
+      "Private Matrix credential must be a private regular file.",
+    );
+  return {
+    path,
+    origin: new URL(relay),
+    serverName,
+    appserviceBearer: readFileSync(secret, "utf8").trim(),
+  };
+}
+const privateMessagesPreview = privateSettings();
+
 function makeHttpApp(api: ReturnType<typeof createApp>) {
   const app = new Hono<{ Bindings: NetworkBindings }>();
 
@@ -122,7 +175,7 @@ function makeHttpApp(api: ReturnType<typeof createApp>) {
     );
     headers.set(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+      `default-src 'none'; script-src 'self'${localPrivate ? " 'wasm-unsafe-eval'" : ""}; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'`,
     );
     if (!local) headers.set("Strict-Transport-Security", "max-age=31536000");
   });
@@ -190,6 +243,7 @@ server.listen(port, host, () => {
       throw new Error("Expected a bound TCP listener.");
     db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
     const api = createApp(db, origin.origin, Date.now, breached, {
+      privateMessagesPreview,
       anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
       betaPublicRegistration: process.env.DECOGNITO_BETA_REGISTRATION === "1",
       betaAnonymousPublishing: process.env.DECOGNITO_BETA_ANONYMOUS === "1",
@@ -204,7 +258,10 @@ server.listen(port, host, () => {
     const drain = attachReleaseDrain(
       server,
       getRequestListener(app.fetch, { hostname: host }),
-      () => storage.close(),
+      () => {
+        api.closePrivateMessages();
+        storage.close();
+      },
     );
     process.on("SIGTERM", drain);
     process.on("SIGINT", drain);
