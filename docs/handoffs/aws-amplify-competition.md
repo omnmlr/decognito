@@ -59,4 +59,27 @@ The [launcher](../../server/index.ts) serves `Disallow: /` in robots.txt and set
 3. Link the public GitHub application and runnable README under an OSI-approved license ([AGPL-3.0](https://opensource.org/license/agpl-3.0) for this code; confirm separate asset rights). Choose one permitted category with its matching tag. Publish a Builder Center article of at least 500 words with links to the app, repository and video, the actual running cost, category, problem, build, insight, a useful tip and lessons for next time.
 4. Make the demo shorter than three minutes. Mention the competition aloud and start its description with `#AWSAmplifyCompetition`. Use permitted material and a public YouTube, Vimeo, Facebook Video or Youku link. A private rehearsal is not a submission.
 
-No account configuration, skill-use proof, public URL, hosting trial, cost approval or organizer confirmation is implied by this note.
+The December 12 assessment did not include account configuration, skill use, a public URL, a hosting trial, expense approval or an organizer ruling.
+
+## December 16: installed the Amplify skill and checked the build target
+
+AWS CLI 2.44.0 ran from an isolated local installation after verification
+against AWS's published signing key. The official command
+`aws agent-toolkit add-skill --skill-name aws-amplify --agent codex`
+reported installing Amplify skill v3. The installed skill file SHA-256 was
+`14ff3d0279a0b3cd783ef6f13881cd97fbfe05a9ff7fe2bf0679a6974cfff551`.
+
+The installed skill's framework, routing and access-control guides were used
+to check packaging. The built browser assets call the relative `/api/v1`
+endpoint. The Vite bundle alone had no Amplify compute manifest or Hono
+service, and the skill confirms that a static rewrite does not forward the
+external API or add headers. We rejected static-only deployment rather than
+turning a working local app into a broken preview. The skill also documents
+a Node adapter that can package a separate relay with `--route /api` and
+`--static-dir dist`. It has not been validated for this app. An Amplify
+access gate protects the frontend environment, not a separate Hono origin;
+the origin needs a separately authenticated, reviewed HTTPS boundary.
+
+This records genuine local skill installation and use in a build decision,
+not competition verification or a cloud deployment. No account operation,
+deployment URL, billing, organizer ruling or submission has been observed.

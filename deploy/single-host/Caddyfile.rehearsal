@@ -1,0 +1,23 @@
+# This profile is reachable only over an explicitly authorized local tunnel.
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+
+	log default {
+		exclude http.log.access http.log.error
+	}
+}
+
+https://decognito-rehearsal.test:3443 {
+	bind 127.0.0.1
+	tls internal
+
+	reverse_proxy 127.0.0.1:3000 {
+		header_up -Forwarded
+		header_up X-Decognito-Proxy-Token {file./run/credentials/caddy.service/proxy-token}
+		header_up X-Decognito-Client-IP {remote_host}
+		header_down -X-Decognito-Proxy-Token
+		header_down -X-Decognito-Client-IP
+	}
+}

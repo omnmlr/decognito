@@ -1,0 +1,34 @@
+[Unit]
+Description=Decognito single-writer application
+After=network.target
+
+[Service]
+Type=simple
+User=decognito
+Group=decognito
+WorkingDirectory=/opt/decognito/current
+EnvironmentFile=/etc/decognito/application.env
+LoadCredential=proxy-token:/etc/decognito/proxy-token
+# Explicit exec overrides keep the listener and data placement fixed.
+ExecStart=/usr/bin/env HOST=127.0.0.1 PORT=3000 DECOGNITO_DEV=0 DECOGNITO_DB=/var/lib/decognito/decognito.sqlite DECOGNITO_PROXY_TOKEN_FILE=%d/proxy-token /usr/bin/node --disable-warning=ExperimentalWarning server/index.ts
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+StateDirectory=decognito
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

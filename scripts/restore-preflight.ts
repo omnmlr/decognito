@@ -86,7 +86,7 @@ export function openRecoveryRehearsal(
     // Retirement preserves the identity row, so a foreign key alone cannot
     // detect a profile preference that should have been removed.
     if (
-      reviewedSchemaVersion === 7 &&
+      reviewedSchemaVersion >= 7 &&
       stage
         .prepare(
           "SELECT 1 FROM hidden_profile_scores h JOIN identities u ON u.id = h.identity_id WHERE u.deleted_at IS NOT NULL LIMIT 1",
@@ -94,6 +94,16 @@ export function openRecoveryRehearsal(
         .get()
     )
       throw new Error("Snapshot retains a retired profile preference.");
+
+    if (
+      reviewedSchemaVersion >= 8 &&
+      stage
+        .prepare(
+          "SELECT 1 FROM moderation_restricted_identities m JOIN identities i ON i.id=m.identity_id WHERE i.deleted_at IS NOT NULL LIMIT 1",
+        )
+        .get()
+    )
+      throw new Error("Snapshot retains a retired moderation restriction.");
 
     // FTS5 stores external-content indexes. A rank of 1 checks their agreement
     // with the underlying rows, not just the integrity of each index in isolation.

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { postNotModerated } from "./moderation-policy.ts";
 
 // Used in the same projection for direct profile reads and people discovery.
 // Only the explicit display value crosses the API boundary. Per-post scores
@@ -8,7 +9,7 @@ export const profileDisplayScore = `
     SELECT 1 FROM hidden_profile_scores h WHERE h.identity_id = u.id
   ) THEN NULL ELSE MAX(1, COALESCE((
     SELECT SUM(v.value) FROM posts p JOIN votes v ON v.post = p.id
-    WHERE p.author = u.id AND p.anonymous = 0
+    WHERE p.author = u.id AND p.anonymous = 0 AND ${postNotModerated}
   ), 0)) END
 `;
 

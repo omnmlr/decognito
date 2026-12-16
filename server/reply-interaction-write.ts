@@ -33,6 +33,11 @@ export function replyInteractionWrite(
         return c.json({ error: "Invalid reply interaction." }, 400);
       case "sign-in":
         return c.json({ error: "Sign in to do that." }, 401);
+      case "restricted":
+        return c.json(
+          { error: "Public participation is restricted for this identity." },
+          403,
+        );
       case "unavailable":
         return c.json({ error: "That reply is unavailable." }, 404);
       case "self-vote":

@@ -8,6 +8,12 @@ import { createApp, type NetworkBindings } from "./app.ts";
 import { openDatabase } from "./db.ts";
 import { attachReleaseDrain } from "./release-drain.ts";
 import { isLocalPreviewOrigin } from "./preview-origin.ts";
+import {
+  admittedProxyClient,
+  proxyClientHeader,
+  proxyTokenHeader,
+  readSingleProxyToken,
+} from "./trusted-proxy.ts";
 
 const portSetting = (process.env.PORT ?? "3000").trim();
 const port = Number(portSetting);
@@ -34,6 +40,28 @@ if (local && !["localhost", "127.0.0.1", "::1"].includes(host)) {
   throw new Error("Use a loopback bind for local HTTP.");
 }
 process.umask(0o077);
+const proxyTokenFile = process.env.DECOGNITO_PROXY_TOKEN_FILE;
+if (
+  proxyTokenFile !== undefined &&
+  (!proxyTokenFile || local || host !== "127.0.0.1")
+)
+  throw new Error(
+    "The single TLS proxy requires a configured HTTPS origin and HOST=127.0.0.1.",
+  );
+const proxyToken =
+  proxyTokenFile === undefined
+    ? undefined
+    : readSingleProxyToken(proxyTokenFile);
+if (
+  !local &&
+  !proxyToken &&
+  (process.env.DECOGNITO_BETA_REGISTRATION === "1" ||
+    process.env.DECOGNITO_BETA_ANONYMOUS === "1" ||
+    process.env.DECOGNITO_MODERATION_SECRET_SHA256 !== undefined)
+)
+  throw new Error(
+    "Hosted beta writes and moderation need the authenticated TLS proxy.",
+  );
 
 const blocklist = process.env.DECOGNITO_PASSWORD_BLOCKLIST;
 let breached: Set<string> | undefined;
@@ -100,8 +128,21 @@ function makeHttpApp(api: ReturnType<typeof createApp>) {
   });
 
   app.all("/api/*", (c) => {
-    // Socket address only. Forwarding headers are untrusted until deployed behind an explicit proxy boundary.
-    return api.fetch(c.req.raw, c.env);
+    if (!proxyToken) return api.fetch(c.req.raw, c.env);
+    const client = admittedProxyClient(
+      c.req.raw.headers,
+      c.env?.incoming?.socket?.remoteAddress,
+      proxyToken,
+    );
+    if (!client) return c.json({ error: "Request not admitted." }, 403);
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete(proxyTokenHeader);
+    headers.delete(proxyClientHeader);
+    // API rate-limit keys receive only the validated address from this boundary.
+    return api.fetch(new Request(c.req.raw, { headers }), {
+      ...c.env,
+      incoming: { socket: { remoteAddress: client } },
+    });
   });
   app.use("*", (c, next) =>
     c.req.path.startsWith("/api/") ? next() : compress()(c, next),
@@ -150,7 +191,10 @@ server.listen(port, host, () => {
     db = openDatabase(process.env.DECOGNITO_DB ?? ".data/decognito.sqlite");
     const api = createApp(db, origin.origin, Date.now, breached, {
       anonymousPublishing: process.env.DECOGNITO_ANONYMOUS_PREVIEW === "1",
+      betaPublicRegistration: process.env.DECOGNITO_BETA_REGISTRATION === "1",
+      betaAnonymousPublishing: process.env.DECOGNITO_BETA_ANONYMOUS === "1",
       opportunityFeedPreview: process.env.DECOGNITO_RANKING_PREVIEW === "1",
+      moderationSecretSha256: process.env.DECOGNITO_MODERATION_SECRET_SHA256,
       stableOpportunityPreview:
         process.env.DECOGNITO_STABLE_RANKING_PREVIEW === "1",
     });

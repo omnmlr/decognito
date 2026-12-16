@@ -61,7 +61,7 @@ it("keeps enrollment closed on a nonlocal origin while existing accounts can sig
     expect(response.status).toBe(403);
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(await response.json()).toEqual({
-      error: "Registration is only available in the local preview.",
+      error: "New registrations are closed right now.",
     });
     expect(storedCounts()).toEqual(counts);
     expect(
@@ -72,6 +72,71 @@ it("keeps enrollment closed on a nonlocal origin while existing accounts can sig
         })
       ).status,
     ).toBe(200);
+  } finally {
+    db.close();
+  }
+});
+
+it("opts into HTTPS registration without enabling anonymous writing or weakening session handling", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    const origin = "https://discussion.example";
+    const open = createApp(db, origin, undefined, undefined, {
+      betaPublicRegistration: true,
+    });
+    const status = await open.request(origin + "/api/v1/status");
+    expect(await status.json()).toEqual({
+      registrationOpen: true,
+      anonymousPublishing: false,
+      previewData: false,
+    });
+    const rejected = await open.request(origin + "/api/v1/auth/register", {
+      method: "POST",
+      headers: {
+        Origin: "https://other.example",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(enrollment),
+    });
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers.get("Set-Cookie")).toBeNull();
+
+    const accepted = await send(open, origin, "/auth/register", enrollment);
+    expect(accepted.status).toBe(201);
+    expect(accepted.headers.get("Set-Cookie")).toMatch(/^__Host-decognito=/);
+    expect(accepted.headers.get("Set-Cookie")).toMatch(/; Secure(?:;|$)/i);
+    expect(accepted.headers.get("Set-Cookie")).toMatch(/; HttpOnly(?:;|$)/i);
+    expect(accepted.headers.get("Set-Cookie")).toMatch(
+      /; SameSite=Strict(?:;|$)/i,
+    );
+
+    const insecure = "http://discussion.example";
+    const closed = createApp(db, insecure, undefined, undefined, {
+      betaPublicRegistration: true,
+      betaAnonymousPublishing: true,
+    });
+    expect(
+      await (await closed.request(insecure + "/api/v1/status")).json(),
+    ).toMatchObject({ registrationOpen: false, anonymousPublishing: false });
+    expect(
+      (await send(closed, insecure, "/auth/register", enrollment)).status,
+    ).toBe(403);
+  } finally {
+    db.close();
+  }
+});
+
+it("never serves a demo-marked database to a non-loopback origin, even with registration closed", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    db.exec("INSERT INTO metadata VALUES ('demo', 'true')");
+    expect(() => createApp(db, "https://discussion.example")).toThrow(
+      "A demo database may only be served on a loopback origin.",
+    );
+    const preview = createApp(db, "http://localhost");
+    expect(
+      await (await preview.request("http://localhost/api/v1/status")).json(),
+    ).toMatchObject({ registrationOpen: true, previewData: true });
   } finally {
     db.close();
   }

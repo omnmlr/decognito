@@ -33,9 +33,23 @@ Profile detail and people discovery share an explicit list of public profile fie
 
 The current server adds `authorKind` and `canManage` to the explicit post/reply field lists. `author` is the actual public handle for `named`, the literal `nobody` for `anonymous`, and null for a `deleted` reply. A deleted reply remains in its thread with an empty body and no management capability. `canManage` is about the current session only; it contains no actor or device ID. The service authenticates every edit, delete and vote separately.
 
-### Anonymous publishing (opt-in loopback only)
+### Hosted registration and anonymous publishing
 
-`DECOGNITO_ANONYMOUS_PREVIEW=1` on a configured loopback origin enables two separate creation paths: `POST /api/v1/anonymous/posts` and `POST /api/v1/anonymous/posts/{id}/replies`. Both require a signed-in session and a UUID `requestId`. The existing named routes remain available. The post and reply composers check `GET /api/v1/status` for `anonymousPublishing: true` before offering anonymous publication. They send that mode only to its dedicated route and keep the draft in the open composer if it is unavailable or the outcome is uncertain. They never fall back to the named route. Readers render a neutral, unlinked byline for anonymous content; owner controls follow the signed-in account, not the printed byline. The preview does not hide the account link from the service. This capability remains off by default and cannot be activated for a nonlocal origin.
+On a non-loopback HTTPS origin set `DECOGNITO_BETA_REGISTRATION=1` to open
+registration, and `DECOGNITO_BETA_ANONYMOUS=1` to allow authenticated anonymous
+posts and replies. Both are off by default and independent. Closing registration
+does not sign people out, change anonymous bylines, or prevent existing accounts
+from publishing anonymously when the separate feature is enabled. These switches
+do not configure the reverse proxy, client-address trust, abuse resistance,
+transport TLS or durable storage. Open the gates only after the deployment
+acceptance checks. Do not seed a hosted database: startup refuses a database
+marked as a demo on a non-loopback origin.
+
+<a id="anonymous-publishing-opt-in-loopback-only"></a>
+
+### Anonymous publishing
+
+Either `DECOGNITO_ANONYMOUS_PREVIEW=1` on a configured loopback origin or the hosted HTTPS opt-in enables two separate creation paths: `POST /api/v1/anonymous/posts` and `POST /api/v1/anonymous/posts/{id}/replies`. Both require a signed-in session and a UUID `requestId`. The existing named routes remain available. The post and reply composers check `GET /api/v1/status` for `anonymousPublishing: true` before offering anonymous publication. They send that mode only to its dedicated route and keep the draft in the open composer if it is unavailable or the outcome is uncertain. They never fall back to the named route. Readers render a neutral, unlinked byline for anonymous content; owner controls follow the signed-in account, not the printed byline. This does not hide the account link from the service. This capability remains off by default.
 
 Byline choice is fixed at creation. Named and anonymous retries share one 24-hour namespace per actor for posts and another for replies. Send the same normalized body, thread, request ID and mode on an immediate retry. A changed request or deleted target cannot be republished with the existing receipt. After expiry, do not automatically resubmit an uncertain result. Older named posts retain their original fingerprint comparison. Named replies without a request ID remain non-idempotent.
 
