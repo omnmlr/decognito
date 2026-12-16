@@ -630,6 +630,7 @@
       <p class="auth-lede">Existing identities can still sign in.</p>
       <div class="auth-actions">
         <a class="button primary" href="/sign-in">Sign in</a>
+        <a class="text-button" href="/discussions">Browse discussions</a>
       </div>
     </section>
   {:else}
