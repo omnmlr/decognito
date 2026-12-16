@@ -36,3 +36,34 @@ relay expiry or purging. Keep messaging unavailable until the separately
 reviewed provider, enrollment, endpoint and hosted delivery controls are
 integrated and accepted. Off the Record, device replacement/history restore,
 multi-device and PQ claims are out of this core.
+
+## Check the actual ciphertext recipient before admission
+
+The unmounted `admitOlmBatch` method admits a validated copy of one supported
+`m.room.encrypted` event from the pinned [Matrix JS SDK v45.2.0
+`encryptToDeviceMessages` result](https://github.com/matrix-org/matrix-js-sdk/blob/v45.2.0/src/rust-crypto/rust-crypto.ts#L1572-L1613).
+That SDK can resolve the current device key after the caller chose a device ID.
+Check both the destination address and the actual recipient Curve25519 map key,
+plus the sender pin and [Matrix v1.19 Olm v1 content shape](https://spec.matrix.org/v1.19/client-server-api/#olm).
+An empty or multi-item batch, wildcard device, different algorithm, changed key
+or additional recipient fails closed. [WASM v18.9.2](https://github.com/matrix-org/matrix-sdk-crypto-wasm/blob/v18.9.2/Cargo.lock)
+emits the optional SDK field `org.matrix.msgid` as a [compact v4
+UUID](https://github.com/ruma/ruma/blob/ruma-common-0.20.0/crates/ruma-common/src/identifiers/transaction_id.rs#L13-L22).
+It is preserved as shipped, not used as a receipt, application ID or
+authorization input. The syntax and recipient check is not
+authentication, cryptographic integrity, successful decryption or delivery.
+The recipient still needs its established Matrix SDK and independent exact
+sender verification. A transport must use only the validated copy and enforce
+authorization at the actual enqueue/send/dequeue boundary. Put a request byte
+limit ahead of parsing; no legacy shape or default wider recipient set is
+accepted on error.
+
+The current browser lab intentionally separates the application-cookie host from
+the Matrix bearer host. Do not relax that rule or add a catch-all Matrix proxy
+to call it same-origin. A future private same-origin rehearsal needs an
+explicitly mounted, reviewed relay boundary: independently authenticate the app
+session, bind it to the exact Matrix login and device, never forward app cookies
+or origin-sensitive headers to Matrix, and never accept an independently usable
+Matrix bearer as Decognito authority. Prove revocation and allowed destinations
+at actual transport admission. This source change supplies neither the
+credential broker nor that transport and runs no Matrix/browser test.
