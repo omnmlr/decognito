@@ -1,5 +1,6 @@
 import { createServer } from "node:net";
-import { createHash, randomUUID } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -22,6 +23,50 @@ const launcher = fileURLToPath(new URL("../server/index.ts", import.meta.url));
 
 const configuredOrigin = "https://discussion.example";
 const shell = "<!doctype html><title>Release fixture</title>";
+function proxySideHttp(
+  address: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: object,
+) {
+  // Simulate the owned proxy's normal origin-preserving request. Fetch
+  // recomputes Host from the private listener URL; core HTTP retains it.
+  return new Promise<Response>((resolve, reject) => {
+    const encoded = body ? JSON.stringify(body) : undefined;
+    const req = httpRequest(
+      new URL("http://" + address + path),
+      {
+        method: encoded ? "POST" : "GET",
+        headers: {
+          ...headers,
+          ...(encoded
+            ? { "Content-Length": String(Buffer.byteLength(encoded)) }
+            : {}),
+        },
+        signal: AbortSignal.timeout(3000),
+      },
+      (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (chunk) => parts.push(Buffer.from(chunk)));
+        res.on("error", reject);
+        res.on("end", () => {
+          const responseHeaders = new Headers();
+          for (let i = 0; i < res.rawHeaders.length; i += 2)
+            responseHeaders.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
+          resolve(
+            new Response(Buffer.concat(parts), {
+              headers: responseHeaders,
+              status: res.statusCode ?? 500,
+            }),
+          );
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(encoded);
+  });
+}
+
 const credentials = {
   username: "synthetic-reader",
   password: "Z7a!!yRQz5NmeL#U43?qqv",
@@ -78,13 +123,13 @@ function releaseEnvironment(
 type Listener = (path: string, init?: RequestInit) => Promise<Response>;
 async function withListener<T>(
   directory: string,
-  run: (at: Listener) => Promise<T>,
+  run: (at: Listener, address: string) => Promise<T>,
   overrides: Record<string, string> = {},
 ) {
   const signal = AbortSignal.timeout(7_000);
   const child = spawn(
     process.execPath,
-    ["--disable-warning=ExperimentalWarning", launcher],
+    ["--no-use-env-proxy", "--disable-warning=ExperimentalWarning", launcher],
     {
       cwd: directory,
       env: releaseEnvironment(join(directory, "release.sqlite"), overrides),
@@ -116,8 +161,9 @@ async function withListener<T>(
       });
     });
 
-    return await run((path, init) =>
-      fetch(`http://${listening}${path}`, { ...init, signal }),
+    return await run(
+      (path, init) => fetch(`http://${listening}${path}`, { ...init, signal }),
+      listening,
     );
   } finally {
     if (
@@ -507,7 +553,11 @@ it.each(invalidInputs)(
       for (const database of [join(fresh, "release.sqlite"), previous]) {
         const result = spawnSync(
           process.execPath,
-          ["--disable-warning=ExperimentalWarning", launcher],
+          [
+            "--no-use-env-proxy",
+            "--disable-warning=ExperimentalWarning",
+            launcher,
+          ],
           {
             cwd: directory,
             env: releaseEnvironment(database, overrides),
@@ -872,3 +922,105 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it("admits only the exact private messaging rehearsal through its local TLS proxy boundary", async () => {
+  await withRelease(async (directory, dbPath) => {
+    const accountCookie = await enroll(dbPath, credentials.username);
+    const proxyToken = randomBytes(32).toString("base64url");
+    const proxyPath = join(directory, "proxy-token");
+    const matrixToken = join(directory, "matrix-token");
+    await writeFile(proxyPath, proxyToken, { mode: 0o600 });
+    await writeFile(matrixToken, randomBytes(32).toString("hex"), {
+      mode: 0o600,
+    });
+    const rehearsal = "https://127.0.0.1:3443";
+    const opts = {
+      DECOGNITO_ORIGIN: rehearsal,
+      DECOGNITO_PROXY_TOKEN_FILE: proxyPath,
+      DECOGNITO_PRIVATE_MESSAGES_PREVIEW: "1",
+      DECOGNITO_PRIVATE_MESSAGES_HTTPS_REHEARSAL: "1",
+      DECOGNITO_PRIVATE_MESSAGES_DB: join(directory, "private.sqlite"),
+      DECOGNITO_PRIVATE_MATRIX_ORIGIN: "http://127.0.0.1:3472",
+      DECOGNITO_PRIVATE_MATRIX_SERVER: "isolated.invalid",
+      DECOGNITO_PRIVATE_MATRIX_APPSERVICE_TOKEN_FILE: matrixToken,
+      DECOGNITO_BETA_REGISTRATION: "1",
+      DECOGNITO_BETA_ANONYMOUS: "1",
+    };
+    await withListener(
+      directory,
+      async (at, address) => {
+        const direct = await at("/", { headers: { Accept: "text/html" } });
+        expect(direct.status).toBe(403);
+        expect(direct.headers.get("Cache-Control")).toBe("no-store");
+        expect((await at("/api/v1/private/messages/status")).status).toBe(403);
+        const headers = {
+          Host: new URL(rehearsal).host,
+          "X-Decognito-Proxy-Token": proxyToken,
+          "X-Decognito-Client-IP": "127.0.0.1",
+          Accept: "text/html",
+        };
+        const landing = await proxySideHttp(address, "/", headers);
+        expect(landing.status).toBe(200);
+        expect(await landing.text()).toBe(shell);
+        expect(landing.headers.get("Content-Security-Policy")).toContain(
+          "'wasm-unsafe-eval'",
+        );
+        expect(landing.headers.get("X-Decognito-Proxy-Token")).toBeNull();
+        const check = await proxySideHttp(
+          address,
+          "/api/v1/private/messages/status",
+          headers,
+        );
+        expect(await check.json()).toEqual({ enabled: true });
+        const status = await proxySideHttp(address, "/api/v1/status", headers);
+        expect(await status.json()).toEqual({
+          registrationOpen: false,
+          anonymousPublishing: false,
+          previewData: false,
+        });
+        const member = await proxySideHttp(address, "/api/v1/me", {
+          ...headers,
+          Cookie: accountCookie,
+        });
+        expect((await member.json()).account.username).toBe(
+          credentials.username,
+        );
+        const registration = await proxySideHttp(
+          address,
+          "/api/v1/auth/register",
+          {
+            ...headers,
+            Origin: rehearsal,
+            "Content-Type": "application/json",
+          },
+          enrollment("unexpected-reader"),
+        );
+        expect(registration.status).toBe(403);
+        expect(registration.headers.get("Set-Cookie")).toBeNull();
+      },
+      opts,
+    );
+    for (const invalid of [
+      { DECOGNITO_PROXY_TOKEN_FILE: "" },
+      { DECOGNITO_ORIGIN: "https://not-a-local-rehearsal.invalid" },
+      { HOST: "0.0.0.0" },
+      { DECOGNITO_PRIVATE_MESSAGES_PREVIEW: "0" },
+    ]) {
+      const proc = spawnSync(
+        process.execPath,
+        ["--no-use-env-proxy", launcher],
+        {
+          cwd: directory,
+          env: releaseEnvironment(dbPath, { ...opts, ...invalid }),
+          encoding: "utf8",
+          timeout: 4000,
+        },
+      );
+      expect(proc.status).toBe(1);
+      expect(proc.stdout).not.toContain("listening");
+      expect(proc.stderr).toMatch(
+        /Private messaging HTTPS rehearsal requires|Use a loopback bind/,
+      );
+    }
+  });
+}, 15_000);

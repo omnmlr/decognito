@@ -34,8 +34,8 @@ default. Private messaging and Match are not available for public use.
 
 The opt-in preview lets two Decognito identities send a message request, verify
 their devices with a shared Matrix verification code, and exchange end-to-end
-encrypted text. This is part of the real app, but it’s disabled by default and
-only tested on loopback. It isn’t a deployment-ready messaging service.
+encrypted text. The app keeps messaging off by default. Its private HTTPS
+rehearsal passed; a public rollout has not been authorized or verified.
 
 An offline device can receive pending ciphertext when it reconnects before
 expiry. Readable message history stays in the receiving browser profile, where

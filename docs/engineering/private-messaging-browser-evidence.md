@@ -29,6 +29,17 @@ click. That run also confirmed Shift+Enter inserts a newline, Enter during
 composition does not send, and both participants left the exact tracking room
 after blocking. Leaving is not physical erasure of relay metadata.
 
+## Private HTTPS and restart
+
+A fresh, independent run on `140c9f0` (tree `b4993ed`) repeated the
+browser journey through Caddy with an isolated, trusted loopback HTTPS
+certificate. It verified secure session cookies and kept registration closed.
+Pending ciphertext remained available after restarting the Decognito process
+while the recipient was offline. The recipient decrypted it after reconnecting,
+and acknowledging it cleared the pending delivery item. Both directions,
+reloading local history and blocking also passed. This does not qualify an
+internet-facing deployment.
+
 ## What this preview does not promise
 
 - **Queued** is relay acceptance, not delivered, read, or exactly once.

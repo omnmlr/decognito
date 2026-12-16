@@ -165,15 +165,23 @@ export function createApp(
   if (!localEnrollment && hasDemoData())
     throw new Error("A demo database may only be served on a loopback origin.");
 
+  // A TLS messaging rehearsal is deliberately not an enrollment path.
+  // Existing isolated test accounts can still sign in with Secure cookies.
+  const protectedMessagingRehearsal =
+    !!options.privateMessagesPreview && configuredOrigin.protocol === "https:";
   const registrationAllowed =
-    localEnrollment || (hostedBeta && options.betaPublicRegistration === true);
+    !protectedMessagingRehearsal &&
+    (localEnrollment ||
+      (hostedBeta && options.betaPublicRegistration === true));
   const registrationOpen = () =>
     registrationAllowed && !isModerationRegistrationPaused(db);
   // Keep the loopback switch separate from the hosted explicit opt-in. Old
   // servers do not recognize these write paths; never retry them as named.
-  const anonymousPublishing = localEnrollment
-    ? options.anonymousPublishing === true
-    : hostedBeta && options.betaAnonymousPublishing === true;
+  const anonymousPublishing =
+    !protectedMessagingRehearsal &&
+    (localEnrollment
+      ? options.anonymousPublishing === true
+      : hostedBeta && options.betaAnonymousPublishing === true);
 
   function requireViewer(c: Context) {
     const viewer = session.read(c);

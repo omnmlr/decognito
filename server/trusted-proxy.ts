@@ -41,7 +41,8 @@ export function readSingleProxyToken(path: string): Buffer {
 }
 
 /** The operator's co-located proxy replaces both headers for every request.
- * Never use with a development origin, public upstream socket, or CDN chain.
+ * The dedicated loopback HTTPS rehearsal admits only the exact local host
+ * and loopback client. Never use with a public upstream socket or CDN chain.
  */
 export function admittedProxyClient(
   headers: Headers,

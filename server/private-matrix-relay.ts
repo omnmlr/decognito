@@ -220,7 +220,7 @@ export function createPrivateMatrixRelay(settings: PrivateMatrixRelaySettings) {
     return bearer;
   }
 
-  async function remove(slot: Slot) {
+  async function remove(slot: Pick<Slot, "userId" | "deviceId">) {
     const r = await relay(
       "DELETE",
       "/_matrix/client/v3/devices/" +

@@ -41,10 +41,35 @@ if (local && !["localhost", "127.0.0.1", "::1"].includes(host)) {
   throw new Error("Use a loopback bind for local HTTP.");
 }
 process.umask(0o077);
+const localPrivate = process.env.DECOGNITO_PRIVATE_MESSAGES_PREVIEW === "1";
+const privateHttps =
+  process.env.DECOGNITO_PRIVATE_MESSAGES_HTTPS_REHEARSAL === "1";
+const exactPrivateHost =
+  host === "127.0.0.1" &&
+  (origin.hostname === "127.0.0.1" || origin.hostname === "localhost");
 const proxyTokenFile = process.env.DECOGNITO_PROXY_TOKEN_FILE;
 if (
+  privateHttps &&
+  (!localPrivate ||
+    !exactPrivateHost ||
+    origin.protocol !== "https:" ||
+    !proxyTokenFile ||
+    process.env.DECOGNITO_DEV === "1")
+) {
+  throw new Error(
+    "Private messaging HTTPS rehearsal requires the explicit local preview, an IPv4 loopback bind, and its authenticated TLS proxy.",
+  );
+}
+if (
+  localPrivate &&
+  (!exactPrivateHost || (origin.protocol === "https:") !== privateHttps)
+)
+  throw new Error(
+    "Private messaging preview is restricted to local HTTP or an authenticated local HTTPS rehearsal.",
+  );
+if (
   proxyTokenFile !== undefined &&
-  (!proxyTokenFile || local || host !== "127.0.0.1")
+  (!proxyTokenFile || (local && !privateHttps) || host !== "127.0.0.1")
 )
   throw new Error(
     "The single TLS proxy requires a configured HTTPS origin and HOST=127.0.0.1.",
@@ -104,17 +129,9 @@ if (!development) {
 
 // An explicitly isolated local integration preview only. Public activation
 // stays unavailable; configuring any other relay/port does not enable it.
-const localPrivate = process.env.DECOGNITO_PRIVATE_MESSAGES_PREVIEW === "1";
 function privateSettings() {
   if (!localPrivate) return;
-  if (
-    !local ||
-    host !== "127.0.0.1" ||
-    (origin.hostname !== "127.0.0.1" && origin.hostname !== "localhost")
-  )
-    throw new Error(
-      "Private messaging preview is restricted to local loopback.",
-    );
+
   const path = process.env.DECOGNITO_PRIVATE_MESSAGES_DB;
   const secret = process.env.DECOGNITO_PRIVATE_MATRIX_APPSERVICE_TOKEN_FILE;
   const relay = process.env.DECOGNITO_PRIVATE_MATRIX_ORIGIN;
@@ -155,7 +172,10 @@ function privateSettings() {
 const privateMessagesPreview = privateSettings();
 
 function makeHttpApp(api: ReturnType<typeof createApp>) {
-  const app = new Hono<{ Bindings: NetworkBindings }>();
+  const app = new Hono<{
+    Bindings: NetworkBindings;
+    Variables: { admittedClient: string };
+  }>();
 
   app.use("*", async (c, next) => {
     // Apply these to the final response. The mounted API can return a separate
@@ -180,13 +200,35 @@ function makeHttpApp(api: ReturnType<typeof createApp>) {
     if (!local) headers.set("Strict-Transport-Security", "max-age=31536000");
   });
 
+  if (privateHttps) {
+    app.use("*", async (c, next) => {
+      const client =
+        proxyToken &&
+        admittedProxyClient(
+          c.req.raw.headers,
+          c.env?.incoming?.socket?.remoteAddress,
+          proxyToken,
+        );
+      // This special rehearsal never trusts the direct app listener, public
+      // relay ingress, a request-selected host or a non-loopback proxy client.
+      if (client !== "127.0.0.1" || c.req.header("host") !== origin.host) {
+        c.header("Cache-Control", "no-store");
+        return c.json({ error: "Request not admitted." }, 403);
+      }
+      c.set("admittedClient", client);
+      await next();
+    });
+  }
+
   app.all("/api/*", (c) => {
     if (!proxyToken) return api.fetch(c.req.raw, c.env);
-    const client = admittedProxyClient(
-      c.req.raw.headers,
-      c.env?.incoming?.socket?.remoteAddress,
-      proxyToken,
-    );
+    const client =
+      c.get("admittedClient") ??
+      admittedProxyClient(
+        c.req.raw.headers,
+        c.env?.incoming?.socket?.remoteAddress,
+        proxyToken,
+      );
     if (!client) return c.json({ error: "Request not admitted." }, 403);
     const headers = new Headers(c.req.raw.headers);
     headers.delete(proxyTokenHeader);
