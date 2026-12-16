@@ -1387,7 +1387,11 @@
     {/await}
   {/key}
 {:else if landing}
-  <Landing showCog={signedOutKnown} pending={!ready} />
+  <Landing
+    showCog={signedOutKnown}
+    pending={!ready}
+    registrationClosed={registrationOpen === false}
+  />
 {:else}
   <div class="product-shell">
     <header class="site-header">

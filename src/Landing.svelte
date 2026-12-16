@@ -1,5 +1,13 @@
 <script lang="ts">
-  let { showCog, pending }: { showCog: boolean; pending: boolean } = $props();
+  let {
+    showCog,
+    pending,
+    registrationClosed,
+  }: {
+    showCog: boolean;
+    pending: boolean;
+    registrationClosed: boolean;
+  } = $props();
 
   const reassurance = "No email. No phone number. No real name required.";
 </script>
@@ -23,14 +31,22 @@
         <span>Actually, don’t tell us.</span>
       </h1>
       <p class="landing-lede">
-        Join public discussions under a name of your own.
+        {registrationClosed
+          ? "Read public discussions without an account."
+          : "Join public discussions under a name of your own."}
       </p>
-      <a href="/join" class="button signature">
-        <span aria-hidden="true">[</span> Go decognito
+      <a
+        href={registrationClosed ? "/discussions" : "/join"}
+        class="button signature"
+      >
+        <span aria-hidden="true">[</span>
+        {registrationClosed ? "Browse discussions" : "Go decognito"}
         <span aria-hidden="true">]</span>
       </a>
       <p class="landing-reassurance">
-        {reassurance}
+        {registrationClosed
+          ? "New registrations are closed right now."
+          : reassurance}
       </p>
       <p class="landing-signin">
         Already have an identity? <a href="/sign-in">Sign in</a>
