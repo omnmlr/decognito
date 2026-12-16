@@ -528,7 +528,7 @@ it("upgrades existing version-seven reports once and preserves the opaque case I
   }
   function openCase() {
     using current = openDatabase(path);
-    expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(8);
+    expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(9);
     expect(current.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     const records = current
       .prepare("SELECT id, state FROM moderation_cases")
@@ -566,4 +566,273 @@ it("limits only the separately metered privileged proofs", () =>
       pendingReports: 0,
       logicalDatabaseBytes: expect.any(Number),
     });
+  }));
+
+type SubjectCase = {
+  id: string;
+  kind: "reply" | "account";
+  state: "pending" | "dismissed";
+  reason: string;
+  target: {
+    byline: string;
+    title: string;
+    body: string;
+    accountRestricted: boolean | null;
+  };
+};
+async function subjectCases(f: ReturnType<typeof setup>, cookie: string) {
+  const r = await f.call("/admin/subject-reports", "GET", undefined, cookie);
+  expect(r.status).toBe(200);
+  expect(r.headers.get("Cache-Control")).toBe("no-store");
+  return ((await r.json()) as { reports: SubjectCase[] }).reports;
+}
+
+it("accepts individual public replies and profiles only from the authorized unblocked scope", () =>
+  withModeration(async (f) => {
+    const replyPath = `/posts/${f.named}/replies/${f.reply}/reports`;
+    const accountPath = "/people/drybranch/reports";
+    const data = { reason: "Privately submitted subject reason." };
+    for (const path of [replyPath, accountPath])
+      expect((await f.call(path, "POST", data)).status).toBe(401);
+    expect(
+      (
+        await f.call(
+          replyPath.replace(f.named, f.anonymous),
+          "POST",
+          data,
+          f.reporterCookie,
+        )
+      ).status,
+    ).toBe(404);
+    expect((await f.call(replyPath, "POST", data, f.authorCookie)).status).toBe(
+      404,
+    );
+    expect(
+      (await f.call(accountPath, "POST", data, f.authorCookie)).status,
+    ).toBe(422);
+    expect(
+      (
+        await f.call(
+          "/people/drybranch/block",
+          "PUT",
+          { active: true },
+          f.reporterCookie,
+        )
+      ).status,
+    ).toBe(200);
+    for (const path of [replyPath, accountPath])
+      expect((await f.call(path, "POST", data, f.reporterCookie)).status).toBe(
+        404,
+      );
+    expect(
+      (
+        await f.call(
+          "/people/drybranch/block",
+          "PUT",
+          { active: false },
+          f.reporterCookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await f.call(
+          "/people/papercross/block",
+          "PUT",
+          { active: true },
+          f.authorCookie,
+        )
+      ).status,
+    ).toBe(200);
+    for (const path of [replyPath, accountPath])
+      expect((await f.call(path, "POST", data, f.reporterCookie)).status).toBe(
+        404,
+      );
+    expect(
+      (
+        await f.call(
+          "/people/papercross/block",
+          "PUT",
+          { active: false },
+          f.authorCookie,
+        )
+      ).status,
+    ).toBe(200);
+    for (const path of [replyPath, accountPath]) {
+      expect((await f.call(path, "POST", data, f.reporterCookie)).status).toBe(
+        201,
+      );
+      expect((await f.call(path, "POST", data, f.reporterCookie)).status).toBe(
+        200,
+      );
+      expect(
+        (
+          await f.call(
+            path,
+            "POST",
+            { reason: "Different report reason." },
+            f.reporterCookie,
+          )
+        ).status,
+      ).toBe(409);
+    }
+    expect(
+      (
+        await f.call(
+          "/admin/subject-reports",
+          "GET",
+          undefined,
+          f.reporterCookie,
+        )
+      ).status,
+    ).toBe(401);
+    const admin = await f.admin();
+    const cases = await subjectCases(f, admin);
+    expect(cases).toHaveLength(2);
+    expect(cases).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "reply",
+          target: {
+            title: "UnicornCandidate",
+            byline: "drybranch",
+            body: "SharpBracket",
+            accountRestricted: false,
+          },
+        }),
+        expect.objectContaining({
+          kind: "account",
+          target: {
+            title: "Public profile",
+            byline: "drybranch",
+            body: "",
+            accountRestricted: false,
+          },
+        }),
+      ]),
+    );
+    for (const secret of [f.reporter, f.author, "papercross"]) {
+      expect(JSON.stringify(cases)).not.toContain(secret);
+      for (const path of [`/posts/${f.named}/replies`, "/people/drybranch"])
+        expect(JSON.stringify(await (await f.call(path)).json())).not.toContain(
+          data.reason,
+        );
+    }
+  }));
+
+it("keeps anonymous reported replies masked, audits review, and clears erased evidence", () =>
+  withModeration(async (f) => {
+    const reply = randomUUID();
+    f.db
+      .prepare(
+        "INSERT INTO replies(id, post, author, body, created_at, anonymous) VALUES (?, ?, ?, ?, ?, 1)",
+      )
+      .run(
+        reply,
+        f.named,
+        f.author,
+        "A public anonymous contribution",
+        f.now(),
+      );
+    const path = `/posts/${f.named}/replies/${reply}/reports`;
+    const submitted = { reason: "The individual reply needs review." };
+    expect(
+      (await f.call(path, "POST", submitted, f.reporterCookie)).status,
+    ).toBe(201);
+    expect(
+      (
+        await f.call(
+          "/people/drybranch/reports",
+          "POST",
+          submitted,
+          f.readerCookie,
+        )
+      ).status,
+    ).toBe(201);
+    const admin = await f.admin();
+    const queue = await subjectCases(f, admin);
+    const item = queue.find(({ kind }) => kind === "reply");
+    const profile = queue.find(({ kind }) => kind === "account");
+    expect(item?.target).toMatchObject({
+      byline: "nobody",
+      accountRestricted: null,
+    });
+    const evidence = `/admin/subject-reports/${item?.id}`;
+    const input = { secret: f.secret, reason };
+    expect(
+      (await f.call(evidence + "/restrict-account", "POST", input, admin))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await f.call(
+          evidence + "/decision",
+          "POST",
+          { ...input, action: "remove" },
+          admin,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await f.call(
+          evidence + "/decision",
+          "POST",
+          { ...input, action: "dismiss" },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await f.call(
+          evidence + "/decision",
+          "POST",
+          { ...input, action: "reopen" },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await f.call(
+          `/admin/subject-reports/${profile?.id}/restrict-account`,
+          "POST",
+          input,
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await f.call("/posts", "POST", content, f.authorCookie)).status,
+    ).toBe(403);
+    const history = await (
+      await f.call("/admin/history", "GET", undefined, admin)
+    ).json();
+    expect(history).toMatchObject({
+      actions: [
+        { action: "restrict-account", subjectKind: "account" },
+        { action: "reopen", subjectKind: "reply" },
+        { action: "dismiss", subjectKind: "reply" },
+      ],
+    });
+    expect(JSON.stringify(history)).not.toContain(submitted.reason);
+    expect(JSON.stringify(history)).not.toContain(
+      "A public anonymous contribution",
+    );
+    expect(
+      (
+        await f.call(
+          `/posts/${f.named}/replies/${reply}`,
+          "DELETE",
+          undefined,
+          f.authorCookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect(await subjectCases(f, admin)).toMatchObject([{ kind: "account" }]);
+    f.db
+      .prepare("UPDATE identities SET deleted_at = ? WHERE id = ?")
+      .run(f.now(), f.author);
+    expect(await subjectCases(f, admin)).toEqual([]);
   }));

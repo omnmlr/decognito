@@ -53,9 +53,21 @@ import {
 } from "./social.ts";
 import { visibleReplyPage } from "./reply-interaction-page.ts";
 import { replyInteractionWrite } from "./reply-interaction-write.ts";
+import { canReportReply } from "./reply-interactions.ts";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
+const reportReason = z.object({
+  reason: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value.isWellFormed() && !value.includes("\0"),
+      "Use valid text without null characters.",
+    )
+    .min(5)
+    .max(500),
+});
 const credentials = z.object({ current: password, next: password });
 const bool = z.object({ active: z.boolean() });
 const opportunityQuery = z.strictObject({ page: feedQuery.shape.page });
@@ -206,6 +218,34 @@ export function createApp(
        AND post IN (SELECT id FROM posts WHERE ${scope})`,
     ).run(...keys);
     db.prepare(`DELETE FROM posts WHERE ${scope}`).run(...keys);
+  }
+
+  // The selectors are internal, not request-supplied. Called inside write().
+  function reportSubject(
+    c: Context,
+    viewer: Viewer,
+    kind: "reply" | "account",
+    id: string,
+    reason: string,
+  ) {
+    const prior = row<{ reason: string }>(
+      db,
+      `SELECT reason FROM moderation_subject_reports WHERE reporter = ? AND ${kind} = ?`,
+      viewer.id,
+      id,
+    );
+    if (prior) {
+      if (prior.reason !== reason)
+        fail(409, "You already reported this item with a different reason.");
+      return c.json({ ok: true }, 200);
+    }
+    const wait = limits.budget("reports", viewer.id, 5, 60 * minute);
+    if (wait) return limited(c, wait);
+    db.prepare(
+      `INSERT INTO moderation_subject_reports(id, reporter, ${kind}, reason, created_at)
+       VALUES (replace(?, '-', ''), ?, ?, ?, ?)`,
+    ).run(randomUUID(), viewer.id, id, reason, now());
+    return c.json({ ok: true }, 201);
   }
 
   function activeCredential(identity: string) {
@@ -601,6 +641,18 @@ export function createApp(
     if (!match) fail(404, "That identity is unavailable.");
     return c.json({ person: match });
   });
+  app.post(
+    "/people/:username/reports",
+    write(reportReason, (c, viewer, { reason }) => {
+      const subject = target(c, viewer, false);
+      // An outbound block permits some public profile metadata to remain
+      // visible; it does not permit filing a new direct account report.
+      const profile = person(db, viewer.id, subject.username);
+      if (!profile || profile.blocked)
+        fail(404, "That identity is unavailable.");
+      return reportSubject(c, viewer, "account", subject.id, reason);
+    }),
+  );
   app.put(
     "/people/:username/friend",
     write(bool, (c, viewer, { active }) => {
@@ -897,45 +949,32 @@ export function createApp(
   );
   app.post(
     "/posts/:id/reports",
-    write(
-      z.object({
-        reason: z
-          .string()
-          .trim()
-          .refine(
-            (value) => value.isWellFormed() && !value.includes("\0"),
-            "Use valid text without null characters.",
-          )
-          .min(5)
-          .max(500),
-      }),
-      (c, viewer, { reason }) => {
-        const match = visiblePost(c, viewer);
-        const prior = row<{ reason: string }>(
-          db,
-          "SELECT reason FROM reports WHERE reporter = ? AND post = ?",
-          viewer.id,
-          match.id,
-        );
-        if (prior) {
-          if (prior.reason !== reason)
-            fail(
-              409,
-              "You already reported this discussion with a different reason.",
-            );
-          return c.json({ ok: true }, 200);
-        }
-        const wait = limits.budget("reports", viewer.id, 5, 60 * minute);
-        if (wait) return limited(c, wait);
-        db.prepare("INSERT INTO reports VALUES (?, ?, ?, ?)").run(
-          viewer.id,
-          match.id,
-          reason,
-          now(),
-        );
-        return c.json({ ok: true }, 201);
-      },
-    ),
+    write(reportReason, (c, viewer, { reason }) => {
+      const match = visiblePost(c, viewer);
+      const prior = row<{ reason: string }>(
+        db,
+        "SELECT reason FROM reports WHERE reporter = ? AND post = ?",
+        viewer.id,
+        match.id,
+      );
+      if (prior) {
+        if (prior.reason !== reason)
+          fail(
+            409,
+            "You already reported this discussion with a different reason.",
+          );
+        return c.json({ ok: true }, 200);
+      }
+      const wait = limits.budget("reports", viewer.id, 5, 60 * minute);
+      if (wait) return limited(c, wait);
+      db.prepare("INSERT INTO reports VALUES (?, ?, ?, ?)").run(
+        viewer.id,
+        match.id,
+        reason,
+        now(),
+      );
+      return c.json({ ok: true }, 201);
+    }),
   );
   app.get("/posts/:id/replies", (c) => {
     const id = parse(uuid, c.req.param("id"));
@@ -947,6 +986,18 @@ export function createApp(
     if (!result) fail(404, "That discussion is unavailable.");
     return c.json(result);
   });
+  app.post(
+    "/posts/:id/replies/:reply/reports",
+    write(reportReason, (c, viewer, { reason }) => {
+      const target = {
+        post: parse(uuid, c.req.param("id")),
+        reply: parse(uuid, c.req.param("reply")),
+      };
+      if (!canReportReply(db, target, viewer.id))
+        fail(404, "That reply is unavailable.");
+      return reportSubject(c, viewer, "reply", target.reply, reason);
+    }),
+  );
   for (const kind of ["vote", "reaction"] as const) {
     app.put(
       `/posts/:id/replies/:reply/${kind}`,

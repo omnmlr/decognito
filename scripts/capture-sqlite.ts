@@ -16,7 +16,11 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../server/db.ts";
-import { layoutDigest, reviewedLayout } from "./recovery-schema.ts";
+import {
+  layoutDigest,
+  reviewedLayout,
+  retainsRetiredModerationSubject,
+} from "./recovery-schema.ts";
 
 const maxBytes = 16 * 1024 * 1024; // Same envelope as the offline rehearsal.
 const finalName = "candidate.sqlite";
@@ -90,7 +94,7 @@ function checkShape(db: DatabaseSync, expected: string) {
       typeof count === "number" &&
       count > 0 &&
       count * pageSize <= maxBytes &&
-      db.prepare("PRAGMA user_version").get()?.user_version === 8 &&
+      db.prepare("PRAGMA user_version").get()?.user_version === 9 &&
       layoutDigest(db) === expected,
     layout,
   );
@@ -114,7 +118,8 @@ function checkContents(db: DatabaseSync) {
         .prepare(
           "SELECT 1 FROM moderation_restricted_identities m JOIN identities i ON i.id=m.identity_id WHERE i.deleted_at IS NOT NULL LIMIT 1",
         )
-        .get(),
+        .get() &&
+      !retainsRetiredModerationSubject(db),
     invalid,
   );
 }
@@ -147,10 +152,10 @@ async function capture(source: string, dest: string, dryRun: boolean) {
   // Only the disposable in-memory reference runs application migrations, never the source.
   using reference = openDatabase(":memory:");
   requireCondition(
-    reference.prepare("PRAGMA user_version").get()?.user_version === 8,
+    reference.prepare("PRAGMA user_version").get()?.user_version === 9,
     layout,
   );
-  const expected = reviewedLayout(8);
+  const expected = reviewedLayout(9);
   requireCondition(layoutDigest(reference) === expected, layout);
   const stage = join(dest, pendingName);
   const image = join(stage, finalName);

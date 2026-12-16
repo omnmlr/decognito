@@ -30,6 +30,11 @@ const decide = z.strictObject({
   secret: credential,
   reason: decisionReason,
 });
+const decideSubject = z.strictObject({
+  action: z.enum(["dismiss", "reopen"]),
+  secret: credential,
+  reason: decisionReason,
+});
 const confirmAction = z.strictObject({
   secret: credential,
   reason: decisionReason,
@@ -48,6 +53,20 @@ type ModerationAction =
   | "reinstate-account"
   | "pause-registration"
   | "resume-registration";
+type SubjectKind = "reply" | "account";
+type SubjectState = "pending" | "dismissed";
+type SubjectRow = {
+  id: string;
+  kind: SubjectKind;
+  state: SubjectState;
+  reason: string;
+  createdAt: number;
+  title: string;
+  body: string;
+  byline: string;
+  accountRestricted: number | null;
+};
+
 type CaseState = "pending" | "dismissed" | "removed";
 type CaseRow = {
   id: string;
@@ -148,10 +167,11 @@ export function createModeration(
     caseRef: string | null,
     reason: string,
     post: string | null = null,
+    subjectKind: SubjectKind | null = null,
   ) {
     db.prepare(
-      "INSERT INTO moderation_audit(action, case_id, post, reason, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(action, caseRef, post, reason, now());
+      "INSERT INTO moderation_audit(action, case_id, post, reason, created_at, subject_kind) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(action, caseRef, post, reason, now(), subjectKind);
   }
 
   // Every privileged endpoint has explicit authorization. No ambient admin authority
@@ -235,6 +255,139 @@ export function createModeration(
     );
   });
 
+  app.get("/subject-reports", (c) => {
+    requireAdmin(c);
+    const cursor = caseId.optional().safeParse(c.req.query("before"));
+    if (!cursor.success) fail(400, "That report page is unavailable.");
+    return transaction(
+      db,
+      () => {
+        const anchor = cursor.data
+          ? row<{ id: string; createdAt: number }>(
+              db,
+              "SELECT id, created_at AS createdAt FROM moderation_subject_reports WHERE id = ?",
+              cursor.data,
+            )
+          : undefined;
+        if (cursor.data && !anchor)
+          fail(404, "That report page is unavailable.");
+        const list = rows<SubjectRow>(
+          db,
+          `SELECT m.id, CASE WHEN m.reply IS NULL THEN 'account' ELSE 'reply' END AS kind,
+         m.state, m.reason, m.created_at AS createdAt,
+         CASE WHEN m.reply IS NULL THEN 'Public profile' ELSE p.title END AS title,
+         CASE WHEN m.reply IS NULL THEN u.bio ELSE r.body END AS body,
+         CASE WHEN r.anonymous = 1 THEN 'nobody' ELSE u.username END AS byline,
+         CASE WHEN r.anonymous = 1 THEN NULL ELSE EXISTS (
+           SELECT 1 FROM moderation_restricted_identities ra WHERE ra.identity_id = u.id
+         ) END AS accountRestricted
+         FROM moderation_subject_reports m
+         LEFT JOIN replies r ON r.id = m.reply
+         LEFT JOIN posts p ON p.id = r.post
+         JOIN identities u ON u.id = COALESCE(m.account, r.author)
+         WHERE u.deleted_at IS NULL AND (m.reply IS NULL OR r.deleted_at IS NULL)
+           AND (?1 IS NULL OR (m.created_at, m.id) < (?1, ?2))
+         ORDER BY m.created_at DESC, m.id DESC LIMIT 26`,
+          anchor?.createdAt ?? null,
+          anchor?.id ?? null,
+        );
+        return c.json({
+          reports: list
+            .slice(0, 25)
+            .map(
+              ({
+                id,
+                kind,
+                state,
+                reason,
+                createdAt,
+                title,
+                body,
+                byline,
+                accountRestricted,
+              }) => ({
+                id,
+                kind,
+                state,
+                reason,
+                createdAt,
+                target: {
+                  title,
+                  body,
+                  byline,
+                  accountRestricted:
+                    accountRestricted === null
+                      ? null
+                      : Boolean(accountRestricted),
+                },
+              }),
+            ),
+          next: list.length > 25 ? (list[24]?.id ?? null) : null,
+        });
+      },
+      "read",
+    );
+  });
+
+  app.post("/subject-reports/:id/decision", async (c) => {
+    requireAdmin(c);
+    const blocked = credentialLimit(c);
+    if (blocked) return blocked;
+    const id = caseId.safeParse(c.req.param("id"));
+    if (!id.success) fail(404, "That report is unavailable.");
+    const { action, secret, reason } = await adminBody(c, decideSubject);
+    requireSecret(secret);
+    return transaction(db, () => {
+      requireAdmin(c);
+      const item = row<{ state: SubjectState; kind: SubjectKind }>(
+        db,
+        "SELECT state, CASE WHEN reply IS NULL THEN 'account' ELSE 'reply' END AS kind FROM moderation_subject_reports WHERE id = ?",
+        id.data,
+      );
+      if (!item) fail(404, "That report is unavailable.");
+      if ((item.state === "pending") === (action === "reopen"))
+        fail(409, "Refresh the report before changing its decision.");
+      const state = action === "reopen" ? "pending" : "dismissed";
+      db.prepare(
+        "UPDATE moderation_subject_reports SET state = ? WHERE id = ?",
+      ).run(state, id.data);
+      audit(action, id.data, reason, null, item.kind);
+      return c.json({ ok: true, state });
+    });
+  });
+
+  app.post("/subject-reports/:id/restrict-account", async (c) => {
+    requireAdmin(c);
+    const blocked = credentialLimit(c);
+    if (blocked) return blocked;
+    const id = caseId.safeParse(c.req.param("id"));
+    if (!id.success) fail(404, "That report is unavailable.");
+    const { secret, reason } = await adminBody(c, confirmAction);
+    requireSecret(secret);
+    return transaction(db, () => {
+      requireAdmin(c);
+      // Only subjects with an existing named public byline are actionable.
+      // Anonymous replies do not turn into an identity under moderator review.
+      const subject = row<{ id: string; kind: SubjectKind }>(
+        db,
+        `SELECT u.id, CASE WHEN m.reply IS NULL THEN 'account' ELSE 'reply' END AS kind
+         FROM moderation_subject_reports m LEFT JOIN replies r ON r.id = m.reply
+         JOIN identities u ON u.id = COALESCE(m.account, r.author)
+         WHERE m.id = ? AND u.deleted_at IS NULL
+         AND (m.reply IS NULL OR (r.anonymous = 0 AND r.deleted_at IS NULL))`,
+        id.data,
+      );
+      if (!subject) fail(404, "That account is unavailable for this action.");
+      if (isModerationRestricted(db, subject.id))
+        fail(409, "That account is already restricted.");
+      db.prepare(
+        "INSERT INTO moderation_restricted_identities(identity_id, restricted_at) VALUES (?, ?)",
+      ).run(subject.id, now());
+      audit("restrict-account", id.data, reason, null, subject.kind);
+      return c.json({ ok: true });
+    });
+  });
+
   app.get("/history", (c) => {
     requireAdmin(c);
     return c.json({
@@ -245,9 +398,10 @@ export function createModeration(
         createdAt: number;
         postId: string | null;
         postRemoved: number;
+        subjectKind: SubjectKind | null;
       }>(
         db,
-        `SELECT a.id, a.action, a.reason, a.created_at AS createdAt, a.post AS postId,
+        `SELECT a.id, a.action, a.reason, a.created_at AS createdAt, a.post AS postId, a.subject_kind AS subjectKind,
          (h.post IS NOT NULL) AS postRemoved FROM moderation_audit a LEFT JOIN moderation_hidden_posts h
          ON h.post = a.post WHERE a.id > 0 ORDER BY a.id DESC LIMIT 50`,
       ).map(({ postRemoved, ...event }) => ({
@@ -414,7 +568,8 @@ export function createModeration(
           db,
           `SELECT (SELECT COUNT(*) FROM posts) AS postCount,
          (SELECT COUNT(*) FROM moderation_hidden_posts) AS removedPosts,
-         (SELECT COUNT(*) FROM moderation_cases WHERE state = 'pending') AS pendingReports`,
+         ((SELECT COUNT(*) FROM moderation_cases WHERE state = 'pending')
+           + (SELECT COUNT(*) FROM moderation_subject_reports WHERE state = 'pending')) AS pendingReports`,
         );
         const size =
           row<{ page_size: number }>(db, "PRAGMA page_size")?.page_size ?? 0;

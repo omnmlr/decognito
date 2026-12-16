@@ -44,6 +44,24 @@ const visibleTarget = (target: "one" | "page") => `
     )
 `;
 
+// Reports use the same live parent, writer and two-way block boundary as other
+// reply interactions. No underlying author or moderator-only fields are returned.
+export function canReportReply(
+  db: DatabaseSync,
+  target: ReplyTarget,
+  viewer: string,
+) {
+  return Boolean(
+    row(
+      db,
+      `SELECT 1 ${visibleTarget("one")} AND r.author <> ?3`,
+      target.post,
+      target.reply,
+      viewer,
+    ),
+  );
+}
+
 export function readReplyInteractions(
   db: DatabaseSync,
   target: ReplyTarget,

@@ -69,10 +69,16 @@ is process-local and does not survive restarts.
   logical SQLite bytes omit the journal and infrastructure overhead. Monitor
   the actual disk and resource limits in the host dashboard.
 
-The initial report scope is public discussions (with context in the report)
-and their named authors. Standalone reply reports and private-message abuse
-evidence are not routed to the console. Do not claim these cover private
-conversations. Nothing guarantees that prior copies of a removed public post
+People can report a public discussion, an individual public reply, or a
+public profile they can see. Individual reply and profile cases can be
+reviewed, dismissed, or reopened. The console shows the current public
+reply or biography, not a preserved copy of content that the author
+later deletes. An anonymous reply never reveals its author. When a reply
+or account has a named public byline, the operator can also restrict its
+account through the report. Individual reply removal is not available
+from these review-only cases; whole discussions still use the reversible
+removal flow above. Private-message abuse evidence is not routed to the
+console. Nothing guarantees that prior copies of a removed public post
 can be recalled. For backup and recovery, use the existing
 [SQLite capture](online-capture.md) and [restore review](restore-preflight.md)
 procedures; these are not permission to publish a database or its logs.

@@ -10,11 +10,11 @@ The script accepts a bounded, self-contained rollback-journal image of an **expl
 
 The reviewed versions are 4, 5, 6 and 7. Both the caller's expected version and the stored version must agree with the [reviewed layout](../../scripts/recovery-schema.ts). For each version the tool hashes the ordered type, name, owning table and SQL of every non-internal object in [SQLite's schema table](https://sqlite.org/schematab.html). Physical page numbers, insertion order and SQLite's own statistics do not participate. Extra or missing objects and changed SQL, including a same-name index with different columns, are grounds for private review. This is an exact layout check, not a test of SQL equivalence.
 
-Review pins against fresh databases built with the repository's trusted migrations and supported SQLite build. The [tests](../../tests/restore-preflight.test.ts) reconstruct the v4 baseline and each published successor, including a database with optimizer statistics. Capture additionally compares its v8 pin with a fresh in-memory install. Never create a pin from a candidate, skip a mismatch, or infer a new version's retirement and credential semantics from the schema alone.
+Review pins against fresh databases built with the repository's trusted migrations and supported SQLite build. The [tests](../../tests/restore-preflight.test.ts) reconstruct the v4 baseline and each published successor, including a database with optimizer statistics. Capture additionally compares its v9 pin with a fresh in-memory install. Never create a pin from a candidate, skip a mismatch, or infer a new version's retirement and credential semantics from the schema alone.
 
 The preflight also asks [FTS5](https://www.sqlite.org/fts5.html#the_integrity_check_command) to compare each external-content index with its post or reply rows (rank 1). The SQL form uses an INSERT, so the comparison runs only in the disposable in-memory stage, not on the read-only capture source. It refuses discrepancies instead of rebuilding search. A successful capture is still only a candidate.
 
-For the operator CLI, historical layouts, API lifecycle and independent reopen of the disposable v8 stage, run:
+For the operator CLI, historical layouts, API lifecycle and independent reopen of the disposable v9 stage, run:
 
 ```sh
 npm test -- tests/capture-sqlite.test.ts tests/restore-preflight.test.ts --maxWorkers=1

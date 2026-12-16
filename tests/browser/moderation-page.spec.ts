@@ -225,3 +225,120 @@ test("reviews limited evidence and confirms each sensitive action separately at 
     page.getByRole("heading", { name: "Reported discussion" }),
   ).toHaveCount(0);
 });
+
+test("reply and account reports have a separate review queue without unmasking or reply removal", async ({
+  page,
+}) => {
+  let replyState: "pending" | "dismissed" = "pending";
+  let accountRestricted = false;
+  const decisions: Array<[string, string]> = [];
+  await page.route("**/api/v1/admin/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace(/^\/api\/v1\/admin/, "");
+    if (path === "/session")
+      return route.fulfill({ json: { authenticated: true } });
+    if (path === "/controls")
+      return route.fulfill({ json: { registrationPaused: false } });
+    if (path === "/reports")
+      return route.fulfill({ json: { reports: [], next: null } });
+    if (path === "/subject-reports") {
+      const older = url.searchParams.has("before");
+      return route.fulfill({
+        json: {
+          reports: older
+            ? [
+                {
+                  id: "account-case",
+                  kind: "account",
+                  state: "pending",
+                  reason: "Safety concern",
+                  createdAt: at,
+                  target: {
+                    title: "Public profile",
+                    body: "Public fixture bio",
+                    byline: "river",
+                    accountRestricted,
+                  },
+                },
+              ]
+            : [
+                {
+                  id: "reply-case",
+                  kind: "reply",
+                  state: replyState,
+                  reason: "Safety concern",
+                  createdAt: at,
+                  target: {
+                    title: "Discussion with a reported reply",
+                    body: "Anonymous fixture reply",
+                    byline: "nobody",
+                    accountRestricted: null,
+                  },
+                },
+              ],
+          next: older ? null : "reply-case",
+        },
+      });
+    }
+    if (path === "/subject-reports/reply-case/decision") {
+      const { action } = request.postDataJSON();
+      decisions.push([path, action]);
+      replyState = action === "dismiss" ? "dismissed" : "pending";
+      return route.fulfill({ json: { ok: true, state: replyState } });
+    }
+    if (path === "/subject-reports/account-case/restrict-account") {
+      decisions.push([path, "restrict"]);
+      accountRestricted = true;
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (path === "/restricted-accounts") {
+      return route.fulfill({
+        json: {
+          accounts: accountRestricted
+            ? [{ username: "river", restrictedAt: at }]
+            : [],
+        },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "Unavailable" } });
+  });
+  await page.goto("/admin");
+  await page.getByRole("button", { name: "Replies and accounts" }).click();
+  await expect(
+    page.getByRole("button", { name: "Replies and accounts" }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  const reply = page.locator("article", { hasText: "Anonymous fixture reply" });
+  await expect(reply.getByText("@nobody", { exact: true })).toBeVisible();
+  await expect(
+    reply.getByRole("button", { name: /Remove|Restrict/ }),
+  ).toHaveCount(0);
+  async function confirm(name: string, report: typeof reply) {
+    await report.getByRole("button", { name, exact: true }).click();
+    const form = report.locator("form");
+    await form
+      .getByLabel("Reason for the audit record")
+      .fill("Checked the synthetic public evidence.");
+    await form.getByLabel("Moderation credential").fill(credential);
+    await form.getByRole("button", { name, exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByRole("status")).toHaveText(
+      "Moderation decision recorded.",
+    );
+  }
+  await confirm("Dismiss report", reply);
+  await confirm("Reopen report", reply);
+  await page.getByRole("button", { name: "Load older reports" }).click();
+  const account = page.locator("article", { hasText: "Public fixture bio" });
+  await expect(account.getByText("@river", { exact: true })).toBeVisible();
+  await expect(account.getByRole("button", { name: /Remove/ })).toHaveCount(0);
+  await confirm("Restrict account", account);
+  await page.getByRole("button", { name: "Discussions" }).click();
+  await expect(reply).toHaveCount(0);
+  expect(decisions).toEqual([
+    ["/subject-reports/reply-case/decision", "dismiss"],
+    ["/subject-reports/reply-case/decision", "reopen"],
+    ["/subject-reports/account-case/restrict-account", "restrict"],
+  ]);
+});

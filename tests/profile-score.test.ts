@@ -118,7 +118,7 @@ it("upgrades and reopens an existing v6 file without changing identity or attrib
       try {
         expect(
           upgraded.prepare("PRAGMA user_version").get()?.user_version,
-        ).toBe(8);
+        ).toBe(9);
         expect(
           upgraded.prepare("SELECT author, anonymous FROM posts").get(),
         ).toEqual({ author: "writer", anonymous: 1 });

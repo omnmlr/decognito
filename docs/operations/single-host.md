@@ -190,3 +190,21 @@ proxy credential or report text were found in the two service logs reviewed.
 This was a local TLS run, not a public deployment or installed systemd test.
 External routing, firewall rules, durable host storage, real backup policy,
 approved operator access, and no-charge hosting remain separate gates.
+
+The v9 follow-up repeated the sensitive path on the same controlled HTTPS
+setup. It verified standalone reply and profile reporting, denied ordinary
+access to the queue, and captured an online, unpromoted SQLite snapshot.
+The snapshot passed consistency checks and contained the expected report,
+registration pause and removal state. This was synthetic loopback evidence;
+an off-host backup and recoverable hosted instance have not been proven.
+
+For Decognito's own beta, only infrastructure with no automatic charges may
+be considered. An eligible, standard non-upgraded
+[OCI Always Free tenancy](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+could run this single-host configuration with an eligible persistent block
+volume. Neither capacity nor uptime has been verified. Oracle can reclaim
+idle instances. Test Node 24 and the native capabilities on the chosen
+architecture, back up outside the tenancy, and do not artificially load
+an idle machine to avoid reclamation. An existing approved always-on host
+is an alternative only if it has durable storage, safe public HTTPS and
+no new charges. This is a feasibility path, not a provisioned service.

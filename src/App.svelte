@@ -84,15 +84,30 @@
   let accountMenu = $state<HTMLDetailsElement>();
   let authReturn = "/";
   let modal = $state<"compose" | "edit" | "delete" | "report" | null>(null);
+  type ReportSubject =
+    | { kind: "reply"; post: string; reply: string }
+    | { kind: "account"; username: string };
   let selectedPost = $state<Post | null>(null);
+  let selectedSubject = $state<ReportSubject | null>(null);
   let reportReason = $state("");
   let actionError = $state("");
   let modalVersion = 0;
   let pendingPetitions = $state(new Set<string>());
+  const reportPath = $derived(
+    selectedSubject?.kind === "reply"
+      ? `/posts/${selectedSubject.post}/replies/${selectedSubject.reply}/reports`
+      : selectedSubject?.kind === "account"
+        ? `/people/${selectedSubject.username}/reports`
+        : selectedPost
+          ? `/posts/${selectedPost.id}/reports`
+          : "",
+  );
   const petitionKey = $derived(
-    account && selectedPost && (modal === "delete" || modal === "report")
-      ? `${account.id}:${modal}:${selectedPost.id}`
-      : "",
+    account && modal === "report" && reportPath
+      ? `${account.id}:report:${reportPath}`
+      : account && modal === "delete" && selectedPost
+        ? `${account.id}:delete:${selectedPost.id}`
+        : "",
   );
   const actionBusy = $derived(pendingPetitions.has(petitionKey));
   let pendingPosts = $state(new Set<string>());
@@ -791,6 +806,7 @@
   function open(
     next: NonNullable<typeof modal> | "join" | "signin",
     post: Post | null = null,
+    subject: ReportSubject | null = null,
   ) {
     if (next === "join" || next === "signin") {
       if (!authMode)
@@ -801,6 +817,7 @@
     }
     const version = ++modalVersion;
     selectedPost = post;
+    selectedSubject = subject;
     modal = null;
     actionError = "";
     reportReason = "";
@@ -813,6 +830,7 @@
     modalVersion++;
     modal = null;
     selectedPost = null;
+    selectedSubject = null;
   }
 
   function closePetition() {
@@ -834,6 +852,10 @@
 
   function gate(next: "compose" | "report", post: Post | null = null) {
     open(account ? next : "signin", post);
+  }
+
+  function reportSubject(subject: ReportSubject) {
+    open(account ? "report" : "signin", null, subject);
   }
 
   function acceptAccount(next: Account) {
@@ -902,10 +924,12 @@
 
   async function petition(event: SubmitEvent) {
     event.preventDefault();
-    if (!petitionKey || actionBusy || !account || !selectedPost) return;
+    if (!petitionKey || actionBusy || !account) return;
     const key = petitionKey;
-    const post = selectedPost.id;
+    const post = selectedPost?.id;
+    const endpoint = reportPath;
     const deleting = modal === "delete";
+    if (deleting ? !post : !endpoint) return;
     const viewer = account.id;
     const session = sessionRevision;
     const version = modalVersion;
@@ -923,7 +947,7 @@
     try {
       if (deleting) await request(`/posts/${post}`, "DELETE");
       else
-        await request(`/posts/${post}/reports`, "POST", {
+        await request(endpoint, "POST", {
           reason: reportReason,
         });
       if (!sameViewer()) return;
@@ -940,7 +964,7 @@
       close();
       if (deleting && postId === post) navigate("/");
       announce(deleting ? "Discussion deleted." : "Report recorded.");
-      refresh++;
+      if (deleting || post) refresh++;
     } catch (cause) {
       if (stillOpen()) actionError = message(cause);
     } finally {
@@ -1700,6 +1724,18 @@
                   >
                     {profile.blocked ? "Unblock" : "Block"}
                   </button>
+                  {#if !profile.blocked}
+                    <button
+                      class="button subtle"
+                      onclick={() =>
+                        reportSubject({
+                          kind: "account",
+                          username: profile!.username,
+                        })}
+                    >
+                      Report account
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -1742,6 +1778,8 @@
                     id={thread.id}
                     {account}
                     signin={() => open("signin")}
+                    report={(reply) =>
+                      reportSubject({ kind: "reply", post: thread!.id, reply })}
                     changed={() => {
                       refresh++;
                     }}
@@ -1775,20 +1813,27 @@
           <section class="panel stack prose">
             {#if path === "/privacy"}
               <p>
-                This is a development instance. Your username, bio, posts and
-                replies are public. Other people may save or share copies.
+                Your username, optional bio and named activity are public. If
+                this instance offers anonymous publishing, the shared anonymous
+                byline does not link to your public profile. The service still
+                links the contribution to your account for ownership, blocks and
+                review. Timing, writing style and public copies can still
+                identify you.
               </p>
               <p>
-                Your saved posts, interests, blocks and individual votes stay
-                private from other users. The service stores these, along with
-                password hashes and session records. A service or hosting
-                operator can see connection metadata and public content.
+                Your individual votes, saved posts, interests, blocks and
+                reports aren’t visible to other users. The service stores them
+                with password hashes and session records. How you connect may
+                also be visible to the operator and hosting providers.
               </p>
               <p>
-                We don’t ask for contact details. Delete your identity in
-                Settings to remove your profile and posts. The username stays
-                retired.
+                We don’t ask for an email address or phone number. Delete your
+                identity in Settings to remove your profile and content from
+                Decognito. Your username stays retired. Replies may leave a
+                blank place in the thread; others’ copies and backups are
+                separate.
               </p>
+              <p>Private messaging is not available on this instance.</p>
             {:else if path === "/rules"}
               <p>
                 Decognito is intended for adults 18 and over. Speak for yourself
@@ -1796,12 +1841,14 @@
               </p>
               <p>
                 Serious harassment, credible threats, fraud, exploitation and
-                spam can be reported from a post’s menu. Blocking and muting are
-                available to anyone with an identity.
+                spam can be reported from the relevant post, reply or profile
+                menu. Only submit the context needed to explain the problem.
+                Blocking and muting are available to anyone with an identity.
               </p>
               <p>
-                This preview is for testing. Release terms and review procedures
-                are still in development.
+                A report is not a penalty. A moderator reviews it before taking
+                action. The public appeal and private contact details will be
+                published before registration opens for the beta.
               </p>
             {:else if path === "/terms"}
               <p>
@@ -2020,7 +2067,13 @@
   </Modal>
 {:else if modal === "delete" || modal === "report"}
   <Modal
-    title={modal === "delete" ? "Delete discussion?" : "Report discussion"}
+    title={modal === "delete"
+      ? "Delete discussion?"
+      : selectedSubject?.kind === "reply"
+        ? "Report reply"
+        : selectedSubject?.kind === "account"
+          ? "Report account"
+          : "Report discussion"}
     {close}
   >
     <form class="dialog-body stack" onsubmit={petition}>
